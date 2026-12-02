@@ -424,3 +424,7 @@ dialog .plan { border: 1px dashed var(--line); }
 .shot img { display: block; height: 72px; max-width: 160px; object-fit: cover; }
 .shot-x { position: absolute; top: -1px; right: -1px; width: 22px; height: 22px; border: 1px solid var(--btn-line); background: var(--bg); color: var(--text); font-size: 11px; line-height: 1; cursor: pointer; }
 .shot-x:hover { background: var(--text); color: var(--bg); }
+
+/* What the user sent back from manual testing, shown while the builder fixes it. */
+.reported { margin: 8px 0 4px; padding: 6px 10px; border-left: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.reported p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }

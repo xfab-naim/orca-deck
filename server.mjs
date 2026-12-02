@@ -20,6 +20,8 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = join(ROOT, 'public');
 const PORT = Number(process.env.PORT || 4517);
 const HOST = '127.0.0.1';
+// Extra hostnames the page may be reached under, for a private proxy such as `tailscale serve`.
+const EXTRA_HOSTS = new Set((process.env.DECK_HOSTS || '').split(',').map((name) => name.trim()).filter(Boolean));
 const ORCA_POLL_MS = Number(process.env.ORCA_POLL_MS || 3000);
 // Agents that build and test are heavy: several at once filled this machine's memory and hung Orca.
 const MAX_HEAVY_AGENTS = Number(process.env.MAX_HEAVY_AGENTS || 2);
@@ -374,7 +376,7 @@ const server = createServer(async (req, res) => {
   try {
     // Refuse requests that reached us under another hostname (DNS rebinding).
     const host = req.headers.host || '';
-    if (host !== `${HOST}:${PORT}` && host !== `localhost:${PORT}`) return send(res, 403, { error: 'Bad host' });
+    if (host !== `${HOST}:${PORT}` && host !== `localhost:${PORT}` && !EXTRA_HOSTS.has(host)) return send(res, 403, { error: 'Bad host' });
     const url = new URL(req.url, `http://${host}`);
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
 

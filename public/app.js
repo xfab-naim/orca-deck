@@ -377,7 +377,7 @@ const WF_DOING = {
   understand: () => 'Reading the code to understand the task',
   setup: () => 'Creating the worktree and branch from the latest main',
   build: () => 'Building',
-  selftest: () => 'Testing end to end',
+  selftest: (run) => (run.problem ? 'Fixing the problem you reported, then testing again' : 'Testing end to end'),
   pr: () => 'Opening the draft pull request',
   review: (run) => `Hunting for bugs, round ${run.round} of 3`,
   fix: (run) => `Fixing ${plural(run.bugs.at(-1)?.length || 0, 'bug')}, round ${run.round} of 3`,
@@ -477,7 +477,8 @@ function wfNow(run) {
   if (run.stage === 'manual') {
     const allDone = run.checklist.length > 0 && run.checklist.every((item) => item.done);
     return `<div class="wf-box">
-      <b>Your turn: test it by hand</b>
+      <b>Your turn: test it by hand${run.problems ? ' again' : ''}</b>
+      ${run.problems ? `<p class="dim">The builder worked on the ${plural(run.problems, 'problem')} you reported. This is its new checklist.</p>` : ''}
       ${run.testSummary ? `<p class="dim">${esc(run.testSummary)}</p>` : ''}
       ${run.howToRun ? `<p><span class="dim">How to open it:</span> ${esc(run.howToRun)}</p>` : ''}
       ${run.checklist.map((item, index) => `<label class="check"><input type="checkbox" data-wf-check="${id}" data-index="${index}"${item.done ? ' checked' : ''}> <span>${esc(item.text)}</span></label>`).join('')}
@@ -511,6 +512,7 @@ function wfNow(run) {
       <dt>Now</dt><dd>${live.state === 'working' ? `<span class="word working">Working</span>${live.tool ? ` · ${esc(live.tool)}` : ''}${live.toolInput ? ` <code>${esc(oneLine(live.toolInput).slice(0, 160))}</code>` : ''}` : live.needsYou ? '<span class="word attn">Needs you</span>' : 'Stopped; reading its result'} <span class="dim">· last activity ${ago(live.updatedAt)} ago</span></dd>
       ${S.orca.stats?.agents[live.agentId]?.tokens != null ? `<dt>Model</dt><dd>${esc(S.orca.stats.agents[live.agentId].model || '–')}</dd><dt>Used</dt><dd>${short(S.orca.stats.agents[live.agentId].tokens)} tokens · ${bytes(S.orca.stats.agents[live.agentId].memory)} · ${percent(S.orca.stats.agents[live.agentId].cpu)} CPU</dd>` : ''}
     </dl>` : ''}
+    ${run.problem ? `<div class="reported"><b>You reported</b> <span class="dim">${ago(run.problem.at)} ago · sent to the builder</span><p>${esc(run.problem.text)}</p></div>` : ''}
     ${live?.message ? `<div class="review-say">${esc(live.message)}</div>` : ''}
     ${steps}${trouble}
   </div>`;
@@ -860,12 +862,7 @@ document.addEventListener('click', (event) => {
   }
   if (button?.dataset.showRun) {
     // Bring the run's card into view and flash it, so it is clear which one it is.
-    const card = document.querySelector(`#wfList [data-run="${CSS.escape(button.dataset.showRun)}"]`);
-    if (!card) return toast('That workflow run is no longer listed', true);
-    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    card.classList.remove('flash');
-    void card.offsetWidth;
-    return card.classList.add('flash');
+    return showRun(button.dataset.showRun) || toast('That workflow run is no longer listed', true);
   }
   if (button?.dataset.ticket) return openTicketWorkflow(S.jira.tickets.find((ticket) => ticket.key === button.dataset.ticket));
   if (button?.dataset.focus) return act('agent.focus', { id: button.dataset.focus }, 'Shown in Orca');
@@ -896,6 +893,16 @@ document.addEventListener('change', (event) => {
   tick();
 });
 
+function showRun(id) {
+  const card = document.querySelector(`#wfList [data-run="${CSS.escape(id)}"]`);
+  if (!card) return false;
+  card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  card.classList.remove('flash');
+  void card.offsetWidth;
+  card.classList.add('flash');
+  return true;
+}
+
 document.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
@@ -903,6 +910,7 @@ document.addEventListener('submit', async (event) => {
   submit.disabled = true;
   if (form.dataset.form?.startsWith('wf-')) {
     let ok;
+    let flashRun = null;
     if (form.dataset.form === 'wf-start') {
       ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked }, 'Started. Questions will appear here.');
       if (ok) {
@@ -916,14 +924,18 @@ document.addEventListener('submit', async (event) => {
       if (ok) form.querySelectorAll('[name=answer]').forEach((field) => shots.delete(field.dataset.shots));
     } else {
       ok = await act('workflow.reportProblem', { id: form.dataset.id, problem: withShots(form.problem) }, 'Sent back to the builder');
-      if (ok) shots.delete(form.problem.dataset.shots);
+      if (ok) {
+        shots.delete(form.problem.dataset.shots);
+        flashRun = form.dataset.id;
+      }
     }
     submit.disabled = false;
     if (ok && form.dataset.draft) {
       wfDrafts.delete(form.dataset.draft);
       dialog.close();
     }
-    if (ok) readLive();
+    if (ok) await readLive();
+    if (flashRun) showRun(flashRun);
     return;
   }
   if (form.dataset.form === 'ticket') {
