@@ -69,8 +69,20 @@ The skill lives in `skills/fix-pr/SKILL.md`. The server copies it to `~/.claude/
 
 Each run is drawn like a CI pipeline: a node per step with its state and time, and the bug-hunt loop boxed with its round count. Under it, the step running now: the agent's session title, its workspace and branch, what it is doing, when it last did something, and what it has used.
 
+Every agent the workflow starts gets the same working rules ahead of its own instructions (`WORK_RULES` in `lib/workflow.mjs`): load and follow the `andrej-karpathy-skills:karpathy-guidelines` skill, run only the tests that cover the change and leave the full suite to CI, one test run at a time, no rerunning a flaky test in loops, no command that waits for input or sits silent for 5 minutes, and a time budget per step (understand 15 min, build 30, self-test 30, pull request 10, bug hunt 30, fix 30, ready 10). The `/fix-pr` skill carries the same rules.
+
+A step past its budget is marked on its block. A working agent with no activity for 10 minutes gets a warning with a button that tells it to stop what hangs and report.
+
 Agents report by ending their turn with a json block; the server reads it from Claude Code's own session file under `~/.claude/projects` (Orca shortens long messages).
 If an agent stops without one, the run shows **Ask it again**. Runs are kept in `.data/workflows.json`. **Cancel** stops the run and closes its agent sessions; the worktree is left as it is.
+
+## Jira
+
+Tickets assigned to you, newest change first. The selector switches between **Updated in the last 7 days** (the default, done tickets included) and **All open**. Click a row for the description.
+
+**Start workflow** on a ticket starts a task workflow run of its own for it: the ticket's title and description are the task, the run carries the ticket key, and the agent is told to put the key in the pull request title. A ticket with a run in progress cannot start a second one.
+
+Jira is read through its REST API. The site and login come from the `jira` CLI's config (`~/.config/.jira/.config.yml`, or `JIRA_SERVER` and `JIRA_LOGIN`), the token from `JIRA_API_TOKEN`. Nothing is written to Jira.
 
 ## Agents
 
@@ -90,6 +102,7 @@ Each list has its own **Refresh** button and **Auto refresh** interval, remember
 | --- | --- |
 | Pull requests | 30 sec, 1 min, 2 min, 5 min, 15 min, off |
 | Agents | 5 sec, 15 sec, 30 sec, 1 min, 5 min, off |
+| Jira | 1 min, 5 min (default), 15 min, off |
 
 Pull requests start at 30 seconds because one GitHub read takes about ten. A hidden browser tab does not refresh; it catches up when you return.
 
@@ -101,6 +114,7 @@ lib/orca.mjs        `orca ... --json` wrapper and the agent snapshot
 lib/github.mjs      Pull request query and the status rules (classify)
 lib/lifecycle.mjs   Records agent state changes
 lib/stats.mjs       Tokens, memory and CPU per agent
+lib/jira.mjs        Jira tickets assigned to you
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
 lib/exec.mjs        Runs a command without a shell
 skills/fix-pr/      The /fix-pr skill: conflicts, CI, review comments

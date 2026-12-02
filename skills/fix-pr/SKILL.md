@@ -18,6 +18,12 @@ Bring one pull request back to a state where it can be reviewed and merged, with
 
 With no flag, look at the pull request and do every one of the three that applies.
 
+## How to work
+
+Load the skill `andrej-karpathy-skills:karpathy-guidelines` first and follow it: state your assumptions, make the simplest and smallest change that does the job, touch only what the task needs, and verify the result. If the skill is not available, follow those points anyway.
+
+Every command must finish by itself (nothing that waits for keyboard input). If a command shows no output for 5 minutes, stop it and decide again. Do not rerun a failing test in loops: after two attempts, report what you saw.
+
 ## Before changing anything
 
 1. Read the pull request: `gh pr view <pr> --json number,title,body,url,headRefName,baseRefName,mergeable,isDraft,author,statusCheckRollup`. Read the description fully; it says what the change is for, and every fix below has to keep that intact.

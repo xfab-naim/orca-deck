@@ -295,8 +295,13 @@ details.idle summary { cursor: pointer; color: var(--dim); font-size: 13px; }
    One typeface with fixed-width letters, square boxes drawn with lines, titles
    sitting on the box border, tags and buttons in brackets. Layout is unchanged. */
 :root { --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Code', Menlo, Consolas, monospace; --panel: var(--bg); }
-body, button, input, select, textarea { font-family: var(--mono); }
-body { font-size: 13px; line-height: 1.5; }
+/* Text in the system's own interface typeface; fixed-width letters only where columns or code need them. */
+:root { --sans: Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+body, button, input, select, textarea { font-family: var(--sans); }
+body { font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; font-feature-settings: 'tnum' 1, 'cv11' 1; }
+code, pre, .item-sub, .wf-facts code, .node .where, .node .model, .tag, table.agents td:not(.agent-name), .stat b, .progress-text b { font-family: var(--mono); }
+.item-title { font-weight: 600; letter-spacing: -0.005em; }
+.ticket-text { font-family: var(--sans); font-size: 13px; }
 *, *::before, *::after { border-radius: 0 !important; }
 .dot, .pips i, .node i, table.agents .dot { border-radius: 50% !important; }
 
@@ -385,3 +390,37 @@ dialog .plan { border: 1px dashed var(--line); }
 
 .node .model { display: block; margin-top: 3px; font-size: 11px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node .model::before { content: '⬡ '; }
+
+/* right column: agents, then Jira */
+.stack { display: grid; gap: 28px; min-width: 0; }
+#jiraRange { padding: 4px 6px; border: 1px solid var(--btn-line); background: var(--bg); font-size: 12px; }
+.ticket-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12px; color: var(--dim); }
+.foot-note { margin-top: 10px; font-size: 12px; }
+@media (max-width: 700px) { #jiraRange { flex: 1; min-height: 40px; font-size: 16px; } }
+
+.node.over { border-color: var(--attn); }
+.node.over small { color: var(--attn); font-weight: 600; }
+
+.wf { scroll-margin-top: 16px; }
+.wf.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { from { box-shadow: 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); } to { box-shadow: 0 0 0 2px transparent; background: transparent; } }
+
+/* each workflow run in a box of its own, with a title bar */
+.wf { margin-top: 22px; padding: 0 14px 12px; border: 1px solid var(--btn-line); border-top: 0; }
+.wf + .wf { margin-top: 28px; }
+.wf-head { margin: 0 -14px 12px; padding: 9px 14px; background: var(--chip); border-top: 2px solid var(--accent); border-bottom: 1px solid var(--btn-line); }
+.wf-head .item-title { font-size: 15px; }
+.wf:has(.progress.you) .wf-head { border-top-color: var(--attn); }
+.wf:has(.progress.failed) .wf-head { border-top-color: var(--bad); }
+.wf:has(.progress.done) .wf-head { border-top-color: var(--good); }
+.wf:has(.progress.stopped) .wf-head { border-top-color: var(--idle); }
+#wfList:empty { display: none; }
+@media (max-width: 700px) { .wf { padding: 0 10px 10px; } .wf-head { margin: 0 -10px 10px; padding: 8px 10px; } }
+
+/* pictures pasted into a text box */
+.shots { display: flex; flex-wrap: wrap; gap: 8px; }
+.shots:not(:empty) { margin-top: 8px; }
+.shot { position: relative; display: inline-block; border: 1px solid var(--btn-line); line-height: 0; }
+.shot img { display: block; height: 72px; max-width: 160px; object-fit: cover; }
+.shot-x { position: absolute; top: -1px; right: -1px; width: 22px; height: 22px; border: 1px solid var(--btn-line); background: var(--bg); color: var(--text); font-size: 11px; line-height: 1; cursor: pointer; }
+.shot-x:hover { background: var(--text); color: var(--bg); }

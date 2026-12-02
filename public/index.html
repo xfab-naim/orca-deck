@@ -20,7 +20,8 @@
     </div>
     <form id="wfNew" data-form="wf-start" hidden>
       <label for="wfTask">Describe the task: the feature to build or the bug to fix</label>
-      <textarea id="wfTask" name="task" rows="4" required></textarea>
+      <textarea id="wfTask" name="task" rows="4" required data-shots="task" placeholder="Paste or drop pictures here too."></textarea>
+      <div class="shots" data-shots-for="task"></div>
       <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
       <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
       <p class="dim">Runs in olyvr. An agent first asks you questions here, then a new worktree and branch are created from the latest main.</p>
@@ -39,6 +40,7 @@
       <div id="prList"></div>
     </section>
 
+    <div class="stack">
     <section class="panel">
       <div class="panel-head">
         <h2>Agents</h2>
@@ -46,6 +48,19 @@
       </div>
       <div id="agentList"></div>
     </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Jira</h2>
+        <select id="jiraRange" aria-label="Which tickets">
+          <option value="week">Updated in the last 7 days</option>
+          <option value="open">All open</option>
+        </select>
+        <div class="refresh" data-board="jira"></div>
+      </div>
+      <div id="jiraList"></div>
+    </section>
+    </div>
   </main>
 
   <dialog id="dialog"></dialog>

@@ -14,6 +14,7 @@ import { approve, pullRequests } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
 import { agentStats } from './lib/stats.mjs';
+import { RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = join(ROOT, 'public');
@@ -38,7 +39,9 @@ const lifecycle = new Lifecycle(join(ROOT, '.data', 'lifecycle.jsonl'));
 const slices = {
   orca: { ok: false, error: null, at: 0, agents: [], worktrees: [], repos: [] },
   github: { ok: false, error: null, at: 0, viewer: null, prs: [] },
+  jira: { ok: false, error: null, at: 0, tickets: [], range: 'week', site: null },
 };
+let jiraRange = 'week'; // which tickets the page last asked for
 let installedAgents = [];
 
 // Pull requests the user discarded. They stay hidden until restored.
@@ -149,6 +152,7 @@ const READERS = {
     return data;
   },
   github: pullRequests,
+  jira: () => jiraTickets(jiraRange),
 };
 const inFlight = {};
 
@@ -189,12 +193,30 @@ const actions = {
     const pr = need(findPr(key), 'Unknown pull request');
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
-  'workflow.start': (body) => (needRoom(), workflows.start(body)),
+  'workflow.start': ({ task, askBeforePr, skipPermissions }) => (needRoom(), workflows.start({ task, askBeforePr, skipPermissions })),
+  /** A workflow run of its own for one Jira ticket: the ticket's text is the task. */
+  'workflow.startFromTicket'({ key, askBeforePr, skipPermissions }) {
+    const ticket = need(slices.jira.tickets.find((item) => item.key === key), 'Unknown ticket; refresh the Jira list');
+    need(!workflows.list().some((run) => run.ticket?.key === key && !['done', 'cancelled', 'failed'].includes(run.stage)), `A workflow for ${key} is already running`);
+    needRoom();
+    const task = [
+      `Jira ticket ${ticket.key}: ${ticket.title}`,
+      `${ticket.url}`,
+      `Type: ${ticket.type}${ticket.priority ? ` · Priority: ${ticket.priority}` : ''}${ticket.parent ? ` · Part of ${ticket.parent.key}${ticket.parent.title ? ` (${ticket.parent.title})` : ''}` : ''}`,
+      '',
+      ticket.description || '(The ticket has no description.)',
+      '',
+      `Put the ticket key ${ticket.key} in the pull request title.`,
+    ].join('\n');
+    return workflows.start({ task, askBeforePr, skipPermissions, title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
+  },
   'workflow.answer': (body) => workflows.answer(body),
   'workflow.check': (body) => workflows.check(body),
   'workflow.createPr': (body) => workflows.createPr(body),
   'workflow.reportProblem': (body) => workflows.reportProblem(body),
   'workflow.nudge': (body) => workflows.nudge(body),
+  'workflow.resend': (body) => workflows.resend(body),
+  'workflow.askStatus': (body) => workflows.askStatus(body),
   'workflow.restart': (body) => workflows.restart(body),
   'workflow.cancel': (body) => workflows.cancel(body),
   'workflow.remove': (body) => workflows.remove(body),
@@ -299,11 +321,11 @@ function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
-async function readJson(req) {
+async function readJson(req, limit = 1_000_000) {
   let raw = '';
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 1_000_000) throw Object.assign(new Error('Body too large'), { status: 413 });
+    if (raw.length > limit) throw Object.assign(new Error('Body too large'), { status: 413 });
   }
   return raw ? JSON.parse(raw) : {};
 }
@@ -311,16 +333,28 @@ async function readJson(req) {
 async function api(req, res, url) {
   if (req.headers['x-deck-token'] !== TOKEN) return send(res, 403, { error: 'Bad or missing token. Reload the page.' });
   if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' });
-  const body = await readJson(req);
+  const body = await readJson(req, url.pathname === '/api/attach' ? 20_000_000 : undefined);
 
   if (url.pathname === '/api/refresh') {
     // `eventsFrom` is how many timeline events the page already has, so only new ones are sent.
     const name = need(Object.hasOwn(READERS, body.source) && body.source, `Unknown source: ${body.source}`);
+    if (name === 'jira' && Object.hasOwn(JIRA_RANGES, body.range)) jiraRange = body.range;
     await refresh(name);
     const reply = { [name]: slices[name] };
     if (name === 'orca') reply.events = lifecycle.events.slice(Number(body.eventsFrom) || 0);
     if (name === 'github') reply.discarded = [...discarded];
     return send(res, 200, reply);
+  }
+  // A picture pasted into an answer. It is saved here and the agent is given its path to open.
+  if (url.pathname === '/api/attach') {
+    const kind = need(/^image\/(png|jpeg|gif|webp)$/.exec(body.type || ''), 'Only PNG, JPEG, GIF and WebP pictures can be attached')[1];
+    const bytes = Buffer.from(String(body.data || ''), 'base64');
+    need(bytes.length > 0 && bytes.length <= 12_000_000, 'The picture is empty or larger than 12 MB');
+    const folder = join(ROOT, '.data', 'attachments');
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}.${kind === 'jpeg' ? 'jpg' : kind}`);
+    writeFileSync(file, bytes);
+    return send(res, 200, { path: file });
   }
   // Everything that changes by the second: running reviews and workflow runs.
   if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list() });

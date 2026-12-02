@@ -14,7 +14,9 @@ const S = {
   events: [], // agent state changes, oldest first
   prTab: 'review',
   open: new Set(), // expanded rows, as "pr:<key>" or "agent:<id>"
-  auto: { prs: 60, agents: 60 }, // seconds between refreshes, 0 for off
+  jira: { at: 0, error: null, tickets: [], range: 'week', site: null },
+  jiraRange: 'week', // 'week': updated in the last 7 days; 'open': everything not done
+  auto: { prs: 60, agents: 60, jira: 300 }, // seconds between refreshes, 0 for off
   busy: new Set(),
 };
 
@@ -22,6 +24,7 @@ const S = {
 const BOARDS = {
   prs: { source: 'github', choices: [30, 60, 120, 300, 900, 0] },
   agents: { source: 'orca', choices: [5, 15, 30, 60, 300, 0] },
+  jira: { source: 'jira', choices: [60, 300, 900, 0] },
 };
 const TIMELINE_MS = 6 * 3600_000;
 
@@ -311,6 +314,63 @@ function renderAgents() {
   setHtml($('#agentList'), html);
 }
 
+// ---- jira ------------------------------------------------------------------
+
+const JIRA_STATUS = { new: '', indeterminate: 'warn', done: 'good' };
+const wfEnded = (run) => ['done', 'cancelled', 'failed'].includes(run.stage);
+/**
+ * The workflow run that belongs to a ticket: started from it here, or started by
+ * hand with the ticket's key or link in the task. A run still going wins over a finished one.
+ */
+function runOfTicket(key) {
+  const mentions = new RegExp(`(^|[^A-Za-z0-9])${key}([^0-9]|$)`);
+  const runs = S.workflows.filter((run) => run.ticket?.key === key || mentions.test(`${run.title}\n${run.task}`));
+  return runs.find((run) => !wfEnded(run)) || runs[0];
+}
+
+function ticketItem(ticket) {
+  const key = `jira:${ticket.key}`;
+  const run = runOfTicket(ticket.key);
+  const urgent = /immediate|highest|high|critical|blocker/i.test(ticket.priority || '');
+  return `<div class="item">
+    <div class="item-row" data-toggle="${esc(key)}" tabindex="0" role="button" aria-expanded="${S.open.has(key)}">
+      <span class="dot ${ticket.statusKind === 'done' ? 'good' : ticket.statusKind === 'indeterminate' ? 'working' : ''}"></span>
+      <div class="item-text">
+        <div class="item-title">${esc(ticket.title)}</div>
+        <div class="item-sub">${esc(ticket.key)} · ${esc(ticket.type)} · updated ${ago(ticket.updatedAt)} ago</div>
+        <div class="tags">${tag(JIRA_STATUS[ticket.statusKind] ?? '', ticket.status)}${ticket.priority ? tag(urgent ? 'bad' : '', ticket.priority) : ''}${ticket.parent ? tag('', ticket.parent.key, ticket.parent.title) : ''}${ticket.due ? tag('info', `due ${ticket.due}`) : ''}${run ? tag(run.stage === 'done' ? 'good' : 'info', run.stage === 'done' ? 'workflow finished' : wfEnded(run) ? `workflow ${run.stage}` : 'workflow running') : ''}</div>
+      </div>
+      <div class="item-acts under">
+        <a class="btn" href="${esc(ticket.url)}" target="_blank" rel="noopener">Open</a>
+        ${run ? `<button class="btn" data-show-run="${esc(run.id)}">View workflow</button>` : ''}
+        ${ticket.statusKind === 'done' || (run && !wfEnded(run)) ? '' : `<button class="btn primary" data-ticket="${esc(ticket.key)}">${run ? 'Start again' : 'Start workflow'}</button>`}
+      </div>
+    </div>
+    ${S.open.has(key) ? `<div class="more"><pre class="ticket-text">${esc(ticket.description || 'No description.')}</pre></div>` : ''}
+  </div>`;
+}
+
+function renderJira() {
+  let html = S.jira.error ? `<div class="error">Jira: ${esc(S.jira.error)}</div>` : '';
+  if (!S.jira.at) html += '<div class="empty">Loading tickets…</div>';
+  else if (!S.jira.tickets.length && !S.jira.error) html += `<div class="empty">${S.jiraRange === 'week' ? 'No ticket assigned to you changed in the last 7 days.' : 'No open ticket is assigned to you.'}</div>`;
+  else html += S.jira.tickets.map(ticketItem).join('');
+  if (S.jira.at && !S.jira.error) html += `<p class="dim foot-note">Tickets assigned to you${S.jiraRange === 'week' ? ', updated in the last 7 days' : ', not done'}.</p>`;
+  setHtml($('#jiraList'), html);
+}
+
+function openTicketWorkflow(ticket) {
+  dialog.innerHTML = `<form data-form="ticket" data-key="${esc(ticket.key)}">
+    <h2>Start a workflow for ${esc(ticket.key)}?</h2>
+    <p>${esc(ticket.title)}</p>
+    <div class="plan">A new run of its own, with its own worktree, branch and agents. The ticket's title and description are the task; the first agent asks you questions before anything is built.</div>
+    <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
+    <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
+    <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Start</button></div>
+  </form>`;
+  dialog.showModal();
+}
+
 // ---- task workflow ----------------------------------------------------------
 
 const WF_DOING = {
@@ -340,6 +400,8 @@ const WF_ROUNDS = 3;
 const WF_ICON = { done: '✓', failed: '✕', skipped: '–', you: '!', running: '', pending: '' };
 const WF_STATE_WORD = { done: 'Done', failed: 'Failed', skipped: 'Skipped', you: 'Waiting for you', running: 'Running', pending: 'Not started', cancelled: 'Cancelled' };
 
+const QUIET_MS = 10 * 60_000; // a working agent that has done nothing for this long is flagged
+
 /** How far the whole run is: a bar, the step number out of 8, and the time since it started. The loop counts as one step. */
 function wfProgress(run) {
   const ended = ['cancelled', 'failed'].includes(run.stage);
@@ -352,8 +414,9 @@ function wfProgress(run) {
   const percent = Math.round(((step + inLoop) / total) * 100);
   const label = stage === 'done' ? 'All 8 steps done' : `Step ${step + 1} of ${total}: ${WF_NODES[Math.max(node, 0)][0]}${['review', 'fix'].includes(stage) ? `, round ${run.round} of ${WF_ROUNDS}` : ''}`;
   const lost = !run.live && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup'].includes(run.stage);
-  const state = run.stage === 'done' ? 'done' : run.stage === 'failed' ? 'failed' : run.stage === 'cancelled' ? 'stopped' : lost ? 'failed' : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
-  const word = lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
+  const idle = !lost && run.live && run.live.state !== 'working' && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup'].includes(run.stage) && run.stuck;
+  const state = run.stage === 'done' ? 'done' : run.stage === 'failed' ? 'failed' : run.stage === 'cancelled' ? 'stopped' : lost || idle ? 'failed' : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
+  const word = idle ? 'Stopped: the agent is not working' : lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
   const took = (['done', 'cancelled', 'failed'].includes(run.stage) ? run.updatedAt : Date.now()) - run.createdAt;
   return `<div class="progress ${state}">
     <div class="progress-text"><b>${percent}%</b><span>${esc(label)}</span><span class="dim">${word} · ${clock(took)} in total</span></div>
@@ -372,7 +435,7 @@ function wfStepper(run) {
 
   const node = ([label, stages, role], index) => {
     const lost = !run.live && !['questions', 'manual', 'setup'].includes(run.stage);
-    let state = index < at ? 'done' : index > at ? 'pending' : !ended && lost ? 'failed' : ended ? (run.stage === 'failed' ? 'failed' : 'skipped') : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
+    let state = index < at ? 'done' : index > at ? 'pending' : !ended && (lost || (run.stuck && run.live?.state !== 'working')) ? 'failed' : ended ? (run.stage === 'failed' ? 'failed' : 'skipped') : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
     // Inside the loop, order does not tell what has run: Fix bugs comes after Bug hunt, yet may be skipped or already done.
     if (stages[0] === 'fix' && state !== 'running') state = run.round > 1 ? 'done' : at > index ? 'skipped' : 'pending';
     if (stages[0] === 'review' && stage === 'fix') state = 'done';
@@ -382,7 +445,10 @@ function wfStepper(run) {
     const session = run.sessions?.[role];
     const who = stages[0] === 'manual' ? 'You' : stages[0] === 'setup' ? 'Orca Deck' : session?.title || (role ? `${role === 'understand' ? 'first' : role} agent` : '');
     const where = stages[0] === 'manual' ? 'by hand, in the app' : stages[0] === 'setup' ? run.worktree?.name || 'new worktree' : session?.workspace || (role === 'understand' ? '' : run.worktree?.name) || '';
-    return `<div class="node ${state}" title="${esc(`${label}: ${word}\nSession: ${who}\nWorkspace: ${where || 'not created yet'}${session?.model ? `\nModel: ${session.model}` : ''}`)}"><i>${WF_ICON[state]}</i><div><b>${esc(label)}</b><small>${state === 'you' ? 'Waiting for you' : time || (state === 'skipped' ? word : state === 'pending' ? 'Not started' : '')}</small><span class="who">${esc(who)}</span><span class="where">${esc(where || '–')}</span>${session?.model ? `<span class="model">${esc(modelName(session.model))}</span>` : ''}</div></div>`;
+    // A step past its time budget says so.
+    const limit = run.budgets?.[stages.at(-1)] ?? run.budgets?.[stages[0]];
+    const over = state === 'running' && limit && spent(stages) > limit * 60_000;
+    return `<div class="node ${state}${over ? ' over' : ''}" title=""${esc(`${label}: ${word}\nSession: ${who}\nWorkspace: ${where || 'not created yet'}${session?.model ? `\nModel: ${session.model}` : ''}`)}"><i>${WF_ICON[state]}</i><div><b>${esc(label)}</b><small>${state === 'you' ? 'Waiting for you' : over ? `${time} · over ${limit}m budget` : time || (state === 'skipped' ? word : state === 'pending' ? 'Not started' : '')}</small><span class="who">${esc(who)}</span><span class="where">${esc(where || '–')}</span>${session?.model ? `<span class="model">${esc(modelName(session.model))}</span>` : ''}</div></div>`;
   };
   const link = (index) => `<span class="link-line${index < at ? ' done' : ''}"></span>`;
 
@@ -420,7 +486,7 @@ function wfNow(run) {
         ${run.options.askBeforePr ? `<button class="btn primary" data-wf="createPr" data-id="${id}"${allDone ? '' : ' disabled'}>Create draft pull request</button>` : ''}
       </div>
       <details><summary>Found a problem?</summary>
-        <form data-form="wf-problem" data-id="${id}"><textarea name="problem" rows="2" aria-label="What went wrong" placeholder="What went wrong, and what you expected"></textarea>
+        <form data-form="wf-problem" data-id="${id}"><textarea name="problem" rows="2" aria-label="What went wrong" placeholder="What went wrong, and what you expected. Paste or drop pictures here." data-shots="problem:${id}"></textarea>${shotsHtml(`problem:${run.id}`)}
         <div class="foot"><button class="btn">Send back to the builder</button></div></form>
       </details>
     </div>`;
@@ -432,7 +498,8 @@ function wfNow(run) {
   const live = run.live;
   const watch = live ? `<button class="btn" data-focus="${esc(live.agentId)}">Watch in Orca</button>` : '';
   let trouble = '';
-  if (run.stuck) trouble = `<div class="error">${esc(run.log.at(-1)?.text || 'The agent stopped without a result.')} <button class="btn" data-wf="nudge" data-id="${id}">Ask it again</button></div>`;
+  if (run.stuck) trouble = `<div class="error">${esc(run.log.at(-1)?.text || 'The agent stopped without a result.')} <button class="btn" data-wf="${run.mismatch ? 'resend' : 'nudge'}" data-id="${id}">${run.mismatch ? "Send this step's instructions again" : 'Ask it again'}</button></div>`;
+  else if (live?.state === 'working' && Date.now() - live.updatedAt > QUIET_MS) trouble = `<div class="error">No activity for ${dur(Date.now() - live.updatedAt)}. The agent may be waiting on something that hangs. <button class="btn" data-wf="askStatus" data-id="${id}">Ask it to stop waiting and report</button></div>`;
   else if (live?.needsYou) trouble = '<div class="error">The agent is waiting for you in Orca, probably for a permission.</div>';
   else if (!live && run.stage !== 'setup') trouble = `<div class="error">This step is not running: its agent session is not open in Orca (closed, or lost when Orca restarted). If Orca reopens it, it is picked up again by itself. <button class="btn" data-wf="restart" data-id="${id}">Restart this step</button></div>`;
   const steps = (live?.children || []).map((child) => `<div class="leaf"><span class="dot ${child.state === 'working' ? 'working' : 'good'}"></span><span class="leaf-name">${esc(child.name)}</span><span class="dim">${child.state === 'working' ? 'working' : 'done'}</span></div>`).join('');
@@ -455,6 +522,7 @@ function wfCard(run) {
   return `<div class="wf-head">
       <div class="item-title">${esc(run.title)}</div>
       ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request</a>` : ''}
+      ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
       ${run.worktree ? `<span class="tag">${esc(run.worktree.branch)}</span>` : ''}
       <span class="spacer"></span>
       <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}">${ended ? 'Remove' : 'Cancel'}</button>
@@ -491,6 +559,7 @@ function render() {
   renderWorkflows();
   renderPrs();
   renderAgents();
+  renderJira();
   const prs = S.github.prs.filter(needsMe).length;
   const waiting = S.orca.agents.filter(needsYou).length;
   const working = S.orca.agents.filter((agent) => agent.state === 'working').length;
@@ -512,7 +581,7 @@ function refresh(board) {
   if (reading[source]) return reading[source];
   S.busy.add(source);
   renderFreshness(board);
-  reading[source] = api('/api/refresh', { source, eventsFrom: S.events.length })
+  reading[source] = api('/api/refresh', { source, eventsFrom: S.events.length, range: S.jiraRange })
     .then((data) => {
       S[source] = data[source];
       if (data.discarded) S.discarded = new Set(data.discarded);
@@ -538,7 +607,7 @@ function setUpRefreshControls() {
     /* private mode */
   }
   for (const [board, { choices }] of Object.entries(BOARDS)) {
-    if (!choices.includes(S.auto[board])) S.auto[board] = 60;
+    if (!choices.includes(S.auto[board])) S.auto[board] = board === 'jira' ? 300 : 60;
     document.querySelector(`.refresh[data-board="${board}"]`).innerHTML = `<span data-fresh="${board}"></span>
       <select data-auto="${board}" aria-label="Auto refresh interval">${choices.map((seconds) => `<option value="${seconds}"${seconds === S.auto[board] ? ' selected' : ''}>${autoLabel(seconds)}</option>`).join('')}</select>
       <button class="btn" data-refresh="${board}">Refresh</button>`;
@@ -574,6 +643,67 @@ function tick() {
   }
 }
 
+// ---- pictures in answers ---------------------------------------------------
+// A picture pasted or dropped into a text box is saved by the server; the agent
+// is given the file's path with the text and opens it itself.
+
+const shots = new Map(); // text box key -> [{ path, url, name }]
+
+function shotsHtml(key) {
+  const list = shots.get(key) || [];
+  return `<div class="shots" data-shots-for="${esc(key)}">${list
+    .map((shot, index) => `<span class="shot"><img src="${esc(shot.url)}" alt="${esc(shot.name)}"><button type="button" class="shot-x" data-shot-remove="${esc(key)}" data-index="${index}" aria-label="Remove ${esc(shot.name)}">✕</button></span>`)
+    .join('')}</div>`;
+}
+function drawShots(key) {
+  const holder = document.querySelector(`[data-shots-for="${CSS.escape(key)}"]`);
+  if (holder) holder.outerHTML = shotsHtml(key);
+}
+/** A text box's text, with the paths of its pictures added for the agent. */
+function withShots(field) {
+  const list = shots.get(field.dataset.shots) || [];
+  if (!list.length) return field.value;
+  return `${field.value.trim()}\n\nAttached pictures (open each one with your Read tool):\n${list.map((shot) => `- ${shot.path}`).join('\n')}`;
+}
+
+async function attach(field, files) {
+  const key = field.dataset.shots;
+  for (const file of files) {
+    try {
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = () => reject(new Error('Could not read the picture'));
+        reader.readAsDataURL(file);
+      });
+      const { path } = await api('/api/attach', { type: file.type, data });
+      shots.set(key, [...(shots.get(key) || []), { path, url: URL.createObjectURL(file), name: file.name || 'pasted picture' }]);
+      drawShots(key);
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
+}
+const pictures = (transfer) => [...(transfer?.files || [])].filter((file) => file.type.startsWith('image/'));
+
+document.addEventListener('paste', (event) => {
+  const field = event.target.closest?.('textarea[data-shots]');
+  const files = pictures(event.clipboardData);
+  if (!field || !files.length) return;
+  event.preventDefault();
+  attach(field, files);
+});
+document.addEventListener('dragover', (event) => {
+  if (event.target.closest?.('textarea[data-shots]')) event.preventDefault();
+});
+document.addEventListener('drop', (event) => {
+  const field = event.target.closest?.('textarea[data-shots]');
+  const files = pictures(event.dataTransfer);
+  if (!field || !files.length) return;
+  event.preventDefault();
+  attach(field, files);
+});
+
 // ---- dialogs ---------------------------------------------------------------
 
 const wfDrafts = new Map(); // answers typed so far, kept if the pop-up is closed before sending
@@ -588,8 +718,8 @@ function openQuestions(run) {
   dialog.innerHTML = `<form data-form="wf-answer" data-id="${esc(run.id)}" data-draft="${esc(key)}">
     <h2>Questions before building</h2>
     <p class="dim">${esc(run.title)}</p>
-    ${round.questions.map((question, index) => `<label for="q-${index}">${index + 1}. ${esc(question)}</label><textarea id="q-${index}" name="answer" rows="2">${esc(draft[index] || '')}</textarea>`).join('')}
-    <div class="foot"><span class="dim">Leave one empty and the agent uses its judgement.</span><button type="button" class="btn" data-close>Later</button><button class="btn primary">Send answers</button></div>
+    ${round.questions.map((question, index) => `<label for="q-${index}">${index + 1}. ${esc(question)}</label><textarea id="q-${index}" name="answer" rows="2" data-shots="${esc(`${key}:${index}`)}">${esc(draft[index] || '')}</textarea>${shotsHtml(`${key}:${index}`)}`).join('')}
+    <div class="foot"><span class="dim">Leave one empty and the agent uses its judgement. Paste or drop pictures into any answer.</span><button type="button" class="btn" data-close>Later</button><button class="btn primary">Send answers</button></div>
   </form>`;
   dialog.showModal();
   dialog.querySelector('textarea')?.focus();
@@ -705,7 +835,7 @@ document.addEventListener('click', (event) => {
     return run && openQuestions(run);
   }
   if (button?.dataset.wf) {
-    const done = { restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', cancel: 'Cancelled', remove: 'Removed' }[button.dataset.wf];
+    const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', cancel: 'Cancelled', remove: 'Removed' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
   if (button?.dataset.tab) {
@@ -723,6 +853,21 @@ document.addEventListener('click', (event) => {
   if (button?.dataset.approve) return openApprove(prByKey(button.dataset.approve));
   if (button?.dataset.review) return openReview(prByKey(button.dataset.review));
   if (button?.dataset.fix) return openFix(prByKey(button.dataset.fix));
+  if (button?.dataset.shotRemove) {
+    const key = button.dataset.shotRemove;
+    shots.set(key, (shots.get(key) || []).filter((_, index) => index !== Number(button.dataset.index)));
+    return drawShots(key);
+  }
+  if (button?.dataset.showRun) {
+    // Bring the run's card into view and flash it, so it is clear which one it is.
+    const card = document.querySelector(`#wfList [data-run="${CSS.escape(button.dataset.showRun)}"]`);
+    if (!card) return toast('That workflow run is no longer listed', true);
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    card.classList.remove('flash');
+    void card.offsetWidth;
+    return card.classList.add('flash');
+  }
+  if (button?.dataset.ticket) return openTicketWorkflow(S.jira.tickets.find((ticket) => ticket.key === button.dataset.ticket));
   if (button?.dataset.focus) return act('agent.focus', { id: button.dataset.focus }, 'Shown in Orca');
   const row = target.closest('[data-toggle]');
   if (row && !button && getSelection().isCollapsed) toggle(row.dataset.toggle);
@@ -759,15 +904,19 @@ document.addEventListener('submit', async (event) => {
   if (form.dataset.form?.startsWith('wf-')) {
     let ok;
     if (form.dataset.form === 'wf-start') {
-      ok = await act('workflow.start', { task: form.task.value, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked }, 'Started. Questions will appear here.');
+      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked }, 'Started. Questions will appear here.');
       if (ok) {
+        shots.delete('task');
+        drawShots('task');
         form.reset();
         form.hidden = true;
       }
     } else if (form.dataset.form === 'wf-answer') {
-      ok = await act('workflow.answer', { id: form.dataset.id, answers: [...form.querySelectorAll('[name=answer]')].map((field) => field.value) }, 'Answers sent');
+      ok = await act('workflow.answer', { id: form.dataset.id, answers: [...form.querySelectorAll('[name=answer]')].map(withShots) }, 'Answers sent');
+      if (ok) form.querySelectorAll('[name=answer]').forEach((field) => shots.delete(field.dataset.shots));
     } else {
-      ok = await act('workflow.reportProblem', { id: form.dataset.id, problem: form.problem.value }, 'Sent back to the builder');
+      ok = await act('workflow.reportProblem', { id: form.dataset.id, problem: withShots(form.problem) }, 'Sent back to the builder');
+      if (ok) shots.delete(form.problem.dataset.shots);
     }
     submit.disabled = false;
     if (ok && form.dataset.draft) {
@@ -777,7 +926,13 @@ document.addEventListener('submit', async (event) => {
     if (ok) readLive();
     return;
   }
-  if (form.dataset.form === 'fix') {
+  if (form.dataset.form === 'ticket') {
+    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked }, 'Started. Questions will pop up here.')) {
+      dialog.close();
+      readLive();
+      scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  } else if (form.dataset.form === 'fix') {
     if (await act('pr.fix', { key: form.dataset.key }, 'Started. Progress shows on the pull request.')) {
       dialog.close();
       readLive();
@@ -800,10 +955,27 @@ document.addEventListener('visibilitychange', tick);
 setInterval(() => !document.hidden && readLive(), 3000);
 readLive();
 
+try {
+  S.jiraRange = localStorage.getItem('deck-jira-range') === 'open' ? 'open' : 'week';
+} catch {
+  /* private mode */
+}
+$('#jiraRange').value = S.jiraRange;
+$('#jiraRange').addEventListener('change', (event) => {
+  S.jiraRange = event.target.value;
+  try {
+    localStorage.setItem('deck-jira-range', S.jiraRange);
+  } catch {
+    /* private mode */
+  }
+  refresh('jira');
+});
+
 setUpRefreshControls();
 render();
 refresh('prs');
 refresh('agents');
+refresh('jira');
 setInterval(tick, 1000);
 // Keep "12m ago" moving even when no data changes.
 setInterval(render, 30_000);
