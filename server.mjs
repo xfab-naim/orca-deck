@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { HOME, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
-import { closeSession, orca, snapshot } from './lib/orca.mjs';
+import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
 import { approve, pullRequests } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
@@ -148,6 +148,7 @@ const READERS = {
     const data = await snapshot();
     lifecycle.observe(data.agents);
     settleReviews(data.agents).catch((error) => console.error(error.message));
+    data.harnesses = installedAgents;
     data.stats = await agentStats(data.agents, data.worktrees).catch((error) => (console.error(`stats: ${error.message}`), null));
     return data;
   },
@@ -193,9 +194,9 @@ const actions = {
     const pr = need(findPr(key), 'Unknown pull request');
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
-  'workflow.start': ({ task, askBeforePr, skipPermissions }) => (needRoom(), workflows.start({ task, askBeforePr, skipPermissions })),
+  'workflow.start': ({ task, askBeforePr, skipPermissions, runner }) => (needRoom(), workflows.start({ task, askBeforePr, skipPermissions, runner: runnerFrom(runner, installedAgents) })),
   /** A workflow run of its own for one Jira ticket: the ticket's text is the task. */
-  'workflow.startFromTicket'({ key, askBeforePr, skipPermissions }) {
+  'workflow.startFromTicket'({ key, askBeforePr, skipPermissions, runner }) {
     const ticket = need(slices.jira.tickets.find((item) => item.key === key), 'Unknown ticket; refresh the Jira list');
     need(!workflows.list().some((run) => run.ticket?.key === key && !['done', 'cancelled', 'failed'].includes(run.stage)), `A workflow for ${key} is already running`);
     needRoom();
@@ -208,7 +209,7 @@ const actions = {
       '',
       `Put the ticket key ${ticket.key} in the pull request title.`,
     ].join('\n');
-    return workflows.start({ task, askBeforePr, skipPermissions, title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
+    return workflows.start({ task, askBeforePr, skipPermissions, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
   },
   'workflow.answer': (body) => workflows.answer(body),
   'workflow.check': (body) => workflows.check(body),
@@ -229,13 +230,14 @@ const actions = {
     return saveDiscarded();
   },
   /** Starts an Orca agent that runs the /review-pr skill on the pull request. */
-  async 'pr.review'({ key, dryRun }) {
+  async 'pr.review'({ key, dryRun, runner }) {
     need(!reviews.some((review) => review.key === key && review.status === 'running'), 'A review of this pull request is already running');
     const plan = reviewPlan(need(findPr(key), 'Unknown pull request'), !!dryRun);
-    const agent = (installedAgents.find((item) => item.default) || installedAgents[0] || { id: 'claude' }).id;
+    const chosen = runnerFrom(runner, installedAgents);
+    if (!existsSync(join(homedir(), SKILL))) need(chosen.agent.startsWith('claude'), 'Only Claude can use a review-pr skill that lives in a project; restart Orca Deck to install the skill for every agent.');
     // A terminal agent, so there is a tab that can be closed when the review is done.
     const startedAt = Date.now();
-    const result = await orca(['agent', 'launch', '--agent', agent, '--surface', 'terminal', '--worktree', plan.worktree.selector, '--prompt', plan.prompt]);
+    const result = await orca(launchArgs(chosen, plan.worktree.selector, skillPrompt(chosen, 'review-pr', plan.prompt.replace(/^\/review-pr /, ''))));
     if (result.outcome?.handle) {
       reviews = reviews.filter((review) => review.key !== key);
       reviews.push({ key, handle: result.outcome.handle, startedAt, checks: 0, dryRun: !!dryRun, status: 'running' });
@@ -244,7 +246,7 @@ const actions = {
     return result;
   },
   /** Starts an agent on the pull request's own branch that runs /fix-pr for whatever is wrong with it. */
-  async 'pr.fix'({ key }) {
+  async 'pr.fix'({ key, runner }) {
     need(!reviews.some((review) => review.key === key && review.status === 'running'), 'An agent is already working on this pull request');
     const pr = need(findPr(key), 'Unknown pull request');
     need(pr.role === 'author', 'Only your own pull requests can be fixed from here');
@@ -252,9 +254,10 @@ const actions = {
     need(needs.length, 'Nothing to fix on this pull request');
     needRoom();
     installFixSkill();
+    const chosen = runnerFrom(runner, installedAgents);
     const worktree = await workspaceFor(pr);
     const startedAt = Date.now();
-    const result = await orca(['agent', 'launch', '--agent', 'claude', '--surface', 'terminal', '--worktree', worktree.selector, '--prompt', `/fix-pr ${pr.url} ${needs.map((flag) => `--${flag}`).join(' ')}`]);
+    const result = await orca(launchArgs(chosen, worktree.selector, skillPrompt(chosen, 'fix-pr', `${pr.url} ${needs.map((flag) => `--${flag}`).join(' ')}`)));
     if (result.outcome?.handle) {
       reviews = reviews.filter((review) => review.key !== key);
       reviews.push({ key, kind: 'fix', needs, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running' });
@@ -424,7 +427,7 @@ server.listen(PORT, HOST, () => {
   const address = `http://${HOST}:${PORT}`;
   console.log(`Orca Deck  ${address}`);
   installSkills();
-  orca(['agent', 'installed']).then((result) => (installedAgents = result.agents)).catch(() => {});
+  harnesses().then((list) => (installedAgents = list)).catch(() => {});
   const loop = async () => {
     const began = Date.now();
     await refresh('orca');

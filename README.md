@@ -131,6 +131,17 @@ A step past its budget is marked on its block. A working agent with no activity 
 Agents report by ending their turn with a json block; the server reads it from Claude Code's own session file under `~/.claude/projects` (Orca shortens long messages).
 If an agent stops without one, the run shows **Ask it again**. Runs are kept in `.data/workflows.json`. **Cancel** stops the run and closes its agent sessions; the worktree is left as it is.
 
+## Agent and model
+
+Every form that starts work (new task, a Jira ticket's workflow, fix a pull request, review a pull request) has an
+**Agent** list and a **Model** field. The agents are the ones Orca has installed (Claude, Codex, Cursor and so on);
+the model is any id that agent accepts, with suggestions for Claude, and empty means the agent's own default.
+The last choice is remembered. All steps of one workflow run use the same agent and model, shown in the run's header.
+
+Claude is the fully supported agent. With another agent the workflow reads results through Orca instead of Claude
+Code's session files, skills are handed over as "read this file and follow it", token counts are not shown, and
+"run tools without asking" has no effect.
+
 ## Jira
 
 Tickets assigned to you, newest change first. The selector switches between **Updated in the last 7 days** (the default, done tickets included) and **All open**. Click a row for the description.

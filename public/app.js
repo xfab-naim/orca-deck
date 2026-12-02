@@ -359,11 +359,62 @@ function renderJira() {
   setHtml($('#jiraList'), html);
 }
 
+// ---- which agent program (harness) and model does the work -------------------
+// One choice per piece of work: every step of a workflow run uses the same two.
+
+const savedRunner = () => {
+  try {
+    return JSON.parse(localStorage.getItem('deck-runner')) || {};
+  } catch {
+    return {};
+  }
+};
+const harnessList = () => (S.orca.harnesses?.length ? S.orca.harnesses : [{ id: 'claude', name: 'Claude', default: true, models: [] }]);
+
+/** The two fields. `what` says what the choice applies to. */
+function runnerFields(what) {
+  const saved = savedRunner();
+  const list = harnessList();
+  const chosen = list.find((item) => item.id === saved.agent) || list.find((item) => item.default) || list[0];
+  const model = saved.models?.[chosen.id] || '';
+  return `<div class="runner">
+    <label>Agent<select name="agent">${list.map((item) => `<option value="${esc(item.id)}"${item.id === chosen.id ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
+    <label>Model<input name="model" list="runnerModels" value="${esc(model)}" placeholder="the agent's default" autocomplete="off" spellcheck="false"></label>
+    <datalist id="runnerModels">${chosen.models.map((id) => `<option value="${esc(id)}">`).join('')}</datalist>
+    <span class="dim">Used for ${esc(what)}.</span>
+  </div>`;
+}
+
+/** Reads the choice from a form and remembers it for next time. */
+function runnerOf(form) {
+  const agent = form.agent.value;
+  const model = form.model.value.trim();
+  const saved = savedRunner();
+  localStorage.setItem('deck-runner', JSON.stringify({ agent, models: { ...saved.models, [agent]: model } }));
+  return { agent, model };
+}
+
+/** Fills the placeholders that are still empty (the list of harnesses arrives after the page). */
+function drawRunners() {
+  if (!S.orca.harnesses?.length) return;
+  for (const place of document.querySelectorAll('[data-runner]:empty')) place.innerHTML = runnerFields(place.dataset.runner);
+}
+
+// Another harness has other models: swap the suggestions and the remembered model.
+document.addEventListener('change', (event) => {
+  if (event.target.name !== 'agent' || !event.target.closest('.runner')) return;
+  const box = event.target.closest('.runner');
+  const harness = harnessList().find((item) => item.id === event.target.value);
+  box.querySelector('datalist').innerHTML = (harness?.models || []).map((id) => `<option value="${esc(id)}">`).join('');
+  box.querySelector('[name=model]').value = savedRunner().models?.[event.target.value] || '';
+});
+
 function openTicketWorkflow(ticket) {
   dialog.innerHTML = `<form data-form="ticket" data-key="${esc(ticket.key)}">
     <h2>Start a workflow for ${esc(ticket.key)}?</h2>
     <p>${esc(ticket.title)}</p>
     <div class="plan">A new run of its own, with its own worktree, branch and agents. The ticket's title and description are the task; the first agent asks you questions before anything is built.</div>
+    ${runnerFields('every step of this run')}
     <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
     <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
     <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Start</button></div>
@@ -537,6 +588,7 @@ function wfCard(run) {
       ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request</a>` : ''}
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
       ${run.worktree ? `<span class="tag">${esc(run.worktree.branch)}</span>` : ''}
+      ${run.options?.agent ? `<span class="tag" title="The agent and model every step of this run uses">${esc(harnessList().find((item) => item.id === run.options.agent)?.name || run.options.agent)}${run.options.model ? ` · ${esc(modelName(run.options.model))}` : ''}</span>` : ''}
       <span class="spacer"></span>
       <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}">${ended ? 'Remove' : 'Cancel'}</button>
     </div>
@@ -552,6 +604,7 @@ function wfCardBody(run, id) {
 
 /** Each run keeps its own element, so typing in one run's form survives updates to the others. */
 function renderWorkflows() {
+  drawRunners();
   const list = $('#wfList');
   const wanted = new Set(S.workflows.map((run) => run.id));
   for (const element of [...list.children]) if (!wanted.has(element.dataset.run)) element.remove();
@@ -791,6 +844,7 @@ function openFix(pr) {
     <div class="plan">An agent runs <code>/fix-pr</code> in the Orca workspace on <code>${esc(pr.branch)}</code> (created if there is none) and pushes to the pull request:
       <ul>${flags.map((flag) => `<li>${esc(detail[flag])}</li>`).join('')}</ul>
       It does not merge or mark the pull request ready. The session closes itself when nothing is left to fix.</div>
+    ${runnerFields('this fix')}
     <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Start</button></div>
   </form>`;
   dialog.showModal();
@@ -801,6 +855,7 @@ async function openReview(pr) {
     <h2>${pr.myReview ? 'Re-review' : 'Review'} with /review-pr?</h2>
     <p>${esc(pr.title)} <span class="dim">· ${esc(pr.repo.split('/')[1])} #${pr.number}</span></p>
     <p class="plan" id="reviewPlan">Finding the skill…</p>
+    ${runnerFields('this review')}
     <label class="check"><input type="checkbox" name="dryRun"> Dry run: show the findings, post nothing</label>
     <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" disabled>Start review</button></div>
   </form>`;
@@ -931,11 +986,13 @@ document.addEventListener('submit', async (event) => {
     let ok;
     let flashRun = null;
     if (form.dataset.form === 'wf-start') {
-      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked }, 'Started. Questions will appear here.');
+      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form) }, 'Started. Questions will appear here.');
       if (ok) {
         shots.delete('task');
         drawShots('task');
         form.reset();
+        form.querySelector('[data-runner]').innerHTML = ''; // drawn again with the choice just saved
+        drawRunners();
         form.hidden = true;
       }
     } else if (form.dataset.form === 'wf-answer') {
@@ -958,13 +1015,13 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (form.dataset.form === 'ticket') {
-    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked }, 'Started. Questions will pop up here.')) {
+    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form) }, 'Started. Questions will pop up here.')) {
       dialog.close();
       readLive();
       scrollTo({ top: 0, behavior: 'smooth' });
     }
   } else if (form.dataset.form === 'fix') {
-    if (await act('pr.fix', { key: form.dataset.key }, 'Started. Progress shows on the pull request.')) {
+    if (await act('pr.fix', { key: form.dataset.key, runner: runnerOf(form) }, 'Started. Progress shows on the pull request.')) {
       dialog.close();
       readLive();
       refresh('agents');
@@ -974,7 +1031,7 @@ document.addEventListener('submit', async (event) => {
       dialog.close();
       refresh('prs');
     }
-  } else if (await act('pr.review', { key: form.dataset.key, dryRun: form.dryRun.checked }, 'Review started. The agent appears under Agents.')) {
+  } else if (await act('pr.review', { key: form.dataset.key, dryRun: form.dryRun.checked, runner: runnerOf(form) }, 'Review started. The agent appears under Agents.')) {
     dialog.close();
     readLive();
     refresh('agents');
