@@ -518,10 +518,21 @@ function wfNow(run) {
   </div>`;
 }
 
+// Runs the user folded down to their header and progress line. Kept across reloads.
+const wfMin = new Set(JSON.parse(localStorage.getItem('deck-wf-min') || '[]'));
+function foldRun(id, fold = !wfMin.has(id)) {
+  if (fold) wfMin.add(id);
+  else wfMin.delete(id);
+  localStorage.setItem('deck-wf-min', JSON.stringify([...wfMin]));
+  renderWorkflows();
+}
+
 function wfCard(run) {
   const id = esc(run.id);
   const ended = ['done', 'cancelled', 'failed'].includes(run.stage);
-  return `<div class="wf-head">
+  const min = wfMin.has(run.id);
+  return `<div class="wf-head" data-fold="${id}" title="${min ? 'Show this run' : 'Minimize this run'}">
+      <button class="wf-min" aria-expanded="${!min}" aria-label="${min ? 'Show' : 'Minimize'} ${esc(run.title)}">${min ? '▸' : '▾'}</button>
       <div class="item-title">${esc(run.title)}</div>
       ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request</a>` : ''}
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
@@ -530,7 +541,11 @@ function wfCard(run) {
       <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}">${ended ? 'Remove' : 'Cancel'}</button>
     </div>
     ${wfProgress(run)}
-    ${wfStepper(run)}
+    ${min ? '' : wfCardBody(run, id)}`;
+}
+
+function wfCardBody(run, id) {
+  return `${wfStepper(run)}
     ${wfNow(run)}
     <details class="wf-log" data-keep="log:${id}"${S.open.has(`log:${run.id}`) ? ' open' : ''}><summary>History (${run.log.length})</summary><ul>${[...run.log].reverse().map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>`;
 }
@@ -823,6 +838,9 @@ function toggle(key) {
 }
 
 document.addEventListener('click', (event) => {
+  // A run's header folds and unfolds it; its links and buttons keep their own job.
+  const head = event.target.closest('[data-fold]');
+  if (head && !event.target.closest('a, button:not(.wf-min)')) return foldRun(head.dataset.fold);
   const target = event.target;
   if (target === dialog || target.closest('[data-close]')) return dialog.close();
   if (target.closest('a')) return;
@@ -894,6 +912,7 @@ document.addEventListener('change', (event) => {
 });
 
 function showRun(id) {
+  if (wfMin.has(id)) foldRun(id, false);
   const card = document.querySelector(`#wfList [data-run="${CSS.escape(id)}"]`);
   if (!card) return false;
   card.scrollIntoView({ behavior: 'smooth', block: 'start' });

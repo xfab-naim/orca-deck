@@ -1,0 +1,308 @@
+#!/usr/bin/env node
+// The orca-deck command: starts, stops and inspects the dashboard, and sets up
+// private phone access through Tailscale. No dependencies.
+import { spawn } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { run } from '../lib/exec.mjs';
+import { HOME, IS_BINARY, config, saveConfig } from '../lib/home.mjs';
+
+const VERSION = '0.2.0';
+const PID_FILE = join(HOME, 'server.pid');
+const LOG_FILE = join(HOME, 'server.log');
+const [command = 'help', ...rest] = process.argv.slice(2);
+const flag = (name) => rest.includes(`--${name}`);
+const option = (name) => (rest.includes(`--${name}`) ? rest[rest.indexOf(`--${name}`) + 1] : undefined);
+const port = () => Number(option('port') || process.env.PORT || config().port || 4517);
+const address = () => `http://127.0.0.1:${port()}`;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const fail = (message) => {
+  console.error(message);
+  process.exit(1);
+};
+
+const HELP = `orca-deck ${VERSION}  dashboard for Orca agents, pull requests and Jira
+
+Usage: orca-deck <command>
+
+  start [--port N] [--open]   Start the dashboard in the background
+  stop                        Stop it
+  restart                     Stop, then start
+  status                      Say whether it runs, where, and the phone link
+  open                        Open the dashboard in the browser
+  logs [-f]                   Print the server log (-f keeps following)
+  serve [--open]              Run in the foreground (Ctrl+C stops it)
+  doctor                      Check the tools Orca Deck needs
+  phone                       Set up private phone access through Tailscale
+  phone status | off          Show or switch off phone access
+  phone reset                 Sign out of Tailscale and start over with a new link
+                              (use it after a failed sign-in, or to change account)
+  phone --auth-key KEY        Sign in with a Tailscale auth key, without a browser
+  phone --name NAME           The computer's name in the phone link
+  version
+
+Data lives in ${HOME}
+Jira needs JIRA_API_TOKEN in the environment of the shell that runs "start".`;
+
+// ---- the server process -------------------------------------------------------
+
+function runningPid() {
+  try {
+    const pid = Number(readFileSync(PID_FILE, 'utf8'));
+    process.kill(pid, 0); // throws when no such process
+    return pid;
+  } catch {
+    return null;
+  }
+}
+
+async function answers() {
+  try {
+    return (await fetch(address(), { signal: AbortSignal.timeout(2000) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+async function start() {
+  if (runningPid()) return console.log(`Already running: ${address()}`);
+  if (await answers()) fail(`Something already answers on ${address()} that this command did not start. Stop it, or use --port.`);
+  if (option('port')) saveConfig({ port: port() });
+  const log = openSync(LOG_FILE, 'a');
+  // The executable runs itself again; a checkout runs this file again.
+  const args = IS_BINARY ? ['serve'] : [process.argv[1], 'serve'];
+  const child = spawn(process.execPath, args, { detached: true, stdio: ['ignore', log, log], env: { ...process.env, PORT: String(port()) } });
+  child.unref();
+  closeSync(log);
+  writeFileSync(PID_FILE, String(child.pid));
+  for (let tries = 0; tries < 40; tries++) {
+    if (await answers()) {
+      console.log(`Orca Deck  ${address()}`);
+      const phone = config().phone;
+      if (phone) console.log(`Phone      ${phone}`);
+      if (!process.env.JIRA_API_TOKEN) console.log('Note: JIRA_API_TOKEN is not set, so the Jira panel will be empty.');
+      if (flag('open')) await run('open', [address()]);
+      return;
+    }
+    if (!runningPid()) break;
+    await sleep(250);
+  }
+  rmSync(PID_FILE, { force: true });
+  fail(`It did not start. Last lines of ${LOG_FILE}:\n${tail(15)}`);
+}
+
+async function stop() {
+  const pid = runningPid();
+  if (!pid) return console.log('Not running.');
+  process.kill(pid, 'SIGTERM');
+  for (let tries = 0; tries < 40 && runningPid(); tries++) await sleep(100);
+  if (runningPid()) process.kill(pid, 'SIGKILL');
+  rmSync(PID_FILE, { force: true });
+  console.log('Stopped.');
+}
+
+const tail = (count) => (existsSync(LOG_FILE) ? readFileSync(LOG_FILE, 'utf8').trimEnd().split('\n').slice(-count).join('\n') : '(no log yet)');
+
+async function status() {
+  const pid = runningPid();
+  if (pid) console.log(`Running    ${address()}  (pid ${pid})`);
+  else console.log((await answers()) ? `Running    ${address()}  (not started by this command)` : 'Not running. Start it with: orca-deck start');
+  const phone = config().phone;
+  const state = phone ? await tailscaleState() : null;
+  console.log(`Phone      ${phone ? `${phone}${state?.running ? '' : '  (Tailscale is not connected; run: orca-deck phone)'}` : 'off. Set it up with: orca-deck phone'}`);
+  console.log(`Data       ${HOME}`);
+}
+
+// ---- doctor -------------------------------------------------------------------
+
+async function has(tool, args = ['--version']) {
+  const result = await run(tool, args, { timeout: 15_000 }).catch(() => null);
+  return result && result.code === 0 ? (result.stdout || result.stderr).trim().split('\n')[0] : null;
+}
+
+async function doctor() {
+  const checks = [
+    ['node 20 or newer', Number(process.versions.node.split('.')[0]) >= 20 ? `v${process.versions.node}` : null, 'Install Node 20 or newer.'],
+    ['orca', await has(process.env.ORCA_BIN || 'orca', ['status', '--json']).then((out) => out && 'found'), 'Install Orca and its command line tool; the dashboard reads everything through it.'],
+    ['gh, signed in', await has(process.env.GH_BIN || 'gh', ['auth', 'status']).then((out) => out && 'signed in'), 'Install GitHub CLI and run: gh auth login'],
+    ['claude', await has('claude'), 'Install Claude Code; workflow agents are Claude sessions.'],
+    ['Jira token (optional)', process.env.JIRA_API_TOKEN ? 'set' : null, 'Export JIRA_API_TOKEN to see your tickets.'],
+    ['tailscale (optional)', (await tailscaleBin()) ? 'found' : null, 'Only for phone access: brew install tailscale, or let "orca-deck phone" do it.'],
+  ];
+  let missing = 0;
+  for (const [name, found, hint] of checks) {
+    const optional = name.includes('optional');
+    if (!found && !optional) missing++;
+    console.log(`${found ? 'ok     ' : optional ? 'absent ' : 'MISSING'} ${name}${found ? `  ${found}` : `\n        ${hint}`}`);
+  }
+  process.exitCode = missing ? 1 : 0;
+}
+
+// ---- phone access through Tailscale -------------------------------------------
+// A machine that already runs Tailscale (the app or a system service) is used as
+// it is. Otherwise a private copy runs without admin rights, in userspace mode.
+
+const TS_DIR = join(HOME, 'tailscale');
+const TS_SOCKET = join(TS_DIR, 'tailscaled.sock');
+const TS_PLACES = ['tailscale', '/opt/homebrew/bin/tailscale', '/usr/local/bin/tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale'];
+let tailscale = null; // { bin, args } once found
+
+async function tailscaleBin() {
+  for (const bin of TS_PLACES) if (await has(bin, ['version'])) return bin;
+  return null;
+}
+
+async function ts(args, options = {}) {
+  return run(tailscale.bin, [...tailscale.args, ...args], { timeout: 30_000, ...options });
+}
+
+async function tailscaleState() {
+  const bin = await tailscaleBin();
+  if (!bin) return null;
+  // Prefer the machine's own Tailscale; fall back to the private copy.
+  for (const args of [[], [`--socket=${TS_SOCKET}`]]) {
+    tailscale = { bin, args };
+    const result = await ts(['status', '--json']).catch(() => null);
+    if (!result || result.code !== 0) continue;
+    try {
+      const status = JSON.parse(result.stdout);
+      return { own: args.length > 0, running: status.BackendState === 'Running', loginUrl: status.AuthURL || null, name: (status.Self?.DNSName || '').replace(/\.$/, '') };
+    } catch {
+      /* not JSON: this daemon is not usable */
+    }
+  }
+  return { own: true, down: true, running: false };
+}
+
+async function startOwnDaemon(bin) {
+  mkdirSync(TS_DIR, { recursive: true });
+  const daemon = bin.endsWith('/tailscale') ? `${bin}d` : 'tailscaled';
+  if (!(await has(daemon, ['--version']))) fail('Found tailscale but not its tailscaled service. Install it with: brew install tailscale');
+  const log = openSync(join(TS_DIR, 'tailscaled.log'), 'a');
+  spawn(daemon, ['--tun=userspace-networking', `--socket=${TS_SOCKET}`, `--statedir=${TS_DIR}`], { detached: true, stdio: ['ignore', log, log] }).unref();
+  closeSync(log);
+  tailscale = { bin, args: [`--socket=${TS_SOCKET}`] };
+  for (let tries = 0; tries < 40; tries++) {
+    const result = await ts(['status', '--json']).catch(() => null);
+    if (result?.stdout.includes('BackendState')) return;
+    await sleep(250);
+  }
+  fail(`Tailscale did not start. See ${join(TS_DIR, 'tailscaled.log')}`);
+}
+
+async function phone() {
+  const sub = rest[0] && !rest[0].startsWith('-') ? rest[0] : undefined; // later words are option values
+  if (sub === 'status') {
+    const state = await tailscaleState();
+    if (!state) return console.log('Tailscale is not installed. Run: orca-deck phone');
+    return console.log(config().phone && state.running ? `On: ${config().phone}` : state.running ? 'Tailscale is connected, but phone access is off. Run: orca-deck phone' : `Tailscale is not signed in.${state.loginUrl ? ` Sign in at ${state.loginUrl}` : ' Run: orca-deck phone'}`);
+  }
+  if (sub === 'off') {
+    if (await tailscaleState()) await ts(['serve', 'reset']).catch(() => {});
+    saveConfig({ phone: null, hosts: [] });
+    if (runningPid()) {
+      await stop();
+      await start();
+    }
+    return console.log('Phone access is off.');
+  }
+
+  if (sub === 'reset') {
+    const state = await tailscaleState();
+    if (state && !state.down) {
+      await ts(['serve', 'reset']).catch(() => {});
+      await ts(['logout']).catch(() => {});
+      // The private copy is stopped and its saved sign-in removed, so nothing of the old account is left.
+      if (state.own) {
+        await run('pkill', ['-f', `--socket=${TS_SOCKET}`]);
+        rmSync(TS_DIR, { recursive: true, force: true });
+      }
+    }
+    saveConfig({ phone: null, hosts: [] });
+    console.log('Signed out of Tailscale. Starting over.');
+  } else if (sub) fail(`Unknown: phone ${sub}. Use: phone, phone status, phone off, phone reset.`);
+
+  let bin = await tailscaleBin();
+  if (!bin) {
+    if (!(await has('brew'))) fail('Tailscale is not installed and Homebrew is not available to install it.\nInstall Tailscale from https://tailscale.com/download, then run this again.');
+    console.log('Installing Tailscale with Homebrew (no admin rights needed)...');
+    const result = await run('brew', ['install', 'tailscale'], { timeout: 1_800_000 });
+    bin = await tailscaleBin();
+    if (!bin) fail(`Homebrew could not install Tailscale:\n${result.stderr.trim().split('\n').slice(-5).join('\n')}`);
+  }
+
+  let state = await tailscaleState();
+  if (state.down) {
+    await startOwnDaemon(bin);
+    state = await tailscaleState();
+  }
+  if (!state.running) {
+    // "up" keeps waiting for the sign-in, so it runs detached while the link is read from the status.
+    const key = option('auth-key');
+    spawn(tailscale.bin, [...tailscale.args, 'up', ...(state.own ? [`--hostname=${option('name') || 'orca-deck'}`] : []), ...(key ? [`--auth-key=${key}`] : [])], { detached: true, stdio: 'ignore' }).unref();
+    let shown = null;
+    const wait = flag('no-wait') ? 20_000 : 900_000;
+    for (const began = Date.now(); Date.now() - began < wait; await sleep(2000)) {
+      state = await tailscaleState();
+      if (state.running) break;
+      if (state.loginUrl && state.loginUrl !== shown) {
+        shown = state.loginUrl;
+        console.log(`\nSign this computer in to Tailscale. Open this link on any device:\n\n  ${shown}\n\nThen install the Tailscale app on your phone and sign in with the same account.
+If the page says "Authorization failed ... logged into another tailnet", that browser is already signed in to
+a different Tailscale account: sign in with that account, or sign out at https://login.tailscale.com/logout and
+open the link again. To avoid the browser, make a key at https://login.tailscale.com/admin/settings/keys and run:
+  orca-deck phone --auth-key <key>\n${flag('no-wait') ? 'Run "orca-deck phone" again after signing in.' : 'Waiting for the sign-in...'}`);
+        if (flag('no-wait')) return;
+      }
+    }
+    if (!state.running) fail('Still not signed in. Run "orca-deck phone" again when ready.');
+  }
+
+  // Tailscale serves the dashboard under this machine's private name; only devices on the same account reach it.
+  const target = `http://127.0.0.1:${port()}`;
+  let scheme = 'https';
+  let served = await ts(['serve', '--bg', '--https=443', target], { timeout: 60_000 });
+  if (served.code !== 0) {
+    // HTTPS needs certificates switched on for the account; plain HTTP inside the private network works without.
+    scheme = 'http';
+    const first = (served.stderr || served.stdout).trim();
+    served = await ts(['serve', '--bg', '--http=80', target], { timeout: 60_000 });
+    if (served.code !== 0) fail(`Tailscale could not share the dashboard:\n${first}\n${(served.stderr || served.stdout).trim()}`);
+  }
+  const url = `${scheme}://${state.name}`;
+  saveConfig({ phone: url, hosts: [state.name, `${state.name}:${scheme === 'https' ? 443 : 80}`] });
+  if (runningPid()) await stop();
+  await start();
+  console.log(`\nPhone link: ${url}\nIt works on devices signed in to your Tailscale account, with Tailscale switched on.`);
+}
+
+// ---- dispatch -----------------------------------------------------------------
+
+const COMMANDS = {
+  help: () => console.log(HELP),
+  version: () => console.log(VERSION),
+  serve: () => import('../server.mjs'),
+  start,
+  stop,
+  restart: async () => {
+    await stop();
+    await start();
+  },
+  status,
+  open: async () => {
+    if (!(await answers())) await start();
+    await run('open', [address()]);
+  },
+  logs: () => {
+    if (!flag('f') && !rest.includes('-f')) return console.log(tail(200));
+    spawn('tail', ['-n', '50', '-f', LOG_FILE], { stdio: 'inherit' });
+  },
+  doctor,
+  phone,
+};
+const alias = { '--help': 'help', '-h': 'help', '--version': 'version', '-v': 'version' };
+const chosen = COMMANDS[alias[command] || command];
+if (!chosen) fail(`Unknown command "${command}".\n\n${HELP}`);
+// No top-level await: the single-file build is CommonJS.
+Promise.resolve(chosen()).catch((error) => fail(error.message));

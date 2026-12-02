@@ -3,13 +3,68 @@
 One local page with two lists: the pull requests waiting on you, and the agents Orca is running.
 It reads through the `orca` and `gh` CLIs and has no dependencies.
 
+## Install
+
+Needs the Orca app running, `gh auth login` done, and Claude Code.
+
 ```sh
-npm start          # serves http://127.0.0.1:4517 and opens it
-npm run dev        # same, restarting when server files change
-npm test
+npm install -g github:xfab-naim/orca-deck   # needs Node 20 or newer
+orca-deck doctor                            # checks orca, gh, claude
+orca-deck start --open
 ```
 
-Needs Node 20 or newer, the Orca app running, and `gh auth login` done.
+Or build one executable that needs no Node on the machine that runs it:
+
+```sh
+npm run build:binary      # writes dist/orca-deck
+```
+
+The build needs an official Node 25.5 or newer from nodejs.org; Homebrew's Node cannot write executables.
+With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
+
+## The orca-deck command
+
+| Command | What it does |
+| --- | --- |
+| `orca-deck start [--port N] [--open]` | Starts the dashboard in the background |
+| `orca-deck stop`, `restart` | Stops it, or stops and starts it |
+| `orca-deck status` | Whether it runs, its address, and the phone link |
+| `orca-deck open` | Opens the dashboard in the browser, starting it if needed |
+| `orca-deck logs [-f]` | Prints the server log |
+| `orca-deck serve` | Runs in the foreground |
+| `orca-deck doctor` | Checks the tools it needs |
+| `orca-deck phone` | Sets up private phone access through Tailscale |
+| `orca-deck phone status`, `phone off` | Shows or switches off phone access |
+| `orca-deck phone reset` | Signs out of Tailscale and starts over with a new link; for a failed sign-in or another account |
+| `orca-deck phone --auth-key KEY` | Signs in with a Tailscale auth key instead of a browser |
+
+Data is kept in `~/.orca-deck` (a checkout that has a `.data` folder keeps using it; `ORCA_DECK_HOME` overrides both).
+The Jira panel needs `JIRA_API_TOKEN` in the environment of the shell that runs `start`.
+
+## From your phone
+
+`orca-deck phone` gives the dashboard a private address that only your own devices can open:
+
+1. It installs Tailscale with Homebrew if it is missing. A machine that already runs Tailscale is used as it is;
+   otherwise a private copy runs without admin rights.
+2. It prints a sign-in link. Open it on any device and sign in.
+3. Install the Tailscale app on the phone, sign in with the same account and switch it on.
+4. It prints the phone link, such as `https://orca-deck.<your-network>.ts.net`, and `orca-deck status` shows it again.
+
+"Authorization failed ... logged into another tailnet" on the sign-in page means that browser is already signed in to a
+different Tailscale account. Sign in with that account, or sign out at https://login.tailscale.com/logout and open the
+link again; `orca-deck phone reset` gives a new link.
+
+The dashboard still listens on 127.0.0.1 only; Tailscale forwards to it. The link works only on devices signed in
+to your Tailscale account. The private copy of Tailscale stops when the computer restarts; run `orca-deck phone` again.
+
+## Working on it
+
+```sh
+npm start          # runs in the foreground and opens the page
+npm run dev        # restarts when server files change
+npm test
+```
 
 ## Pull requests
 
@@ -109,6 +164,9 @@ Pull requests start at 30 seconds because one GitHub read takes about ten. A hid
 ## Files
 
 ```
+bin/orca-deck.mjs   The orca-deck command: start, stop, status, doctor, phone
+scripts/            Builds the single executable
+lib/home.mjs        Where data lives, and how shipped files are read
 server.mjs          HTTP server and the three actions: approve, review with /review-pr, open in Orca
 lib/orca.mjs        `orca ... --json` wrapper and the agent snapshot
 lib/github.mjs      Pull request query and the status rules (classify)
@@ -117,13 +175,18 @@ lib/stats.mjs       Tokens, memory and CPU per agent
 lib/jira.mjs        Jira tickets assigned to you
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
 lib/exec.mjs        Runs a command without a shell
-skills/fix-pr/      The /fix-pr skill: conflicts, CI, review comments
+skills/             Skills the agents use, copied to ~/.claude/skills at start:
+  fix-pr/             /fix-pr: conflicts, CI, review comments (kept up to date)
+  review-pr/          /review-pr: review a pull request and post comments (added only if missing)
+  karpathy-guidelines/  Coding guidelines every workflow agent loads (added only if missing and the plugin is absent)
 public/             The page: index.html, app.js, styles.css
 ```
 
-Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (`github.com/xfabric-sec/olyvr`), `ORCA_BIN`, `GH_BIN`.
+Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (`github.com/xfabric-sec/olyvr`), `ORCA_BIN`, `GH_BIN`, `ORCA_DECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).
 
 ## Security
 
 The server listens on 127.0.0.1 only. Every API call needs a token generated at start and embedded in the page,
 and requests under any other hostname are refused, so another website cannot drive your CLIs through it.
+The only other accepted hostname is the Tailscale one that `orca-deck phone` sets up; anyone on your Tailscale account
+can then use the dashboard, including starting agents, so keep that account to your own devices.

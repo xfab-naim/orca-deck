@@ -428,3 +428,8 @@ dialog .plan { border: 1px dashed var(--line); }
 /* What the user sent back from manual testing, shown while the builder fixes it. */
 .reported { margin: 8px 0 4px; padding: 6px 10px; border-left: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .reported p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
+
+/* A run folds down to its header and progress line. */
+.wf-head[data-fold] { cursor: pointer; }
+.wf-min { border: 0; background: none; padding: 0 2px; color: var(--dim); font: inherit; cursor: pointer; }
+.wf:not(:has(.wf-box, .wf-log)) { padding-bottom: 10px; }

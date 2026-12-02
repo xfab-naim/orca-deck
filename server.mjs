@@ -4,10 +4,9 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { HOME, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { closeSession, orca, snapshot } from './lib/orca.mjs';
 import { approve, pullRequests } from './lib/github.mjs';
@@ -16,12 +15,11 @@ import { Workflows } from './lib/workflow.mjs';
 import { agentStats } from './lib/stats.mjs';
 import { RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
 
-const ROOT = dirname(fileURLToPath(import.meta.url));
-const PUBLIC = join(ROOT, 'public');
-const PORT = Number(process.env.PORT || 4517);
+const SETTINGS = config();
+const PORT = Number(process.env.PORT || SETTINGS.port || 4517);
 const HOST = '127.0.0.1';
 // Extra hostnames the page may be reached under, for a private proxy such as `tailscale serve`.
-const EXTRA_HOSTS = new Set((process.env.DECK_HOSTS || '').split(',').map((name) => name.trim()).filter(Boolean));
+const EXTRA_HOSTS = new Set([...(process.env.DECK_HOSTS || '').split(','), ...(SETTINGS.hosts || [])].map((name) => name.trim()).filter(Boolean));
 const ORCA_POLL_MS = Number(process.env.ORCA_POLL_MS || 3000);
 // Agents that build and test are heavy: several at once filled this machine's memory and hung Orca.
 const MAX_HEAVY_AGENTS = Number(process.env.MAX_HEAVY_AGENTS || 2);
@@ -37,7 +35,7 @@ function needRoom() {
 // Every request must carry this token, so no other web page can drive the CLIs.
 const TOKEN = randomBytes(24).toString('hex');
 
-const lifecycle = new Lifecycle(join(ROOT, '.data', 'lifecycle.jsonl'));
+const lifecycle = new Lifecycle(join(HOME, 'lifecycle.jsonl'));
 const slices = {
   orca: { ok: false, error: null, at: 0, agents: [], worktrees: [], repos: [] },
   github: { ok: false, error: null, at: 0, viewer: null, prs: [] },
@@ -47,7 +45,7 @@ let jiraRange = 'week'; // which tickets the page last asked for
 let installedAgents = [];
 
 // Pull requests the user discarded. They stay hidden until restored.
-const DISCARDED_FILE = join(ROOT, '.data', 'discarded.json');
+const DISCARDED_FILE = join(HOME, 'discarded.json');
 const discarded = new Set(existsSync(DISCARDED_FILE) ? JSON.parse(readFileSync(DISCARDED_FILE, 'utf8')) : []);
 function saveDiscarded() {
   writeFileSync(DISCARDED_FILE, JSON.stringify([...discarded], null, 2));
@@ -55,7 +53,7 @@ function saveDiscarded() {
 }
 
 // Review sessions this server started. Each is closed once its review is on GitHub.
-const REVIEWS_FILE = join(ROOT, '.data', 'reviews.json');
+const REVIEWS_FILE = join(HOME, 'reviews.json');
 let reviews = existsSync(REVIEWS_FILE) ? JSON.parse(readFileSync(REVIEWS_FILE, 'utf8')) : [];
 const saveReviews = () => writeFileSync(REVIEWS_FILE, JSON.stringify(reviews, null, 2));
 const REVIEW_CHECKS = 4; // how often to look for the posted review before leaving the session open
@@ -172,7 +170,7 @@ function refresh(name) {
   return inFlight[name];
 }
 
-const workflows = new Workflows(join(ROOT, '.data', 'workflows.json'), () => slices.orca, () => refresh('orca'));
+const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca, () => refresh('orca'));
 
 // ---- actions ---------------------------------------------------------------
 
@@ -270,11 +268,37 @@ const FIX_FLAGS = ['conflicts', 'comments', 'ci']; // the order /fix-pr works in
 
 /** Copies this project's fix-pr skill into ~/.claude/skills, where Claude Code loads it in any checkout. */
 function installFixSkill() {
-  const text = readFileSync(join(ROOT, 'skills', 'fix-pr', 'SKILL.md'), 'utf8');
-  const target = join(homedir(), '.claude', 'skills', 'fix-pr', 'SKILL.md');
-  if (existsSync(target) && readFileSync(target, 'utf8') === text) return;
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, text);
+  installSkill('fix-pr', ['SKILL.md'], true);
+}
+
+/**
+ * Copies a skill shipped with Orca Deck into ~/.claude/skills. `own` skills are
+ * kept up to date; the others are only added when missing, so a copy the user
+ * already has (or has changed) is never replaced.
+ */
+function installSkill(name, files, own) {
+  const folder = join(homedir(), '.claude', 'skills', name);
+  if (!own && existsSync(folder)) return;
+  for (const file of files) {
+    const body = shipped(`skills/${name}/${file}`);
+    const target = join(folder, file);
+    if (existsSync(target) && readFileSync(target).equals(body)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, body);
+  }
+}
+
+/** The skills the workflow and review agents are told to use. */
+function installSkills() {
+  try {
+    installSkill('fix-pr', ['SKILL.md'], true);
+    installSkill('review-pr', ['SKILL.md', 'scripts/post_review.py'], false);
+    // The Karpathy guidelines also come as a Claude Code plugin; with the plugin installed this copy is not needed.
+    const plugins = join(homedir(), '.claude', 'plugins', 'installed_plugins.json');
+    if (!(existsSync(plugins) && readFileSync(plugins, 'utf8').includes('andrej-karpathy-skills'))) installSkill('karpathy-guidelines', ['SKILL.md'], false);
+  } catch (error) {
+    console.error(`skills: ${error.message}`);
+  }
 }
 
 /** The Orca workspace on the pull request's branch; one is created when there is none. */
@@ -352,7 +376,7 @@ async function api(req, res, url) {
     const kind = need(/^image\/(png|jpeg|gif|webp)$/.exec(body.type || ''), 'Only PNG, JPEG, GIF and WebP pictures can be attached')[1];
     const bytes = Buffer.from(String(body.data || ''), 'base64');
     need(bytes.length > 0 && bytes.length <= 12_000_000, 'The picture is empty or larger than 12 MB');
-    const folder = join(ROOT, '.data', 'attachments');
+    const folder = join(HOME, 'attachments');
     mkdirSync(folder, { recursive: true });
     const file = join(folder, `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}.${kind === 'jpeg' ? 'jpg' : kind}`);
     writeFileSync(file, bytes);
@@ -381,13 +405,12 @@ const server = createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
 
     const relative = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^[/\\]+/, '');
-    const file = join(PUBLIC, relative);
-    if (!file.startsWith(PUBLIC)) return send(res, 403, 'Forbidden', 'text/plain');
-    let body = await readFile(file);
+    if (relative.startsWith('..')) return send(res, 403, 'Forbidden', 'text/plain');
+    let body = shipped(`public/${relative.replaceAll('\\', '/')}`);
     if (relative === 'index.html') body = body.toString().replace('__DECK_TOKEN__', TOKEN);
-    send(res, 200, body, MIME[extname(file)] || 'application/octet-stream');
+    send(res, 200, body, MIME[extname(relative)] || 'application/octet-stream');
   } catch (error) {
-    if (error.code === 'ENOENT') return send(res, 404, 'Not found', 'text/plain');
+    if (error.code === 'ENOENT' || error.code === 'EISDIR') return send(res, 404, 'Not found', 'text/plain');
     send(res, error.status || 500, { error: error.message });
   }
 });
@@ -400,6 +423,7 @@ server.on('error', (error) => {
 server.listen(PORT, HOST, () => {
   const address = `http://${HOST}:${PORT}`;
   console.log(`Orca Deck  ${address}`);
+  installSkills();
   orca(['agent', 'installed']).then((result) => (installedAgents = result.agents)).catch(() => {});
   const loop = async () => {
     const began = Date.now();

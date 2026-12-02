@@ -1,13 +1,27 @@
 {
   "name": "orca-deck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Local dashboard for Orca agents and the pull requests waiting on you",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "start": "node server.mjs --open",
+    "start": "node bin/orca-deck.mjs serve --open",
     "dev": "node --watch server.mjs",
-    "test": "node --test"
-  }
+    "test": "node --test",
+    "build:binary": "node scripts/build-binary.mjs"
+  },
+  "bin": {
+    "orca-deck": "bin/orca-deck.mjs"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "public",
+    "skills",
+    "server.mjs",
+    "README.md"
+  ]
 }
