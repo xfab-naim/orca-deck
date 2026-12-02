@@ -135,11 +135,13 @@ If an agent stops without one, the run shows **Ask it again**. Runs are kept in 
 
 Every form that starts work (new task, a Jira ticket's workflow, fix a pull request, review a pull request) has an
 **Agent** list and a **Model** field. The agents are the ones Orca has installed (Claude, Codex, Cursor and so on);
-the model is any id that agent accepts, with suggestions for Claude, and empty means the agent's own default.
+the model is any id that agent accepts, and empty means the agent's own default. Model names are suggested from
+what the agent's own CLI lists (`opencode models`, `cursor-agent models`), or else from the public catalogue at
+models.dev, refreshed twice a day and kept in `models.json` in the data folder (`MODELS_URL` changes the source).
 The last choice is remembered. All steps of one workflow run use the same agent and model, shown in the run's header.
 
-Claude is the fully supported agent. With another agent the workflow reads results through Orca instead of Claude
-Code's session files, skills are handed over as "read this file and follow it", token counts are not shown, and
+Claude is the fully supported agent. opencode works too: its results are read from its own session record
+(`opencode session export`). With any other agent the workflow reads results through Orca, skills are handed over as "read this file and follow it", token counts are not shown, and
 "run tools without asking" has no effect.
 
 ## Jira
@@ -184,6 +186,7 @@ lib/github.mjs      Pull request query and the status rules (classify)
 lib/lifecycle.mjs   Records agent state changes
 lib/stats.mjs       Tokens, memory and CPU per agent
 lib/jira.mjs        Jira tickets assigned to you
+lib/models.mjs      Model names to suggest for each agent
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
 lib/exec.mjs        Runs a command without a shell
 skills/             Skills the agents use, copied to ~/.claude/skills at start:

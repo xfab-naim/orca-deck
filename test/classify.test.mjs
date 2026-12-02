@@ -136,3 +136,11 @@ test('parseEvent reads the last json block, fenced or bare', async () => {
   assert.equal(parseEvent('```json\n{"other":1}\n```'), null);
   assert.equal(parseEvent('nothing here'), null);
 });
+
+test('model names are read from a CLI listing and from the catalogue', async () => {
+  const { idsFromCli, idsFromCatalogue } = await import('../lib/models.mjs');
+  assert.deepEqual(idsFromCli('\x1b[1mAvailable models\x1b[0m\n\nanthropic/claude-opus-5-5\nopenai/gpt-6.2-sol  (default)\n\nTip: use --model\n'), ['anthropic/claude-opus-5-5', 'openai/gpt-6.2-sol']);
+  const catalogue = { acme: { models: { old: { id: 'a-1', release_date: '2025-01-01' }, gone: { id: 'a-0', status: 'deprecated', release_date: '2026-01-01' }, fresh: { id: 'a-2', release_date: '2026-02-01' } } } };
+  assert.deepEqual(idsFromCatalogue(catalogue, { providers: ['acme'] }), ['a-2', 'a-1']);
+  assert.deepEqual(idsFromCatalogue(catalogue, { providers: ['acme'], prefixed: true }), ['acme/a-2', 'acme/a-1']);
+});

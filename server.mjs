@@ -43,6 +43,7 @@ const slices = {
 };
 let jiraRange = 'week'; // which tickets the page last asked for
 let installedAgents = [];
+let harnessesAt = Date.now();
 
 // Pull requests the user discarded. They stay hidden until restored.
 const DISCARDED_FILE = join(HOME, 'discarded.json');
@@ -149,6 +150,11 @@ const READERS = {
     lifecycle.observe(data.agents);
     settleReviews(data.agents).catch((error) => console.error(error.message));
     data.harnesses = installedAgents;
+    // Installed agents and their model names change rarely; look again every minute.
+    if (Date.now() - harnessesAt > 60_000) {
+      harnessesAt = Date.now();
+      harnesses().then((list) => (installedAgents = list)).catch(() => {});
+    }
     data.stats = await agentStats(data.agents, data.worktrees).catch((error) => (console.error(`stats: ${error.message}`), null));
     return data;
   },
