@@ -302,9 +302,8 @@ function installSkills() {
   try {
     installSkill('fix-pr', ['SKILL.md'], true);
     installSkill('review-pr', ['SKILL.md', 'scripts/post_review.py'], false);
-    // The Karpathy guidelines also come as a Claude Code plugin; with the plugin installed this copy is not needed.
-    const plugins = join(homedir(), '.claude', 'plugins', 'installed_plugins.json');
-    if (!(existsSync(plugins) && readFileSync(plugins, 'utf8').includes('andrej-karpathy-skills'))) installSkill('karpathy-guidelines', ['SKILL.md'], false);
+    // This repository's copy of the coding guidelines; /fix-pr reads it from there. Workflow agents get the text in their prompt.
+    installSkill('karpathy-guidelines', ['SKILL.md'], true);
   } catch (error) {
     console.error(`skills: ${error.message}`);
   }

@@ -20,7 +20,7 @@ With no flag, look at the pull request and do every one of the three that applie
 
 ## How to work
 
-Load the skill `karpathy-guidelines` first (it may be listed as `andrej-karpathy-skills:karpathy-guidelines`) and follow it: state your assumptions, make the simplest and smallest change that does the job, touch only what the task needs, and verify the result. If the skill is not available, follow those points anyway.
+Read `~/.claude/skills/karpathy-guidelines/SKILL.md` first (Orca Deck puts it there from its own copy) and follow it: state your assumptions, make the simplest and smallest change that does the job, touch only what the task needs, and verify the result. If the skill is not available, follow those points anyway.
 
 Every command must finish by itself (nothing that waits for keyboard input). If a command shows no output for 5 minutes, stop it and decide again. Do not rerun a failing test in loops: after two attempts, report what you saw.
 

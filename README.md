@@ -124,7 +124,7 @@ The skill lives in `skills/fix-pr/SKILL.md`. The server copies it to `~/.claude/
 
 Each run is drawn like a CI pipeline: a node per step with its state and time, and the bug-hunt loop boxed with its round count. Under it, the step running now: the agent's session title, its workspace and branch, what it is doing, when it last did something, and what it has used.
 
-Every agent the workflow starts gets the same working rules ahead of its own instructions (`WORK_RULES` in `lib/workflow.mjs`): load and follow the `andrej-karpathy-skills:karpathy-guidelines` skill, run only the tests that cover the change and leave the full suite to CI, one test run at a time, no rerunning a flaky test in loops, no command that waits for input or sits silent for 5 minutes, and a time budget per step (understand 15 min, build 30, self-test 30, pull request 10, bug hunt 30, fix 30, ready 10). The `/fix-pr` skill carries the same rules.
+Every agent the workflow starts gets the same working rules ahead of its own instructions (`WORK_RULES` in `lib/workflow.mjs`): the coding guidelines in `skills/karpathy-guidelines/SKILL.md` of this repository, pasted into the prompt word for word (so they reach every agent program and need no skill, plugin or network), run only the tests that cover the change and leave the full suite to CI, one test run at a time, no rerunning a flaky test in loops, no command that waits for input or sits silent for 5 minutes, and a time budget per step (understand 15 min, build 30, self-test 30, pull request 10, bug hunt 30, fix 30, ready 10). The `/fix-pr` skill carries the same rules.
 
 A step past its budget is marked on its block. A working agent with no activity for 10 minutes gets a warning with a button that tells it to stop what hangs and report.
 
@@ -135,8 +135,9 @@ If an agent stops without one, the run shows **Ask it again**. Runs are kept in 
 
 Every form that starts work (new task, a Jira ticket's workflow, fix a pull request, review a pull request) has an
 **Agent** list and a **Model** field. The agents are the ones Orca has installed (Claude, Codex, Cursor and so on);
-the model is any id that agent accepts, and empty means the agent's own default. Model names are suggested from
-what the agent's own CLI lists (`opencode models`, `cursor-agent models`), or else from the public catalogue at
+the model is any id that agent accepts, and empty means the agent's own default. For Claude the names are the ones its own
+`/model` picker has (`fable`, `opus`, `sonnet`, `haiku`), each always meaning the newest model of that family.
+For the others, names are suggested from what the agent's own CLI lists (`opencode models`, `cursor-agent models`), or else from the public catalogue at
 models.dev, refreshed twice a day and kept in `models.json` in the data folder (`MODELS_URL` changes the source).
 The last choice is remembered. All steps of one workflow run use the same agent and model, shown in the run's header.
 
@@ -192,7 +193,7 @@ lib/exec.mjs        Runs a command without a shell
 skills/             Skills the agents use, copied to ~/.claude/skills at start:
   fix-pr/             /fix-pr: conflicts, CI, review comments (kept up to date)
   review-pr/          /review-pr: review a pull request and post comments (added only if missing)
-  karpathy-guidelines/  Coding guidelines every workflow agent loads (added only if missing and the plugin is absent)
+  karpathy-guidelines/  Coding guidelines: pasted into every workflow agent's prompt, and installed for /fix-pr
 public/             The page: index.html, app.js, styles.css
 ```
 
