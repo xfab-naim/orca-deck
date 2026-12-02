@@ -1,6 +1,6 @@
 {
   "name": "orca-deck",
-  "version": "0.2.0",
+  "version": "0.0.0",
   "private": true,
   "description": "Local dashboard for Orca agents and the pull requests waiting on you",
   "type": "module",
@@ -23,5 +23,6 @@
     "skills",
     "server.mjs",
     "README.md"
-  ]
+  ],
+  "repository": "github:xfab-naim/orca-deck"
 }

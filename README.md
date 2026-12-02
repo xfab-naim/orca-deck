@@ -33,10 +33,15 @@ With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
 | `orca-deck logs [-f]` | Prints the server log |
 | `orca-deck serve` | Runs in the foreground |
 | `orca-deck doctor` | Checks the tools it needs |
+| `orca-deck update` | Installs the latest `main` and restarts the dashboard if it runs |
+| `orca-deck version` | Shows which commit is installed |
 | `orca-deck phone` | Sets up private phone access through Tailscale |
 | `orca-deck phone status`, `phone off` | Shows or switches off phone access |
 | `orca-deck phone reset` | Signs out of Tailscale and starts over with a new link; for a failed sign-in or another account |
 | `orca-deck phone --auth-key KEY` | Signs in with a Tailscale auth key instead of a browser |
+
+There are no version numbers: an install is a commit of `main`, and `update` moves to the newest one. An npm install
+downloads it through `gh`; a checkout does `git pull --ff-only`; the single executable has to be built again.
 
 Data is kept in `~/.orca-deck` (a checkout that has a `.data` folder keeps using it; `ORCA_DECK_HOME` overrides both).
 The Jira panel needs `JIRA_API_TOKEN` in the environment of the shell that runs `start`.

@@ -6,9 +6,9 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, write
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../lib/exec.mjs';
-import { HOME, IS_BINARY, config, saveConfig } from '../lib/home.mjs';
+import { HOME, IS_BINARY, ROOT, config, saveConfig } from '../lib/home.mjs';
 
-const VERSION = '0.2.0';
+const REPO = process.env.ORCA_DECK_REPO || 'xfab-naim/orca-deck';
 const PID_FILE = join(HOME, 'server.pid');
 const LOG_FILE = join(HOME, 'server.log');
 const [command = 'help', ...rest] = process.argv.slice(2);
@@ -22,7 +22,7 @@ const fail = (message) => {
   process.exit(1);
 };
 
-const HELP = `orca-deck ${VERSION}  dashboard for Orca agents, pull requests and Jira
+const HELP = `orca-deck  dashboard for Orca agents, pull requests and Jira
 
 Usage: orca-deck <command>
 
@@ -40,7 +40,8 @@ Usage: orca-deck <command>
                               (use it after a failed sign-in, or to change account)
   phone --auth-key KEY        Sign in with a Tailscale auth key, without a browser
   phone --name NAME           The computer's name in the phone link
-  version
+  update                      Install the latest main and restart
+  version                     Show which commit is installed
 
 Data lives in ${HOME}
 Jira needs JIRA_API_TOKEN in the environment of the shell that runs "start".`;
@@ -277,11 +278,67 @@ open the link again. To avoid the browser, make a key at https://login.tailscale
   console.log(`\nPhone link: ${url}\nIt works on devices signed in to your Tailscale account, with Tailscale switched on.`);
 }
 
+// ---- version and update ---------------------------------------------------------
+// There are no version numbers: what is installed is a commit of main, and
+// "update" installs the newest one.
+
+const isCheckout = () => !IS_BINARY && existsSync(join(ROOT, '.git'));
+const git = (args) => run('git', ['-C', ROOT, ...args], { timeout: 120_000 });
+
+/** The commit this copy was built from, as far as it can be known. */
+async function installed() {
+  if (isCheckout()) {
+    const head = await git(['log', '-1', '--format=%h %cs %s']);
+    return `${head.stdout.trim() || 'unknown commit'}  (checkout at ${ROOT})`;
+  }
+  const commit = config().commit;
+  return commit ? `${commit.sha.slice(0, 7)} ${commit.date}  (${IS_BINARY ? 'executable' : 'installed with npm'})` : `unknown commit; "orca-deck update" records it  (${IS_BINARY ? 'executable' : 'installed with npm'})`;
+}
+
+async function update() {
+  if (IS_BINARY) fail(`This single executable cannot replace itself. Build a new one from the latest main:\n  git clone https://github.com/${REPO} && cd orca-deck && npm run build:binary`);
+  const wasRunning = !!runningPid();
+
+  if (isCheckout()) {
+    // A checkout follows its own branch; local edits are never thrown away.
+    const before = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    const pulled = await git(['pull', '--ff-only']);
+    if (pulled.code !== 0) fail(`Could not update this checkout:\n${(pulled.stderr || pulled.stdout).trim()}`);
+    const after = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    if (before === after) return console.log(`Already up to date: ${await installed()}`);
+    console.log(`Updated: ${await installed()}`);
+  } else {
+    // The repository is private, so GitHub is reached through gh, which is signed in already.
+    const head = await run(process.env.GH_BIN || 'gh', ['api', `repos/${REPO}/commits/main`, '--jq', '.sha + " " + (.commit.committer.date | .[0:10])'], { timeout: 60_000 });
+    if (head.code !== 0) fail(`Could not ask GitHub for the latest commit:\n${head.stderr.trim()}`);
+    const [sha, date] = head.stdout.trim().split(' ');
+    if (config().commit?.sha === sha && !flag('force')) return console.log(`Already up to date: ${await installed()}`);
+    const archive = join(HOME, 'update.tgz');
+    const out = openSync(archive, 'w');
+    const fetched = await new Promise((resolve) => spawn(process.env.GH_BIN || 'gh', ['api', `repos/${REPO}/tarball/${sha}`], { stdio: ['ignore', out, 'inherit'] }).on('close', resolve).on('error', () => resolve(1)));
+    closeSync(out);
+    if (fetched !== 0) fail('Could not download the latest main from GitHub.');
+    console.log(`Installing ${sha.slice(0, 7)} (${date})...`);
+    const done = await run('npm', ['install', '-g', '--no-audit', '--no-fund', archive], { timeout: 600_000 });
+    rmSync(archive, { force: true });
+    if (done.code !== 0) fail(`npm could not install it:\n${done.stderr.trim().split('\n').slice(-8).join('\n')}`);
+    saveConfig({ commit: { sha, date } });
+    console.log(`Updated: ${await installed()}`);
+  }
+
+  if (!wasRunning) return console.log('Start it with: orca-deck start');
+  // The running server still has the old code; the new command starts the new one.
+  await stop();
+  const again = await run(process.argv[1], ['start'], { timeout: 60_000 });
+  console.log((again.stdout || again.stderr).trim());
+}
+
 // ---- dispatch -----------------------------------------------------------------
 
 const COMMANDS = {
   help: () => console.log(HELP),
-  version: () => console.log(VERSION),
+  version: async () => console.log(await installed()),
+  update,
   serve: () => import('../server.mjs'),
   start,
   stop,
