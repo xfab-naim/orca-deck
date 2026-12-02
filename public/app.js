@@ -394,8 +394,28 @@ function runnerOf(form) {
   return { agent, model };
 }
 
+// ---- which Orca project a workflow runs in ------------------------------------
+// Only the task workflow uses this; pull requests, agents and Jira show everything.
+
+function projectField() {
+  const list = S.orca.projects || [];
+  if (!list.length) return '<p class="error">Orca has no project a workflow can run in: it needs a git repository with a GitHub remote and a main checkout.</p>';
+  const saved = localStorage.getItem('deck-project');
+  const chosen = list.find((item) => item.id === saved) || list.find((item) => item.default) || list[0];
+  return `<div class="runner"><label>Project<select name="project">${list.map((item) => `<option value="${esc(item.id)}"${item.id === chosen.id ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
+    <span class="dim">The Orca project this run works in: its worktree, branch and pull request.</span></div>`;
+}
+
+/** Reads the chosen project from a form and remembers it for next time. */
+function projectOf(form) {
+  const id = form.project?.value || null;
+  if (id) localStorage.setItem('deck-project', id);
+  return id;
+}
+
 /** Fills the placeholders that are still empty (the list of harnesses arrives after the page). */
 function drawRunners() {
+  if (S.orca.projects) for (const place of document.querySelectorAll('[data-project]:empty')) place.innerHTML = projectField();
   if (!S.orca.harnesses?.length) return;
   for (const place of document.querySelectorAll('[data-runner]:empty')) place.innerHTML = runnerFields(place.dataset.runner);
 }
@@ -414,6 +434,7 @@ function openTicketWorkflow(ticket) {
     <h2>Start a workflow for ${esc(ticket.key)}?</h2>
     <p>${esc(ticket.title)}</p>
     <div class="plan">A new run of its own, with its own worktree, branch and agents. The ticket's title and description are the task; the first agent asks you questions before anything is built.</div>
+    ${projectField()}
     ${runnerFields('every step of this run')}
     <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
     <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
@@ -585,6 +606,7 @@ function wfCard(run) {
   return `<div class="wf-head" data-fold="${id}" title="${min ? 'Show this run' : 'Minimize this run'}">
       <button class="wf-min" aria-expanded="${!min}" aria-label="${min ? 'Show' : 'Minimize'} ${esc(run.title)}">${min ? '▸' : '▾'}</button>
       <div class="item-title">${esc(run.title)}</div>
+      ${run.project ? `<span class="tag" title="The Orca project this run works in">${esc(run.project.name)}</span>` : ''}
       ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request</a>` : ''}
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
       ${run.worktree ? `<span class="tag">${esc(run.worktree.branch)}</span>` : ''}
@@ -986,12 +1008,13 @@ document.addEventListener('submit', async (event) => {
     let ok;
     let flashRun = null;
     if (form.dataset.form === 'wf-start') {
-      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form) }, 'Started. Questions will appear here.');
+      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will appear here.');
       if (ok) {
         shots.delete('task');
         drawShots('task');
         form.reset();
         form.querySelector('[data-runner]').innerHTML = ''; // drawn again with the choice just saved
+        form.querySelector('[data-project]').innerHTML = '';
         drawRunners();
         form.hidden = true;
       }
@@ -1015,7 +1038,7 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (form.dataset.form === 'ticket') {
-    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form) }, 'Started. Questions will pop up here.')) {
+    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will pop up here.')) {
       dialog.close();
       readLive();
       scrollTo({ top: 0, behavior: 'smooth' });

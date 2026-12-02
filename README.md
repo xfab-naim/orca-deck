@@ -136,6 +136,14 @@ A step past its budget is marked on its block. A working agent with no activity 
 Agents report by ending their turn with a json block; the server reads it from Claude Code's own session file under `~/.claude/projects` (Orca shortens long messages).
 If an agent stops without one, the run shows **Ask it again**. Runs are kept in `.data/workflows.json`. **Cancel** stops the run and closes its agent sessions; the worktree is left as it is.
 
+## Project
+
+A workflow runs in one Orca project, chosen in the **Project** list of the New task form and of a Jira ticket's
+"Start workflow" pop-up. The list has every Orca project that is a git repository with a GitHub remote and a main
+checkout; the last choice is remembered, and a run's header shows its project. The new worktree is created from that
+repository's default branch. The choice exists only in the task workflow: pull requests, agents and Jira are not
+filtered by project. `WORKFLOW_REPO` names the project offered first.
+
 ## Agent and model
 
 Every form that starts work (new task, a Jira ticket's workflow, fix a pull request, review a pull request) has an

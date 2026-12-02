@@ -150,6 +150,7 @@ const READERS = {
     lifecycle.observe(data.agents);
     settleReviews(data.agents).catch((error) => console.error(error.message));
     data.harnesses = installedAgents;
+    data.projects = workflows.projects(data);
     // Installed agents and their model names change rarely; look again every minute.
     if (Date.now() - harnessesAt > 60_000) {
       harnessesAt = Date.now();
@@ -200,9 +201,9 @@ const actions = {
     const pr = need(findPr(key), 'Unknown pull request');
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
-  'workflow.start': ({ task, askBeforePr, skipPermissions, runner }) => (needRoom(), workflows.start({ task, askBeforePr, skipPermissions, runner: runnerFrom(runner, installedAgents) })),
+  'workflow.start': ({ task, askBeforePr, skipPermissions, runner, project }) => (needRoom(), workflows.start({ task, askBeforePr, skipPermissions, project, runner: runnerFrom(runner, installedAgents) })),
   /** A workflow run of its own for one Jira ticket: the ticket's text is the task. */
-  'workflow.startFromTicket'({ key, askBeforePr, skipPermissions, runner }) {
+  'workflow.startFromTicket'({ key, askBeforePr, skipPermissions, runner, project }) {
     const ticket = need(slices.jira.tickets.find((item) => item.key === key), 'Unknown ticket; refresh the Jira list');
     need(!workflows.list().some((run) => run.ticket?.key === key && !['done', 'cancelled', 'failed'].includes(run.stage)), `A workflow for ${key} is already running`);
     needRoom();
@@ -215,7 +216,7 @@ const actions = {
       '',
       `Put the ticket key ${ticket.key} in the pull request title.`,
     ].join('\n');
-    return workflows.start({ task, askBeforePr, skipPermissions, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
+    return workflows.start({ task, askBeforePr, skipPermissions, project, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
   },
   'workflow.answer': (body) => workflows.answer(body),
   'workflow.check': (body) => workflows.check(body),

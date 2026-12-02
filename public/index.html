@@ -22,10 +22,11 @@
       <label for="wfTask">Describe the task: the feature to build or the bug to fix</label>
       <textarea id="wfTask" name="task" rows="4" required data-shots="task" placeholder="Paste or drop pictures here too."></textarea>
       <div class="shots" data-shots-for="task"></div>
+      <div data-project></div>
       <div data-runner="every step of this run"></div>
       <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
       <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
-      <p class="dim">Runs in olyvr. An agent first asks you questions here, then a new worktree and branch are created from the latest main.</p>
+      <p class="dim">An agent first asks you questions here, then a new worktree and branch are created in the project from its latest default branch.</p>
       <div class="foot"><button type="button" class="btn" data-wf="new">Cancel</button><button class="btn primary">Start</button></div>
     </form>
     <div id="wfList"></div>
