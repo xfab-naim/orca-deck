@@ -1,0 +1,377 @@
+#!/usr/bin/env node
+// Orca Deck: one local page showing the pull requests waiting on you and the
+// agents Orca is running. Reads through the `orca` and `gh` CLIs. No dependencies.
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { run } from './lib/exec.mjs';
+import { closeSession, orca, snapshot } from './lib/orca.mjs';
+import { approve, pullRequests } from './lib/github.mjs';
+import { Lifecycle } from './lib/lifecycle.mjs';
+import { Workflows } from './lib/workflow.mjs';
+import { agentStats } from './lib/stats.mjs';
+
+const ROOT = dirname(fileURLToPath(import.meta.url));
+const PUBLIC = join(ROOT, 'public');
+const PORT = Number(process.env.PORT || 4517);
+const HOST = '127.0.0.1';
+const ORCA_POLL_MS = Number(process.env.ORCA_POLL_MS || 3000);
+// Agents that build and test are heavy: several at once filled this machine's memory and hung Orca.
+const MAX_HEAVY_AGENTS = Number(process.env.MAX_HEAVY_AGENTS || 2);
+const MAX_MEMORY_PERCENT = Number(process.env.MAX_MEMORY_PERCENT || 75);
+
+/** Refuses to start another build-and-test agent when the machine has no room for it. */
+function needRoom() {
+  const running = reviews.filter((review) => review.kind === 'fix' && review.status === 'running').length + workflows.list().filter((run) => ['build', 'selftest', 'pr', 'review', 'fix'].includes(run.stage)).length;
+  need(running < MAX_HEAVY_AGENTS, `${running} agents are already building and testing. Wait for one to finish; more at once can exhaust this machine's memory.`);
+  const used = slices.orca.stats?.host.memoryUsedPercent;
+  need(!(used > MAX_MEMORY_PERCENT), `Memory is ${Math.round(used)}% used. Starting another agent now risks freezing the machine; wait for running work to finish.`);
+}
+// Every request must carry this token, so no other web page can drive the CLIs.
+const TOKEN = randomBytes(24).toString('hex');
+
+const lifecycle = new Lifecycle(join(ROOT, '.data', 'lifecycle.jsonl'));
+const slices = {
+  orca: { ok: false, error: null, at: 0, agents: [], worktrees: [], repos: [] },
+  github: { ok: false, error: null, at: 0, viewer: null, prs: [] },
+};
+let installedAgents = [];
+
+// Pull requests the user discarded. They stay hidden until restored.
+const DISCARDED_FILE = join(ROOT, '.data', 'discarded.json');
+const discarded = new Set(existsSync(DISCARDED_FILE) ? JSON.parse(readFileSync(DISCARDED_FILE, 'utf8')) : []);
+function saveDiscarded() {
+  writeFileSync(DISCARDED_FILE, JSON.stringify([...discarded], null, 2));
+  return { discarded: [...discarded] };
+}
+
+// Review sessions this server started. Each is closed once its review is on GitHub.
+const REVIEWS_FILE = join(ROOT, '.data', 'reviews.json');
+let reviews = existsSync(REVIEWS_FILE) ? JSON.parse(readFileSync(REVIEWS_FILE, 'utf8')) : [];
+const saveReviews = () => writeFileSync(REVIEWS_FILE, JSON.stringify(reviews, null, 2));
+const REVIEW_CHECKS = 4; // how often to look for the posted review before leaving the session open
+let settling = false;
+
+const REVIEW_KEEP_MS = 10 * 60_000; // how long a finished review stays on its pull request row
+
+/**
+ * Follows each running review to its end. A posted review closes its session:
+ * the Orca tab, and with it the Claude process. A session is closed only when its
+ * agent has stopped and GitHub shows a review from the user newer than the launch.
+ * Otherwise it is left open, because the agent stopped for another reason
+ * (a question, an error) and needs a look. A dry run is always left open.
+ */
+async function settleReviews(agents) {
+  if (settling || !reviews.length) return;
+  settling = true;
+  try {
+    const end = (review, status) => Object.assign(review, { status, endedAt: Date.now() });
+    for (const review of reviews.filter((item) => item.status === 'running')) {
+      const agent = agents.find((item) => item.handle === review.handle);
+      if (!agent) {
+        // Not listed yet right after launch; later it means the user closed it.
+        if (Date.now() - review.startedAt > 60_000) end(review, 'closed');
+        continue;
+      }
+      if (agent.state !== 'done' || agent.wait) {
+        review.checks = 0;
+        continue;
+      }
+      // "Done" must be this run's own, and a fix is given time: GitHub takes a while to see a push.
+      if (!(agent.stateStartedAt > review.startedAt)) continue;
+      if (review.kind === 'fix' && Date.now() - (review.checkedAt || 0) < 30_000) continue;
+      review.checkedAt = Date.now();
+      if (review.dryRun) {
+        end(review, 'finished');
+        continue;
+      }
+      await refresh('github');
+      if (review.kind === 'fix') {
+        // Closed only when nothing it was asked to fix is left; otherwise the agent's report needs a read.
+        const left = findPr(review.key)?.fix;
+        if (left && !review.needs.some((need) => left[need])) {
+          await closeSession(review.handle).catch((error) => console.error(`Could not close ${review.handle}: ${error.message}`));
+          end(review, 'fixed');
+        } else if (++review.checks >= REVIEW_CHECKS) {
+          end(review, 'unfixed');
+        }
+        continue;
+      }
+      const posted = findPr(review.key)?.myReview;
+      if (posted && Date.parse(posted.at) > review.startedAt) {
+        await closeSession(review.handle).catch((error) => console.error(`Could not close ${review.handle}: ${error.message}`));
+        end(review, 'posted');
+      } else if (++review.checks >= REVIEW_CHECKS) {
+        end(review, 'stopped');
+      }
+    }
+    reviews = reviews.filter((review) => review.status === 'running' || Date.now() - review.endedAt < REVIEW_KEEP_MS);
+    saveReviews();
+  } finally {
+    settling = false;
+  }
+}
+
+/** Each tracked review with what its agent is doing now, for the pull request rows. */
+function reviewProgress() {
+  return reviews.map((review) => {
+    const agent = slices.orca.agents.find((item) => item.handle === review.handle);
+    return {
+      key: review.key,
+      kind: review.kind || 'review',
+      needs: review.needs || [],
+      status: review.status,
+      dryRun: review.dryRun,
+      startedAt: review.startedAt,
+      endedAt: review.endedAt || null,
+      agentId: agent?.id || null,
+      tool: agent?.state === 'working' ? agent.tool : null,
+      message: agent?.lastMessage?.replace(/\s+/g, ' ').slice(0, 240) || null,
+      children: agent?.children || [],
+    };
+  });
+}
+
+// ---- sources ---------------------------------------------------------------
+// The page asks for each source on its own interval. Orca is also read in the
+// background, so the agent timeline has no gaps while nobody is looking.
+
+const READERS = {
+  async orca() {
+    const data = await snapshot();
+    lifecycle.observe(data.agents);
+    settleReviews(data.agents).catch((error) => console.error(error.message));
+    data.stats = await agentStats(data.agents, data.worktrees).catch((error) => (console.error(`stats: ${error.message}`), null));
+    return data;
+  },
+  github: pullRequests,
+};
+const inFlight = {};
+
+/** Reads one source into its slice. Concurrent callers share one read. */
+function refresh(name) {
+  inFlight[name] ??= (async () => {
+    try {
+      slices[name] = { ok: true, error: null, at: Date.now(), ...(await READERS[name]()) };
+    } catch (error) {
+      slices[name] = { ...slices[name], ok: false, error: error.message, at: Date.now() };
+    } finally {
+      delete inFlight[name];
+    }
+  })();
+  return inFlight[name];
+}
+
+const workflows = new Workflows(join(ROOT, '.data', 'workflows.json'), () => slices.orca, () => refresh('orca'));
+
+// ---- actions ---------------------------------------------------------------
+
+function need(value, message) {
+  if (!value) throw Object.assign(new Error(message), { status: 400 });
+  return value;
+}
+const findWorktree = (id) => slices.orca.worktrees.find((worktree) => worktree.id === id);
+const findPr = (key) => slices.github.prs.find((pr) => pr.key === key);
+
+const actions = {
+  /** Shows an agent in the Orca app. */
+  async 'agent.focus'({ id }) {
+    const agent = need(slices.orca.agents.find((item) => item.id === id), 'Unknown agent');
+    if (agent.handle) return orca(['terminal', 'switch', '--terminal', agent.handle]);
+    const worktree = need(findWorktree(agent.worktreeId), 'Agent has no open workspace');
+    return orca(['worktree', 'activate', '--worktree', worktree.selector]);
+  },
+  async 'pr.approve'({ key, body }) {
+    const pr = need(findPr(key), 'Unknown pull request');
+    return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
+  },
+  'workflow.start': (body) => (needRoom(), workflows.start(body)),
+  'workflow.answer': (body) => workflows.answer(body),
+  'workflow.check': (body) => workflows.check(body),
+  'workflow.createPr': (body) => workflows.createPr(body),
+  'workflow.reportProblem': (body) => workflows.reportProblem(body),
+  'workflow.nudge': (body) => workflows.nudge(body),
+  'workflow.restart': (body) => workflows.restart(body),
+  'workflow.cancel': (body) => workflows.cancel(body),
+  'workflow.remove': (body) => workflows.remove(body),
+  async 'pr.discard'({ key }) {
+    discarded.add(need(findPr(key), 'Unknown pull request').key);
+    return saveDiscarded();
+  },
+  async 'pr.restore'({ key }) {
+    need(discarded.delete(key), 'That pull request is not discarded');
+    return saveDiscarded();
+  },
+  /** Starts an Orca agent that runs the /review-pr skill on the pull request. */
+  async 'pr.review'({ key, dryRun }) {
+    need(!reviews.some((review) => review.key === key && review.status === 'running'), 'A review of this pull request is already running');
+    const plan = reviewPlan(need(findPr(key), 'Unknown pull request'), !!dryRun);
+    const agent = (installedAgents.find((item) => item.default) || installedAgents[0] || { id: 'claude' }).id;
+    // A terminal agent, so there is a tab that can be closed when the review is done.
+    const startedAt = Date.now();
+    const result = await orca(['agent', 'launch', '--agent', agent, '--surface', 'terminal', '--worktree', plan.worktree.selector, '--prompt', plan.prompt]);
+    if (result.outcome?.handle) {
+      reviews = reviews.filter((review) => review.key !== key);
+      reviews.push({ key, handle: result.outcome.handle, startedAt, checks: 0, dryRun: !!dryRun, status: 'running' });
+      saveReviews();
+    }
+    return result;
+  },
+  /** Starts an agent on the pull request's own branch that runs /fix-pr for whatever is wrong with it. */
+  async 'pr.fix'({ key }) {
+    need(!reviews.some((review) => review.key === key && review.status === 'running'), 'An agent is already working on this pull request');
+    const pr = need(findPr(key), 'Unknown pull request');
+    need(pr.role === 'author', 'Only your own pull requests can be fixed from here');
+    const needs = FIX_FLAGS.filter((flag) => pr.fix[flag]);
+    need(needs.length, 'Nothing to fix on this pull request');
+    needRoom();
+    installFixSkill();
+    const worktree = await workspaceFor(pr);
+    const startedAt = Date.now();
+    const result = await orca(['agent', 'launch', '--agent', 'claude', '--surface', 'terminal', '--worktree', worktree.selector, '--prompt', `/fix-pr ${pr.url} ${needs.map((flag) => `--${flag}`).join(' ')}`]);
+    if (result.outcome?.handle) {
+      reviews = reviews.filter((review) => review.key !== key);
+      reviews.push({ key, kind: 'fix', needs, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running' });
+      saveReviews();
+    }
+    return { ...result, worktree: worktree.name };
+  },
+};
+
+const FIX_FLAGS = ['conflicts', 'comments', 'ci']; // the order /fix-pr works in
+
+/** Copies this project's fix-pr skill into ~/.claude/skills, where Claude Code loads it in any checkout. */
+function installFixSkill() {
+  const text = readFileSync(join(ROOT, 'skills', 'fix-pr', 'SKILL.md'), 'utf8');
+  const target = join(homedir(), '.claude', 'skills', 'fix-pr', 'SKILL.md');
+  if (existsSync(target) && readFileSync(target, 'utf8') === text) return;
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, text);
+}
+
+/** The Orca workspace on the pull request's branch; one is created when there is none. */
+async function workspaceFor(pr) {
+  const repo = need(slices.orca.repos.find((item) => item.remote === `github.com/${pr.repo}`), `Orca has no project for ${pr.repo}`);
+  const onBranch = () => slices.orca.worktrees.find((item) => item.repoId === repo.id && (item.branch || '').replace('refs/heads/', '') === pr.branch);
+  if (onBranch()) return onBranch();
+  const fetched = await run('git', ['-C', repo.path, 'fetch', 'origin', pr.branch], { timeout: 120_000 });
+  need(fetched.ok, `git fetch failed: ${fetched.stderr.trim().split('\n')[0]}`);
+  const name = `fix-${pr.number}-${pr.branch.replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 40)}`;
+  await orca(['worktree', 'create', '--name', name, '--repo', `id:${repo.id}`, '--base-branch', `origin/${pr.branch}`, '--branch', pr.branch, '--pr', String(pr.number), '--no-parent', '--comment', `Fix pull request #${pr.number}`]);
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await refresh('orca');
+    const worktree = onBranch() || slices.orca.worktrees.find((item) => item.repoId === repo.id && item.name === name);
+    if (worktree) return worktree;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  throw new Error('The worktree was created but Orca does not list it');
+}
+
+const SKILL = join('.claude', 'skills', 'review-pr', 'SKILL.md');
+
+/**
+ * Works out how a pull request gets reviewed: the /review-pr prompt, and a
+ * workspace that has the skill. A project skill only loads in its own checkout,
+ * so the agent must start there; a skill in ~/.claude loads anywhere.
+ */
+function reviewPlan(pr, dryRun) {
+  const repoIds = new Set(slices.orca.repos.filter((repo) => repo.remote === `github.com/${pr.repo}`).map((repo) => repo.id));
+  const everywhere = existsSync(join(homedir(), SKILL));
+  const candidates = slices.orca.worktrees
+    .filter((worktree) => everywhere || existsSync(join(worktree.path, SKILL)))
+    // Best first: a checkout of the pull request's own repo, then a main checkout.
+    .sort((a, b) => repoIds.has(b.repoId) - repoIds.has(a.repoId) || b.isMain - a.isMain);
+  const worktree = need(candidates[0], 'No Orca workspace has the review-pr skill (.claude/skills/review-pr). Add it to a project or to ~/.claude/skills.');
+  const prompt = `/review-pr ${pr.url} --repo ${pr.repo}${dryRun ? ' --dry-run' : ''}`;
+  return { prompt, worktree, sameRepo: repoIds.has(worktree.repoId) };
+}
+
+// ---- http ------------------------------------------------------------------
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+
+function send(res, status, body, type = 'application/json; charset=utf-8') {
+  res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+
+async function readJson(req) {
+  let raw = '';
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 1_000_000) throw Object.assign(new Error('Body too large'), { status: 413 });
+  }
+  return raw ? JSON.parse(raw) : {};
+}
+
+async function api(req, res, url) {
+  if (req.headers['x-deck-token'] !== TOKEN) return send(res, 403, { error: 'Bad or missing token. Reload the page.' });
+  if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' });
+  const body = await readJson(req);
+
+  if (url.pathname === '/api/refresh') {
+    // `eventsFrom` is how many timeline events the page already has, so only new ones are sent.
+    const name = need(Object.hasOwn(READERS, body.source) && body.source, `Unknown source: ${body.source}`);
+    await refresh(name);
+    const reply = { [name]: slices[name] };
+    if (name === 'orca') reply.events = lifecycle.events.slice(Number(body.eventsFrom) || 0);
+    if (name === 'github') reply.discarded = [...discarded];
+    return send(res, 200, reply);
+  }
+  // Everything that changes by the second: running reviews and workflow runs.
+  if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list() });
+  if (url.pathname === '/api/review-plan') {
+    // What the Review button would run, shown in its confirmation.
+    const plan = reviewPlan(need(findPr(body.key), 'Unknown pull request'), !!body.dryRun);
+    return send(res, 200, { prompt: plan.prompt, workspace: `${plan.worktree.repo} / ${plan.worktree.name}`, sameRepo: plan.sameRepo });
+  }
+  if (url.pathname === '/api/action') {
+    const action = need(Object.hasOwn(actions, body.type) && actions[body.type], `Unknown action: ${body.type}`);
+    return send(res, 200, { ok: true, result: (await action(body)) ?? {} });
+  }
+  return send(res, 404, { error: 'Not found' });
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    // Refuse requests that reached us under another hostname (DNS rebinding).
+    const host = req.headers.host || '';
+    if (host !== `${HOST}:${PORT}` && host !== `localhost:${PORT}`) return send(res, 403, { error: 'Bad host' });
+    const url = new URL(req.url, `http://${host}`);
+    if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+
+    const relative = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^[/\\]+/, '');
+    const file = join(PUBLIC, relative);
+    if (!file.startsWith(PUBLIC)) return send(res, 403, 'Forbidden', 'text/plain');
+    let body = await readFile(file);
+    if (relative === 'index.html') body = body.toString().replace('__DECK_TOKEN__', TOKEN);
+    send(res, 200, body, MIME[extname(file)] || 'application/octet-stream');
+  } catch (error) {
+    if (error.code === 'ENOENT') return send(res, 404, 'Not found', 'text/plain');
+    send(res, error.status || 500, { error: error.message });
+  }
+});
+
+server.on('error', (error) => {
+  console.error(error.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Set PORT=<other> and retry.` : error.message);
+  process.exit(1);
+});
+
+server.listen(PORT, HOST, () => {
+  const address = `http://${HOST}:${PORT}`;
+  console.log(`Orca Deck  ${address}`);
+  orca(['agent', 'installed']).then((result) => (installedAgents = result.agents)).catch(() => {});
+  const loop = async () => {
+    const began = Date.now();
+    await refresh('orca');
+    workflows.tick().catch((error) => console.error(`workflow: ${error.message}`));
+    // A slow answer means Orca is busy; ask it less often instead of piling on.
+    setTimeout(loop, Math.max(ORCA_POLL_MS, (Date.now() - began) * 10)).unref();
+  };
+  loop();
+  if (process.argv.includes('--open')) run('open', [address]);
+});

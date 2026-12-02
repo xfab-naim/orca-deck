@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { classify } from '../lib/github.mjs';
+import { Lifecycle } from '../lib/lifecycle.mjs';
+
+const ME = 'me';
+const commit = (oid, committedDate) => ({ commit: { oid, committedDate, messageHeadline: oid } });
+const thread = (authors, extra = {}) => ({
+  isResolved: false,
+  isOutdated: false,
+  path: 'a.js',
+  line: 1,
+  ...extra,
+  comments: { totalCount: authors.length, nodes: authors.map((login) => ({ author: { login }, createdAt: '', url: 'u', bodyText: 'b' })) },
+});
+
+function pr(overrides = {}) {
+  return {
+    number: 7,
+    title: 'T',
+    url: 'https://github.com/o/r/pull/7',
+    isDraft: false,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-02T00:00:00Z',
+    repository: { nameWithOwner: 'o/r' },
+    author: { login: 'them' },
+    headRefName: 'f',
+    baseRefName: 'main',
+    headRefOid: 'c3',
+    additions: 1,
+    deletions: 1,
+    changedFiles: 1,
+    reviewDecision: null,
+    mergeable: 'MERGEABLE',
+    reviewRequests: { nodes: [] },
+    myReviews: { nodes: [] },
+    latestReviews: { nodes: [] },
+    head: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
+    commits: { totalCount: 3, nodes: [commit('c1', '2026-01-01T01:00:00Z'), commit('c2', '2026-01-01T02:00:00Z'), commit('c3', '2026-01-01T03:00:00Z')] },
+    comments: { totalCount: 2 },
+    reviewThreads: { totalCount: 0, nodes: [] },
+    ...overrides,
+  };
+}
+const review = (state, oid, submittedAt = '2026-01-01T02:30:00Z') => ({ state, submittedAt, url: 'r', commit: { oid } });
+
+test('a requested PR I never reviewed needs a first review', () => {
+  const result = classify(pr({ reviewRequests: { nodes: [{ requestedReviewer: { login: ME } }] } }), ME, 'reviewer', true);
+  assert.equal(result.status, 'needs_review');
+});
+
+test('new commits after my comments mean re-review, with a diff link from my commit', () => {
+  const result = classify(pr({ myReviews: { nodes: [review('COMMENTED', 'c2')] } }), ME, 'reviewer', false);
+  assert.equal(result.status, 're_review');
+  assert.deepEqual(result.commitsSince.map((item) => item.oid), ['c3']);
+  assert.equal(result.sinceUrl, 'https://github.com/o/r/pull/7/files/c2..c3');
+});
+
+test('no changes since my review means waiting on the author', () => {
+  const result = classify(pr({ myReviews: { nodes: [review('CHANGES_REQUESTED', 'c3')] }, reviewThreads: { totalCount: 1, nodes: [thread([ME])] } }), ME, 'reviewer', false);
+  assert.equal(result.status, 'waiting_author');
+  assert.equal(result.threadStats.open, 1);
+});
+
+test('a reply to my thread alone triggers re-review', () => {
+  const result = classify(pr({ myReviews: { nodes: [review('COMMENTED', 'c3')] }, reviewThreads: { totalCount: 1, nodes: [thread([ME, 'them'])] } }), ME, 'reviewer', false);
+  assert.equal(result.status, 're_review');
+  assert.equal(result.threadStats.replied, 1);
+});
+
+test('thread states: resolved wins over outdated, and other people’s threads are ignored', () => {
+  const threads = [thread([ME], { isResolved: true, isOutdated: true }), thread([ME], { isOutdated: true }), thread(['them', ME])];
+  const result = classify(pr({ myReviews: { nodes: [review('COMMENTED', 'c3')] }, reviewThreads: { totalCount: 3, nodes: threads } }), ME, 'reviewer', false);
+  assert.deepEqual(result.threadStats, { total: 2, resolved: 1, outdated: 1, replied: 0, open: 0 });
+  assert.deepEqual(result.allThreads, { total: 3, resolved: 1 });
+  assert.equal(result.commentCount, 2 + 1 + 1 + 2, 'conversation comments plus every thread comment');
+});
+
+test('an approved pull request never returns to the review lists', () => {
+  const approved = { myReviews: { nodes: [review('APPROVED', 'c2')] } };
+  assert.equal(classify(pr(approved), ME, 'reviewer', false).status, 'approved_stale');
+  assert.equal(classify(pr(approved), ME, 'reviewer', true).status, 'approved_stale', 're-requested after approval');
+  const thenCommented = classify(pr({ myReviews: { nodes: [review('APPROVED', 'c2', '2026-01-01T02:10:00Z'), review('COMMENTED', 'c2')] } }), ME, 'reviewer', false);
+  assert.equal(thenCommented.status, 'approved_stale', 'a later comment does not undo the approval');
+  assert.equal(thenCommented.approvedByMe, true);
+  const thenChanges = classify(pr({ myReviews: { nodes: [review('APPROVED', 'c1', '2026-01-01T01:10:00Z'), review('CHANGES_REQUESTED', 'c2')] } }), ME, 'reviewer', false);
+  assert.equal(thenChanges.status, 're_review', 'requesting changes replaces the approval');
+  assert.equal(thenChanges.approvedByMe, false);
+  assert.equal(classify(pr({ myReviews: { nodes: [review('APPROVED', 'c3')] } }), ME, 'reviewer', false).status, 'approved');
+});
+
+test('after a force-push, commits are counted by date and pending reviews are skipped', () => {
+  const result = classify(pr({ myReviews: { nodes: [review('COMMENTED', 'gone', '2026-01-01T01:30:00Z'), review('PENDING', 'c3')] } }), ME, 'reviewer', false);
+  assert.equal(result.forcePushed, true);
+  assert.deepEqual(result.commitsSince.map((item) => item.oid), ['c2', 'c3']);
+  assert.equal(result.hasPendingReview, true);
+  assert.equal(result.sinceUrl, 'https://github.com/o/r/pull/7/files');
+});
+
+test('fix lists what stands in the way: conflicts, failing CI, unresolved threads', () => {
+  assert.deepEqual(classify(pr(), ME, 'author', false).fix, { conflicts: false, ci: false, comments: 0 });
+  const broken = pr({
+    mergeable: 'CONFLICTING',
+    head: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] },
+    reviewThreads: { totalCount: 3, nodes: [thread(['them']), thread(['them'], { isResolved: true }), thread(['them'], { isOutdated: true })] },
+  });
+  assert.deepEqual(classify(broken, ME, 'author', false).fix, { conflicts: true, ci: true, comments: 1 });
+});
+
+test('my own PR follows GitHub’s review decision', () => {
+  assert.equal(classify(pr({ reviewDecision: 'APPROVED' }), ME, 'author', false).status, 'mine_approved');
+  assert.equal(classify(pr({ reviewDecision: 'CHANGES_REQUESTED' }), ME, 'author', false).status, 'mine_changes');
+  assert.equal(classify(pr(), ME, 'author', false).status, 'mine_waiting');
+});
+
+test('lifecycle records first sight, changes and disappearance, and reloads from disk', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'deck-')), 'events.jsonl');
+  const life = new Lifecycle(file);
+  const agent = (state) => ({ id: 'a', state, stateStartedAt: 1000, tool: null, title: 'A' });
+  assert.deepEqual(life.observe([agent('working')], 5000).map((event) => [event.from, event.to, event.at]), [[null, 'working', 1000]]);
+  assert.equal(life.observe([agent('working')], 6000).length, 0);
+  assert.deepEqual(life.observe([agent('done')], 7000).map((event) => [event.from, event.to, event.at]), [['working', 'done', 7000]]);
+  assert.deepEqual(life.observe([], 8000).map((event) => event.to), ['gone']);
+  assert.equal(life.observe([], 9000).length, 0);
+  assert.equal(new Lifecycle(file).events.length, 0, 'events older than the retention window are dropped on reload');
+});
+
+test('parseEvent reads the last json block, fenced or bare', async () => {
+  const { parseEvent } = await import('../lib/workflow.mjs');
+  assert.deepEqual(parseEvent('Done.\n```json\n{"event":"built","summary":"x"}\n```'), { event: 'built', summary: 'x' });
+  assert.equal(parseEvent('first ```json\n{"event":"questions","questions":[]}\n``` then\n```json\n{"event":"understood","spec":"s"}\n```').event, 'understood');
+  assert.equal(parseEvent('no fence {"event":"ready","url":"u"}').event, 'ready');
+  assert.equal(parseEvent('```json\n{"other":1}\n```'), null);
+  assert.equal(parseEvent('nothing here'), null);
+});

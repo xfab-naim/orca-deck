@@ -1,0 +1,809 @@
+// Orca Deck page: two lists on one screen, pull requests and agents.
+// Click a row to see more. Each list refreshes on its own interval.
+
+const TOKEN = document.querySelector('meta[name="deck-token"]').content;
+const $ = (selector) => document.querySelector(selector);
+const dialog = $('#dialog');
+
+const S = {
+  orca: { ok: false, error: null, at: 0, agents: [], worktrees: [], repos: [] },
+  github: { ok: false, error: null, at: 0, viewer: null, prs: [] },
+  workflows: [], // task workflow runs
+  reviews: [], // reviews started from this page, with what each agent is doing
+  discarded: new Set(), // keys of pull requests the user discarded
+  events: [], // agent state changes, oldest first
+  prTab: 'review',
+  open: new Set(), // expanded rows, as "pr:<key>" or "agent:<id>"
+  auto: { prs: 60, agents: 60 }, // seconds between refreshes, 0 for off
+  busy: new Set(),
+};
+
+// A board is one list on the page. GitHub takes about ten seconds to read, so its shortest interval is longer.
+const BOARDS = {
+  prs: { source: 'github', choices: [30, 60, 120, 300, 900, 0] },
+  agents: { source: 'orca', choices: [5, 15, 30, 60, 300, 0] },
+};
+const TIMELINE_MS = 6 * 3600_000;
+
+// ---- helpers ---------------------------------------------------------------
+
+const esc = (value) =>
+  String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const oneLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+/** Formats a duration in milliseconds: 45s, 12m, 5h, 3d. */
+function dur(ms) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h`;
+  return `${Math.round(seconds / 86400)}d`;
+}
+/** Elapsed time that visibly counts: "8m 12s". */
+function clock(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}
+const ago = (time) => dur(Date.now() - (typeof time === 'string' ? Date.parse(time) : time));
+const when = (time) => new Date(time).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+function setHtml(element, html) {
+  if (element.__html === html) return;
+  element.__html = html;
+  element.innerHTML = html;
+}
+
+async function api(path, body) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'x-deck-token': TOKEN, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  // A restarted server has a new token; loading the page again picks it up.
+  if (response.status === 403) location.reload();
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+async function act(type, payload, doneMessage) {
+  try {
+    const { result } = await api('/api/action', { type, ...payload });
+    if (doneMessage) toast(doneMessage);
+    return result || true;
+  } catch (error) {
+    toast(error.message, true);
+    return false;
+  }
+}
+
+function toast(message, bad = false) {
+  const element = document.createElement('div');
+  element.className = `toast${bad ? ' bad' : ''}`;
+  element.textContent = message;
+  $('#toasts').append(element);
+  setTimeout(() => element.remove(), bad ? 7000 : 2600);
+}
+
+// ---- pull requests ---------------------------------------------------------
+
+// True when none of my comment threads is still waiting: each is resolved or its code changed.
+const allAddressed = (pr) => pr.threadStats.open + pr.threadStats.replied === 0;
+const is = (status) => (pr) => pr.status === status;
+
+// Each tab is a list of groups: a heading and the test that puts a pull request in it.
+// A pull request lands in the first group that matches, reading the tabs left to right.
+const PR_TABS = {
+  review: {
+    label: 'Review',
+    groups: [
+      ['New, not reviewed by you', is('needs_review')],
+      ['Reviewed, all your comments addressed', (pr) => pr.status === 're_review' && allAddressed(pr)],
+    ],
+  },
+  rereview: { label: 'Re-review', groups: [['Changed, but some of your comments are not addressed', is('re_review')]] },
+  waiting: { label: 'Waiting on others', groups: [['Changed after you approved', is('approved_stale')], ['Waiting on the author', is('waiting_author')], ['Approved by you', is('approved')]] },
+  mine: { label: 'My pull requests', groups: [['Changes requested', is('mine_changes')], ['Approved, ready to merge', is('mine_approved')], ['Waiting for review', is('mine_waiting')]] },
+  discarded: { label: 'Discarded', groups: [['Hidden until you restore them', () => true]] },
+};
+const ALL_GROUPS = Object.entries(PR_TABS).flatMap(([tab, { groups }]) => groups.map(([title, test]) => ({ tab, title, test })));
+/** The tab and group heading a pull request belongs to. */
+const placeOf = (pr) => (S.discarded.has(pr.key) ? ALL_GROUPS.at(-1) : ALL_GROUPS.find((group) => group.test(pr)));
+const tabOf = (pr) => placeOf(pr).tab;
+const needsMe = (pr) => ['review', 'rereview'].includes(tabOf(pr));
+const PR_DOT = { needs_review: 'attn', re_review: 'attn', mine_changes: 'attn', approved: 'good', mine_approved: 'good' };
+
+const tag = (cls, text, title = '') => `<span class="tag ${cls}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
+
+/** The facts about a pull request, as tags: CI, comments, resolved threads, what changed. */
+function prTags(pr) {
+  const tags = [];
+  if (pr.approvedByMe) tags.push(tag('good', '✓ Approved by you', `You approved ${when(Date.parse(pr.approvedAt))}`));
+  if (pr.checks === 'SUCCESS') tags.push(tag('good', 'CI passing'));
+  else if (pr.checks === 'FAILURE' || pr.checks === 'ERROR') tags.push(tag('bad', 'CI failing'));
+  else if (pr.checks) tags.push(tag('warn', 'CI running'));
+  else tags.push(tag('', 'No CI'));
+  tags.push(tag('', plural(pr.commentCount, 'comment'), 'All comments on this pull request, from everyone'));
+  const all = pr.allThreads;
+  if (all.total) tags.push(tag(all.resolved === all.total ? 'good' : 'warn', `${all.resolved}/${all.total} resolved`, 'Review threads from everyone that are marked resolved'));
+  const mine = pr.threadStats;
+  if (mine.total) {
+    const addressed = mine.resolved + mine.outdated;
+    tags.push(tag(addressed === mine.total ? 'good' : 'warn', `yours ${addressed}/${mine.total} addressed`, 'Your comment threads that are resolved or whose code changed'));
+  }
+  if (mine.replied) tags.push(tag('info', `${mine.replied} ${mine.replied === 1 ? 'reply' : 'replies'} to you`));
+  if (pr.commitsSince.length) tags.push(tag('info', `${plural(pr.commitsSince.length, 'new commit')}`, 'Commits since your last review'));
+  if (pr.requested && pr.myReview) tags.push(tag('info', 'review re-requested'));
+  if (pr.mergeable === 'CONFLICTING') tags.push(tag('bad', 'merge conflicts'));
+  if (pr.isDraft) tags.push(tag('', 'draft'));
+  return tags.join('');
+}
+
+const FIX_WORDS = { conflicts: 'resolve conflicts', ci: 'make CI green', comments: 'address comments' };
+/** The fix button's label, from what is wrong: "Resolve conflicts + make CI green". Empty when nothing is. */
+function fixLabel(pr) {
+  const text = ['conflicts', 'ci', 'comments'].filter((flag) => pr.fix?.[flag]).map((flag) => FIX_WORDS[flag]).join(' + ');
+  return text && text[0].toUpperCase() + text.slice(1);
+}
+
+const REVIEW_ENDED = {
+  fixed: ['good', 'Fixed. Session closed.'],
+  unfixed: ['attn', 'The agent stopped with something still to fix. Its session is open; read its report.'],
+  posted: ['good', 'Review posted on GitHub. Session closed.'],
+  finished: ['good', 'Dry run finished. Nothing was posted; read it in Orca.'],
+  stopped: ['attn', 'The agent stopped without posting a review. Its session is still open.'],
+  closed: ['', 'The session was closed before the review finished.'],
+};
+
+/** The progress of a review started from this page, shown inside its pull request row. */
+function reviewBox(pr) {
+  const review = S.reviews.find((item) => item.key === pr.key);
+  if (!review) return '';
+  const watch = review.agentId ? `<button class="btn" data-focus="${esc(review.agentId)}">Watch in Orca</button>` : '';
+  if (review.status !== 'running') {
+    const [cls, text] = REVIEW_ENDED[review.status];
+    return `<div class="review"><div class="review-head"><span class="dot ${cls}"></span><span>${text} <span class="dim">${ago(review.endedAt)} ago, took ${dur(review.endedAt - review.startedAt)}</span></span>${watch}</div></div>`;
+  }
+  const steps = review.children
+    .map((child) => `<div class="leaf"><span class="dot ${child.state === 'working' ? 'working' : 'good'}"></span><span class="leaf-name">${esc(child.name)}</span><span class="dim">${child.state === 'working' ? 'working' : 'done'}${child.tool ? ` · ${esc(child.tool)}` : ''}</span></div>`)
+    .join('');
+  return `<div class="review">
+    <div class="review-head"><span class="dot working pulse"></span><span><b>${review.kind === 'fix' ? esc(review.needs.map((flag) => FIX_WORDS[flag]).join(' + ').replace(/^./, (letter) => letter.toUpperCase())) : review.dryRun ? 'Dry-run review' : 'Review'} in progress</b> <span class="dim">· ${ago(review.startedAt)}${review.tool ? ` · running ${esc(review.tool)}` : review.agentId ? '' : ' · starting'}</span></span>${watch}</div>
+    ${review.message ? `<div class="review-say">${esc(review.message)}</div>` : ''}
+    ${steps}
+  </div>`;
+}
+const reviewRunning = (pr) => S.reviews.some((review) => review.key === pr.key && review.status === 'running');
+
+function prItem(pr) {
+  const key = `pr:${pr.key}`;
+  const reviewer = pr.role === 'reviewer';
+  const buttons = S.discarded.has(pr.key)
+    ? `<button class="btn" data-restore="${esc(pr.key)}">Restore</button>`
+    : reviewer
+    ? `<button class="btn quiet" data-discard="${esc(pr.key)}" title="Hide this pull request. You can restore it from the Discarded tab.">Discard</button>
+       ${pr.myReview ? `<a class="btn" href="${esc(pr.sinceUrl)}" target="_blank" rel="noopener">See changes</a>` : ''}
+       <button class="btn" data-review="${esc(pr.key)}"${reviewRunning(pr) ? ' disabled' : ''}>${reviewRunning(pr) ? 'Reviewing…' : pr.myReview ? 'Re-review' : 'Review'}</button>
+       ${pr.approvedByMe ? '' : `<button class="btn primary" data-approve="${esc(pr.key)}">Approve</button>`}`
+    : `<button class="btn quiet" data-discard="${esc(pr.key)}" title="Hide this pull request. You can restore it from the Discarded tab.">Discard</button>
+       <a class="btn" href="${esc(pr.url)}" target="_blank" rel="noopener">Open</a>
+       ${fixLabel(pr) ? `<button class="btn primary" data-fix="${esc(pr.key)}"${reviewRunning(pr) ? ' disabled' : ''}>${reviewRunning(pr) ? 'Fixing…' : esc(fixLabel(pr))}</button>` : ''}`;
+  return `<div class="item">
+    <div class="item-row" data-toggle="${esc(key)}" tabindex="0" role="button" aria-expanded="${S.open.has(key)}">
+      <span class="dot ${PR_DOT[pr.status] || ''}"></span>
+      <div class="item-text">
+        <div class="item-title">${esc(pr.title)}</div>
+        <div class="item-sub">${esc(pr.repo.split('/')[1])} #${pr.number} · ${esc(pr.author)} · updated ${ago(pr.updatedAt)} ago</div>
+        <div class="tags">${prTags(pr)}</div>
+      </div>
+      <div class="item-acts under">${buttons}</div>
+    </div>
+    ${reviewBox(pr)}
+    ${S.open.has(key) ? prMore(pr) : ''}
+  </div>`;
+}
+
+const THREAD_WORD = { resolved: ['good', 'Resolved'], outdated: ['good', 'Code changed'], replied: ['attn', 'Replied'], open: ['attn', 'Not addressed'] };
+
+function prMore(pr) {
+  let html = `<div class="more"><a href="${esc(pr.url)}" target="_blank" rel="noopener">Open on GitHub</a>`;
+  if (pr.myReview) html += ` <span class="dim">· you reviewed ${ago(pr.myReview.at)} ago</span>`;
+  if (pr.threads.length) {
+    html += `<h4>Your comments</h4><ul>${pr.threads
+      .map((thread) => {
+        const [cls, word] = THREAD_WORD[thread.state];
+        return `<li><span class="word ${cls}">${word}</span> · <a href="${esc(thread.url)}" target="_blank" rel="noopener">${esc((thread.path || 'comment').split('/').pop())}${thread.line ? `:${thread.line}` : ''}</a>
+          <div>${esc(thread.body)}</div>${thread.reply ? `<div class="reply">${esc(thread.reply.author)}: ${esc(thread.reply.body)}</div>` : ''}</li>`;
+      })
+      .join('')}</ul>`;
+  }
+  if (pr.commitsSince.length) {
+    html += `<h4>New commits since your review</h4><ul>${pr.commitsSince
+      .map((commit) => `<li><a href="${esc(pr.url)}/commits/${esc(commit.oid)}" target="_blank" rel="noopener">${esc(commit.message)}</a> <span class="dim">· ${ago(commit.at)} ago</span></li>`)
+      .join('')}</ul>`;
+  }
+  if (!pr.threads.length && !pr.commitsSince.length) html += '<p class="dim">Nothing more to show.</p>';
+  return `${html}</div>`;
+}
+
+function renderPrs() {
+  const count = (tab) => S.github.prs.filter((pr) => tabOf(pr) === tab).length;
+  setHtml(
+    $('#prTabs'),
+    Object.entries(PR_TABS)
+      .map(([id, tab]) => `<button role="tab" data-tab="${id}" aria-selected="${S.prTab === id}">${tab.label} ${S.github.at ? count(id) : ''}</button>`)
+      .join(''),
+  );
+  let html = S.github.error ? `<div class="error">GitHub: ${esc(S.github.error)}</div>` : '';
+  if (!S.github.at) html += '<div class="empty">Loading pull requests…</div>';
+  else {
+    const newest = (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+    const shown = S.github.prs.filter((pr) => tabOf(pr) === S.prTab).sort(newest);
+    const sections = PR_TABS[S.prTab].groups.map(([title]) => [title, shown.filter((pr) => placeOf(pr).title === title)]).filter(([, prs]) => prs.length);
+    html += sections.map(([title, prs]) => `<h3>${title} (${prs.length})</h3>${prs.map(prItem).join('')}`).join('');
+    if (!sections.length && !S.github.error) html += '<div class="empty">Nothing here.</div>';
+    html += `<p class="note">Showing open pull requests with activity in the last ${S.github.maxAgeDays ?? 7} days.</p>`;
+  }
+  setHtml($('#prList'), html);
+}
+
+// ---- agents ----------------------------------------------------------------
+
+const needsYou = (agent) => agent.state === 'blocked' || agent.state === 'waiting' || !!agent.wait;
+/** Dot colour and wording for an agent. */
+const stateOf = (item) => (needsYou(item) ? ['attn', 'Needs you'] : item.state === 'working' ? ['working', 'Working'] : ['good', 'Idle']);
+
+/** 1234567 -> "1.2M". */
+function short(count) {
+  if (count == null) return '–';
+  if (count >= 1e9) return `${(count / 1e9).toFixed(1)}B`;
+  if (count >= 1e6) return `${(count / 1e6).toFixed(1)}M`;
+  if (count >= 1e3) return `${Math.round(count / 1e3)}k`;
+  return String(count);
+}
+const bytes = (count) => (count == null ? '–' : count >= 2 ** 30 ? `${(count / 2 ** 30).toFixed(1)} GB` : `${Math.round(count / 2 ** 20)} MB`);
+const percent = (value) => (value == null ? '–' : `${value >= 10 ? Math.round(value) : value.toFixed(1)}%`);
+const stat = (value, label, note = '', title = '') => `<div class="stat"${title ? ` title="${esc(title)}"` : ''}><b>${esc(value)}</b><span>${esc(label)}</span>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+
+/** "claude-opus-5-5" -> "opus-5-5". */
+const modelName = (model) => String(model).replace(/^claude-/, '');
+
+function agentRow(agent) {
+  const [dot, word] = stateOf(agent);
+  const numbers = S.orca.stats?.agents[agent.id];
+  const worktree = S.orca.worktrees.find((item) => item.id === agent.worktreeId);
+  const doing = agent.state === 'working' && agent.tool ? ` · ${agent.tool}` : '';
+  const tokenTitle = numbers?.tokens != null ? `${short(numbers.output)} written by the agent · ${short(numbers.cacheRead)} re-read from cache · context now ${short(numbers.context)}${numbers.model ? ` · ${numbers.model}` : ''}` : 'No token count: this session’s file was not found';
+  return `<tr>
+    <td class="agent-name"><span class="dot ${dot} ${dot === 'working' ? 'pulse' : ''}"></span><button class="link" data-focus="${esc(agent.id)}" title="Open in Orca">${esc(agent.title)}</button>
+      <div class="dim">${esc(worktree?.name || '')} · ${word}${esc(doing)} · ${ago(agent.stateStartedAt)}${numbers?.model ? ` · ${esc(modelName(numbers.model))}` : ''}</div></td>
+    <td title="${esc(tokenTitle)}">${short(numbers?.tokens)}</td>
+    <td>${bytes(numbers?.memory)}</td>
+    <td>${percent(numbers?.cpu)}</td>
+  </tr>`;
+}
+
+function renderAgents() {
+  let html = S.orca.error ? `<div class="error">Orca: ${esc(S.orca.error)}</div>` : '';
+  if (!S.orca.at) html += '<div class="empty">Loading agents…</div>';
+  else if (!S.orca.agents.length && !S.orca.error) html += '<div class="empty">No agents are open in Orca.</div>';
+  else {
+    const agents = S.orca.agents;
+    const working = agents.filter((agent) => agent.state === 'working' && !needsYou(agent));
+    const waiting = agents.filter(needsYou);
+    const idle = agents.filter((agent) => agent.state !== 'working' && !needsYou(agent));
+    const stats = S.orca.stats;
+    html += `<div class="stats">
+      ${stat(working.length, 'working', `of ${agents.length} open`)}
+      ${stat(waiting.length, 'need you')}
+      ${stat(short(stats?.total.tokens), 'tokens', stats ? `${short(stats.total.output)} written` : '', 'Sent and written by every open agent since its session began. Text re-read from the cache is not counted here.')}
+      ${stat(bytes(stats?.total.memory), 'memory', stats?.host.memory ? `machine ${percent(stats.host.memoryUsedPercent)} of ${bytes(stats.host.memory)}` : '', 'Memory of the agents’ terminals and everything they started')}
+      ${stat(percent(stats?.total.cpu), 'CPU', stats?.host.cores ? `${stats.host.cores} cores · load ${stats.host.load?.toFixed(1)}` : '', '100% is one core fully busy')}
+    </div>`;
+    const table = (list) => `<table class="agents"><thead><tr><th>Agent</th><th>Tokens</th><th>Memory</th><th>CPU</th></tr></thead><tbody>${list.map(agentRow).join('')}</tbody></table>`;
+    const active = [...waiting, ...working];
+    html += active.length ? table(active) : '<div class="empty">No agent is working.</div>';
+    if (idle.length) {
+      html += `<details class="idle"${S.open.has('idle') ? ' open' : ''} data-keep="idle"><summary>${plural(idle.length, 'idle agent')}</summary>${table(idle.sort((a, b) => b.stateStartedAt - a.stateStartedAt))}</details>`;
+    }
+  }
+  setHtml($('#agentList'), html);
+}
+
+// ---- task workflow ----------------------------------------------------------
+
+const WF_DOING = {
+  understand: () => 'Reading the code to understand the task',
+  setup: () => 'Creating the worktree and branch from the latest main',
+  build: () => 'Building',
+  selftest: () => 'Testing end to end',
+  pr: () => 'Opening the draft pull request',
+  review: (run) => `Hunting for bugs, round ${run.round} of 3`,
+  fix: (run) => `Fixing ${plural(run.bugs.at(-1)?.length || 0, 'bug')}, round ${run.round} of 3`,
+  finish: () => 'Making the pull request ready for review',
+};
+
+// The graph: one node per step, in the order they run. Bug hunt and Fix bugs form the loop.
+const WF_NODES = [
+  ['Understand', ['understand', 'questions'], 'understand'],
+  ['Set up', ['setup'], null],
+  ['Build', ['build'], 'builder'],
+  ['Self-test', ['selftest'], 'builder'],
+  ['Manual test', ['manual'], null],
+  ['Draft PR', ['pr'], 'builder'],
+  ['Bug hunt', ['review'], 'reviewer'],
+  ['Fix bugs', ['fix'], 'builder'],
+  ['Ready for review', ['finish'], 'finisher'],
+];
+const WF_ROUNDS = 3;
+const WF_ICON = { done: '✓', failed: '✕', skipped: '–', you: '!', running: '', pending: '' };
+const WF_STATE_WORD = { done: 'Done', failed: 'Failed', skipped: 'Skipped', you: 'Waiting for you', running: 'Running', pending: 'Not started', cancelled: 'Cancelled' };
+
+/** How far the whole run is: a bar, the step number out of 8, and the time since it started. The loop counts as one step. */
+function wfProgress(run) {
+  const ended = ['cancelled', 'failed'].includes(run.stage);
+  const stage = ended ? run.lastStage : run.stage;
+  const total = 8;
+  const node = WF_NODES.findIndex(([, stages]) => stages.includes(stage));
+  const step = stage === 'done' ? total : Math.min(Math.max(node, 0), 8) - (node >= 7 ? 1 : 0); // Bug hunt and Fix bugs share step 7
+  // Inside the loop each round is a third of the step, and fixing is the second half of a round.
+  const inLoop = ['review', 'fix'].includes(stage) ? (Math.max(run.round, 1) - 1 + (stage === 'fix' ? 0.5 : 0)) / WF_ROUNDS : 0;
+  const percent = Math.round(((step + inLoop) / total) * 100);
+  const label = stage === 'done' ? 'All 8 steps done' : `Step ${step + 1} of ${total}: ${WF_NODES[Math.max(node, 0)][0]}${['review', 'fix'].includes(stage) ? `, round ${run.round} of ${WF_ROUNDS}` : ''}`;
+  const lost = !run.live && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup'].includes(run.stage);
+  const state = run.stage === 'done' ? 'done' : run.stage === 'failed' ? 'failed' : run.stage === 'cancelled' ? 'stopped' : lost ? 'failed' : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
+  const word = lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
+  const took = (['done', 'cancelled', 'failed'].includes(run.stage) ? run.updatedAt : Date.now()) - run.createdAt;
+  return `<div class="progress ${state}">
+    <div class="progress-text"><b>${percent}%</b><span>${esc(label)}</span><span class="dim">${word} · ${clock(took)} in total</span></div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="Workflow progress"><i style="width:${percent}%"></i></div>
+  </div>`;
+}
+
+/** The run drawn like a CI pipeline: a node per step with its state and time, and the bug-hunt loop boxed. */
+function wfStepper(run) {
+  const ended = ['cancelled', 'failed'].includes(run.stage);
+  const stage = ended ? run.lastStage : run.stage;
+  const at = stage === 'done' ? WF_NODES.length : Math.max(0, WF_NODES.findIndex(([, stages]) => stages.includes(stage)));
+  const timeline = run.timeline || [];
+  const spent = (stages) => timeline.reduce((sum, entry, index) => (stages.includes(entry.stage) ? sum + ((timeline[index + 1]?.at ?? (stages.includes(run.stage) ? Date.now() : entry.at)) - entry.at) : sum), 0);
+  const ran = (stages) => timeline.some((entry) => stages.includes(entry.stage));
+
+  const node = ([label, stages, role], index) => {
+    const lost = !run.live && !['questions', 'manual', 'setup'].includes(run.stage);
+    let state = index < at ? 'done' : index > at ? 'pending' : !ended && lost ? 'failed' : ended ? (run.stage === 'failed' ? 'failed' : 'skipped') : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
+    // Inside the loop, order does not tell what has run: Fix bugs comes after Bug hunt, yet may be skipped or already done.
+    if (stages[0] === 'fix' && state !== 'running') state = run.round > 1 ? 'done' : at > index ? 'skipped' : 'pending';
+    if (stages[0] === 'review' && stage === 'fix') state = 'done';
+    const time = ran(stages) ? (state === 'running' ? clock : dur)(spent(stages)) : state === 'running' ? clock(Date.now() - run.sentAt) : '';
+    const word = state === 'skipped' && ended ? WF_STATE_WORD.cancelled : WF_STATE_WORD[state];
+    // Who does this step and where: the agent's session title and its workspace.
+    const session = run.sessions?.[role];
+    const who = stages[0] === 'manual' ? 'You' : stages[0] === 'setup' ? 'Orca Deck' : session?.title || (role ? `${role === 'understand' ? 'first' : role} agent` : '');
+    const where = stages[0] === 'manual' ? 'by hand, in the app' : stages[0] === 'setup' ? run.worktree?.name || 'new worktree' : session?.workspace || (role === 'understand' ? '' : run.worktree?.name) || '';
+    return `<div class="node ${state}" title="${esc(`${label}: ${word}\nSession: ${who}\nWorkspace: ${where || 'not created yet'}${session?.model ? `\nModel: ${session.model}` : ''}`)}"><i>${WF_ICON[state]}</i><div><b>${esc(label)}</b><small>${state === 'you' ? 'Waiting for you' : time || (state === 'skipped' ? word : state === 'pending' ? 'Not started' : '')}</small><span class="who">${esc(who)}</span><span class="where">${esc(where || '–')}</span>${session?.model ? `<span class="model">${esc(modelName(session.model))}</span>` : ''}</div></div>`;
+  };
+  const link = (index) => `<span class="link-line${index < at ? ' done' : ''}"></span>`;
+
+  const loopOn = ['review', 'fix'].includes(stage) && !ended;
+  const round = run.round || 0;
+  const pips = Array.from({ length: WF_ROUNDS }, (_, index) => `<i class="${index + 1 < round || (index + 1 === round && !loopOn) ? 'done' : index + 1 === round ? 'now' : ''}"></i>`).join('');
+  const loop = `<div class="loop${loopOn ? ' on' : ''}">
+    <div class="loop-head"><span>↻ Loop until no bugs</span><span class="pips" title="Rounds used, of ${WF_ROUNDS} at most">${pips}</span><span>${round ? `round ${round} of ${WF_ROUNDS}` : `up to ${WF_ROUNDS} rounds`}</span></div>
+    <div class="loop-row">${node(WF_NODES[6], 6)}<span class="link-line arrow${at > 6 || stage === 'fix' ? ' done' : ''}"></span>${node(WF_NODES[7], 7)}</div>
+    <div class="loop-back${round > 1 ? ' done' : ''}"><span>bugs fixed, hunt again</span></div>
+  </div>`;
+
+  return `<div class="graph">${WF_NODES.slice(0, 6).map((item, index) => node(item, index) + link(index)).join('')}${loop}${link(7)}${node(WF_NODES[8], 8)}</div>`;
+}
+
+/** What the run needs right now: an agent's progress, or something for the user to do. */
+function wfNow(run) {
+  const id = esc(run.id);
+  if (run.stage === 'questions') {
+    const round = run.rounds.at(-1);
+    return `<div class="wf-box">
+      <b>The agent has ${round.questions.length} question${round.questions.length === 1 ? '' : 's'} for you</b>
+      <div class="foot"><span class="dim">It builds nothing until you answer.</span><button class="btn primary" data-wf="questions" data-id="${id}">Answer questions</button></div>
+    </div>`;
+  }
+  if (run.stage === 'manual') {
+    const allDone = run.checklist.length > 0 && run.checklist.every((item) => item.done);
+    return `<div class="wf-box">
+      <b>Your turn: test it by hand</b>
+      ${run.testSummary ? `<p class="dim">${esc(run.testSummary)}</p>` : ''}
+      ${run.howToRun ? `<p><span class="dim">How to open it:</span> ${esc(run.howToRun)}</p>` : ''}
+      ${run.checklist.map((item, index) => `<label class="check"><input type="checkbox" data-wf-check="${id}" data-index="${index}"${item.done ? ' checked' : ''}> <span>${esc(item.text)}</span></label>`).join('')}
+      <div class="foot">
+        <span class="dim">${run.options.askBeforePr ? 'Tick everything, then create the pull request.' : 'The pull request is created when the last item is ticked.'}</span>
+        ${run.options.askBeforePr ? `<button class="btn primary" data-wf="createPr" data-id="${id}"${allDone ? '' : ' disabled'}>Create draft pull request</button>` : ''}
+      </div>
+      <details><summary>Found a problem?</summary>
+        <form data-form="wf-problem" data-id="${id}"><textarea name="problem" rows="2" aria-label="What went wrong" placeholder="What went wrong, and what you expected"></textarea>
+        <div class="foot"><button class="btn">Send back to the builder</button></div></form>
+      </details>
+    </div>`;
+  }
+  if (run.stage === 'done') return `<div class="wf-box"><span class="word good">Ready for review.</span> <a href="${esc(run.pr?.url)}" target="_blank" rel="noopener">${esc(run.pr?.url)}</a></div>`;
+  if (run.stage === 'cancelled') return '<div class="wf-box dim">Cancelled.</div>';
+  if (run.stage === 'failed') return `<div class="wf-box"><div class="error">${esc(run.error)}</div></div>`;
+
+  const live = run.live;
+  const watch = live ? `<button class="btn" data-focus="${esc(live.agentId)}">Watch in Orca</button>` : '';
+  let trouble = '';
+  if (run.stuck) trouble = `<div class="error">${esc(run.log.at(-1)?.text || 'The agent stopped without a result.')} <button class="btn" data-wf="nudge" data-id="${id}">Ask it again</button></div>`;
+  else if (live?.needsYou) trouble = '<div class="error">The agent is waiting for you in Orca, probably for a permission.</div>';
+  else if (!live && run.stage !== 'setup') trouble = `<div class="error">This step is not running: its agent session is not open in Orca (closed, or lost when Orca restarted). If Orca reopens it, it is picked up again by itself. <button class="btn" data-wf="restart" data-id="${id}">Restart this step</button></div>`;
+  const steps = (live?.children || []).map((child) => `<div class="leaf"><span class="dot ${child.state === 'working' ? 'working' : 'good'}"></span><span class="leaf-name">${esc(child.name)}</span><span class="dim">${child.state === 'working' ? 'working' : 'done'}</span></div>`).join('');
+  return `<div class="wf-box">
+    <div class="review-head"><span class="dot working ${live?.state === 'working' || run.stage === 'setup' ? 'pulse' : ''}"></span><span><b>${WF_DOING[run.stage](run)}</b><span class="dim"> · ${clock(Date.now() - (run.timeline?.at(-1)?.at || run.sentAt))} in this step</span></span>${watch}</div>
+    ${live ? `<dl class="wf-facts">
+      <dt>Session</dt><dd>${esc(live.title)}</dd>
+      <dt>Workspace</dt><dd>${esc(live.workspace || '–')}${run.worktree?.branch ? ` <span class="dim">· ${esc(run.worktree.branch)}</span>` : ''}</dd>
+      <dt>Now</dt><dd>${live.state === 'working' ? `<span class="word working">Working</span>${live.tool ? ` · ${esc(live.tool)}` : ''}${live.toolInput ? ` <code>${esc(oneLine(live.toolInput).slice(0, 160))}</code>` : ''}` : live.needsYou ? '<span class="word attn">Needs you</span>' : 'Stopped; reading its result'} <span class="dim">· last activity ${ago(live.updatedAt)} ago</span></dd>
+      ${S.orca.stats?.agents[live.agentId]?.tokens != null ? `<dt>Model</dt><dd>${esc(S.orca.stats.agents[live.agentId].model || '–')}</dd><dt>Used</dt><dd>${short(S.orca.stats.agents[live.agentId].tokens)} tokens · ${bytes(S.orca.stats.agents[live.agentId].memory)} · ${percent(S.orca.stats.agents[live.agentId].cpu)} CPU</dd>` : ''}
+    </dl>` : ''}
+    ${live?.message ? `<div class="review-say">${esc(live.message)}</div>` : ''}
+    ${steps}${trouble}
+  </div>`;
+}
+
+function wfCard(run) {
+  const id = esc(run.id);
+  const ended = ['done', 'cancelled', 'failed'].includes(run.stage);
+  return `<div class="wf-head">
+      <div class="item-title">${esc(run.title)}</div>
+      ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request</a>` : ''}
+      ${run.worktree ? `<span class="tag">${esc(run.worktree.branch)}</span>` : ''}
+      <span class="spacer"></span>
+      <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}">${ended ? 'Remove' : 'Cancel'}</button>
+    </div>
+    ${wfProgress(run)}
+    ${wfStepper(run)}
+    ${wfNow(run)}
+    <details class="wf-log" data-keep="log:${id}"${S.open.has(`log:${run.id}`) ? ' open' : ''}><summary>History (${run.log.length})</summary><ul>${[...run.log].reverse().map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>`;
+}
+
+/** Each run keeps its own element, so typing in one run's form survives updates to the others. */
+function renderWorkflows() {
+  const list = $('#wfList');
+  const wanted = new Set(S.workflows.map((run) => run.id));
+  for (const element of [...list.children]) if (!wanted.has(element.dataset.run)) element.remove();
+  S.workflows.forEach((run, index) => {
+    let element = list.querySelector(`[data-run="${run.id}"]`);
+    if (!element) {
+      element = document.createElement('div');
+      element.className = 'wf';
+      element.dataset.run = run.id;
+    }
+    if (list.children[index] !== element) list.insertBefore(element, list.children[index] || null);
+    setHtml(element, wfCard(run));
+  });
+  askNewQuestions();
+}
+
+// ---- refresh ---------------------------------------------------------------
+
+function render() {
+  // Leave the lists alone while the user is selecting text to copy.
+  if (!getSelection().isCollapsed) return;
+  renderWorkflows();
+  renderPrs();
+  renderAgents();
+  const prs = S.github.prs.filter(needsMe).length;
+  const waiting = S.orca.agents.filter(needsYou).length;
+  const working = S.orca.agents.filter((agent) => agent.state === 'working').length;
+  $('#summary').textContent = S.github.at || S.orca.at ? `${plural(prs, 'pull request')} need you · ${plural(waiting, 'agent')} waiting on you · ${working} working` : '';
+  document.title = `${prs + waiting ? `(${prs + waiting}) ` : ''}Orca Deck`;
+  for (const board of Object.keys(BOARDS)) renderFreshness(board);
+}
+
+function renderFreshness(board) {
+  const { source } = BOARDS[board];
+  const text = S.busy.has(source) ? 'Refreshing…' : S[source].at ? `Updated ${ago(S[source].at)} ago` : '';
+  document.querySelector(`[data-fresh="${board}"]`).textContent = text;
+}
+
+const reading = {};
+/** Reads one board's data now. A read already under way is not started twice. */
+function refresh(board) {
+  const { source } = BOARDS[board];
+  if (reading[source]) return reading[source];
+  S.busy.add(source);
+  renderFreshness(board);
+  reading[source] = api('/api/refresh', { source, eventsFrom: S.events.length })
+    .then((data) => {
+      S[source] = data[source];
+      if (data.discarded) S.discarded = new Set(data.discarded);
+      if (data.events) S.events.push(...data.events);
+    })
+    .catch((error) => {
+      S[source] = { ...S[source], error: error.message, at: Date.now() };
+    })
+    .finally(() => {
+      delete reading[source];
+      S.busy.delete(source);
+      render();
+    });
+  return reading[source];
+}
+
+const autoLabel = (seconds) => (seconds === 0 ? 'Auto refresh: off' : `Auto refresh: ${seconds < 60 ? `${seconds} sec` : `${seconds / 60} min`}`);
+
+function setUpRefreshControls() {
+  try {
+    Object.assign(S.auto, JSON.parse(localStorage.getItem('deck-auto') || '{}'));
+  } catch {
+    /* private mode */
+  }
+  for (const [board, { choices }] of Object.entries(BOARDS)) {
+    if (!choices.includes(S.auto[board])) S.auto[board] = 60;
+    document.querySelector(`.refresh[data-board="${board}"]`).innerHTML = `<span data-fresh="${board}"></span>
+      <select data-auto="${board}" aria-label="Auto refresh interval">${choices.map((seconds) => `<option value="${seconds}"${seconds === S.auto[board] ? ' selected' : ''}>${autoLabel(seconds)}</option>`).join('')}</select>
+      <button class="btn" data-refresh="${board}">Refresh</button>`;
+  }
+}
+
+/** Reads running reviews and workflow runs. Cheap: the server answers from what it already has. */
+async function readLive() {
+  try {
+    const before = JSON.stringify([S.reviews, S.workflows]);
+    const posted = (list) => list.filter((review) => ['posted', 'fixed', 'unfixed'].includes(review.status)).length;
+    const { reviews, workflows } = await api('/api/live', {});
+    if (JSON.stringify([reviews, workflows]) === before) return;
+    // A review that was just posted changes the pull request, so read GitHub again.
+    if (posted(reviews) > posted(S.reviews)) refresh('prs');
+    S.reviews = reviews;
+    S.workflows = workflows;
+    render();
+  } catch {
+    /* the next tick tries again */
+  }
+}
+
+// One clock: refreshes each board when its data is older than its interval.
+// A hidden tab does not refresh; it catches up when it is looked at again.
+function tick() {
+  // Running steps show a clock; keep it counting between reads.
+  if (!document.hidden && getSelection().isCollapsed && S.workflows.some((run) => run.live)) renderWorkflows();
+  for (const [board, { source }] of Object.entries(BOARDS)) {
+    renderFreshness(board);
+    const seconds = S.auto[board];
+    if (!document.hidden && seconds > 0 && Date.now() - S[source].at >= seconds * 1000) refresh(board);
+  }
+}
+
+// ---- dialogs ---------------------------------------------------------------
+
+const wfDrafts = new Map(); // answers typed so far, kept if the pop-up is closed before sending
+const wfAsked = new Set(); // question rounds that already popped up on their own
+
+/** The questions of a run, in a pop-up. */
+function openQuestions(run) {
+  const round = run.rounds.at(-1);
+  const key = `${run.id}:${run.rounds.length}`;
+  const draft = wfDrafts.get(key) || [];
+  dialog.className = 'wide';
+  dialog.innerHTML = `<form data-form="wf-answer" data-id="${esc(run.id)}" data-draft="${esc(key)}">
+    <h2>Questions before building</h2>
+    <p class="dim">${esc(run.title)}</p>
+    ${round.questions.map((question, index) => `<label for="q-${index}">${index + 1}. ${esc(question)}</label><textarea id="q-${index}" name="answer" rows="2">${esc(draft[index] || '')}</textarea>`).join('')}
+    <div class="foot"><span class="dim">Leave one empty and the agent uses its judgement.</span><button type="button" class="btn" data-close>Later</button><button class="btn primary">Send answers</button></div>
+  </form>`;
+  dialog.showModal();
+  dialog.querySelector('textarea')?.focus();
+}
+
+/** Pops up a new round of questions once, unless another pop-up is open. */
+function askNewQuestions() {
+  if (dialog.open) return;
+  for (const run of S.workflows) {
+    const key = `${run.id}:${run.rounds?.length}`;
+    if (run.stage !== 'questions' || wfAsked.has(key)) continue;
+    wfAsked.add(key);
+    return openQuestions(run);
+  }
+}
+
+dialog.addEventListener('input', (event) => {
+  const form = event.target.closest('form[data-draft]');
+  if (form) wfDrafts.set(form.dataset.draft, [...form.querySelectorAll('[name=answer]')].map((field) => field.value));
+});
+dialog.addEventListener('close', () => {
+  dialog.className = '';
+});
+
+const prByKey = (key) => S.github.prs.find((pr) => pr.key === key);
+
+function openApprove(pr) {
+  const warnings = [];
+  const open = pr.threadStats.open + pr.threadStats.replied;
+  if (open) warnings.push(`${plural(open, 'comment')} from you not resolved`);
+  if (pr.commitsSince.length) warnings.push(`${plural(pr.commitsSince.length, 'new commit')} since your review`);
+  if (pr.checks === 'FAILURE' || pr.checks === 'ERROR') warnings.push('CI is failing');
+  if (pr.isDraft) warnings.push('it is a draft');
+  dialog.innerHTML = `<form data-form="approve" data-key="${esc(pr.key)}">
+    <h2>Approve this pull request?</h2>
+    <p>${esc(pr.title)} <span class="dim">· ${esc(pr.repo.split('/')[1])} #${pr.number}</span></p>
+    ${warnings.length ? `<div class="error">Check first: ${esc(warnings.join(', '))}.</div>` : ''}
+    <label for="approveBody">Comment (optional)</label>
+    <textarea id="approveBody" name="body"></textarea>
+    <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Approve on GitHub</button></div>
+  </form>`;
+  dialog.showModal();
+}
+
+/** Confirms starting an agent that runs the /review-pr skill. */
+function openFix(pr) {
+  const flags = ['conflicts', 'ci', 'comments'].filter((flag) => pr.fix[flag]);
+  const detail = { conflicts: 'Merge the base branch in and resolve the conflicts', ci: 'Find why the checks fail, fix the cause, push and wait for green', comments: `Fix or answer ${plural(pr.fix.comments, 'unresolved review thread')}, and resolve the ones it fixed` };
+  dialog.innerHTML = `<form data-form="fix" data-key="${esc(pr.key)}">
+    <h2>${esc(fixLabel(pr))}?</h2>
+    <p>${esc(pr.title)} <span class="dim">· ${esc(pr.repo.split('/')[1])} #${pr.number}</span></p>
+    <div class="plan">An agent runs <code>/fix-pr</code> in the Orca workspace on <code>${esc(pr.branch)}</code> (created if there is none) and pushes to the pull request:
+      <ul>${flags.map((flag) => `<li>${esc(detail[flag])}</li>`).join('')}</ul>
+      It does not merge or mark the pull request ready. The session closes itself when nothing is left to fix.</div>
+    <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Start</button></div>
+  </form>`;
+  dialog.showModal();
+}
+
+async function openReview(pr) {
+  dialog.innerHTML = `<form data-form="review" data-key="${esc(pr.key)}">
+    <h2>${pr.myReview ? 'Re-review' : 'Review'} with /review-pr?</h2>
+    <p>${esc(pr.title)} <span class="dim">· ${esc(pr.repo.split('/')[1])} #${pr.number}</span></p>
+    <p class="plan" id="reviewPlan">Finding the skill…</p>
+    <label class="check"><input type="checkbox" name="dryRun"> Dry run: show the findings, post nothing</label>
+    <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" disabled>Start review</button></div>
+  </form>`;
+  dialog.showModal();
+  await showReviewPlan();
+}
+
+async function showReviewPlan() {
+  const form = dialog.querySelector('form[data-form="review"]');
+  if (!form) return;
+  const dryRun = form.dryRun.checked;
+  const place = $('#reviewPlan');
+  try {
+    const plan = await api('/api/review-plan', { key: form.dataset.key, dryRun });
+    place.className = 'plan';
+    place.innerHTML = `An agent in <b>${esc(plan.workspace)}</b> runs<br><code>${esc(plan.prompt)}</code><br>
+      <span class="dim">${dryRun ? 'It shows you the review and posts nothing. The session stays open so you can read it.' : 'It posts one review with inline comments on GitHub, as a comment. It does not approve. When the review is posted, the session closes itself in Orca and Claude.'}</span>`;
+    form.querySelector('.primary').disabled = false;
+  } catch (error) {
+    place.className = 'error';
+    place.textContent = error.message;
+  }
+}
+
+document.addEventListener('toggle', (event) => {
+  const key = event.target.dataset?.keep;
+  if (key) S.open[event.target.open ? 'add' : 'delete'](key);
+}, true);
+
+// ---- events ----------------------------------------------------------------
+
+function toggle(key) {
+  if (!S.open.delete(key)) S.open.add(key);
+  render();
+}
+
+document.addEventListener('click', (event) => {
+  const target = event.target;
+  if (target === dialog || target.closest('[data-close]')) return dialog.close();
+  if (target.closest('a')) return;
+  const button = target.closest('button');
+  if (button?.dataset.wf === 'new') {
+    $('#wfNew').hidden = !$('#wfNew').hidden;
+    if (!$('#wfNew').hidden) $('#wfTask').focus();
+    return;
+  }
+  if (button?.dataset.wf === 'questions') {
+    const run = S.workflows.find((item) => item.id === button.dataset.id);
+    return run && openQuestions(run);
+  }
+  if (button?.dataset.wf) {
+    const done = { restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', cancel: 'Cancelled', remove: 'Removed' }[button.dataset.wf];
+    return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
+  }
+  if (button?.dataset.tab) {
+    S.prTab = button.dataset.tab;
+    return render();
+  }
+  if (button?.dataset.refresh) return refresh(button.dataset.refresh);
+  if (button?.dataset.discard || button?.dataset.restore) {
+    const restore = !!button.dataset.restore;
+    return act(restore ? 'pr.restore' : 'pr.discard', { key: button.dataset.restore || button.dataset.discard }, restore ? 'Restored' : 'Discarded. Find it under the Discarded tab.').then((result) => {
+      if (result?.discarded) S.discarded = new Set(result.discarded);
+      render();
+    });
+  }
+  if (button?.dataset.approve) return openApprove(prByKey(button.dataset.approve));
+  if (button?.dataset.review) return openReview(prByKey(button.dataset.review));
+  if (button?.dataset.fix) return openFix(prByKey(button.dataset.fix));
+  if (button?.dataset.focus) return act('agent.focus', { id: button.dataset.focus }, 'Shown in Orca');
+  const row = target.closest('[data-toggle]');
+  if (row && !button && getSelection().isCollapsed) toggle(row.dataset.toggle);
+});
+
+document.addEventListener('keydown', (event) => {
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-toggle]')) {
+    event.preventDefault();
+    toggle(event.target.dataset.toggle);
+  }
+});
+
+document.addEventListener('change', (event) => {
+  if (event.target.name === 'dryRun') return showReviewPlan();
+  if (event.target.dataset.wfCheck) {
+    return act('workflow.check', { id: event.target.dataset.wfCheck, index: Number(event.target.dataset.index), done: event.target.checked }, '').then(readLive);
+  }
+  const board = event.target.dataset.auto;
+  if (!board) return;
+  S.auto[board] = Number(event.target.value);
+  try {
+    localStorage.setItem('deck-auto', JSON.stringify(S.auto));
+  } catch {
+    /* private mode */
+  }
+  tick();
+});
+
+document.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const submit = form.querySelector('.primary') || form.querySelector('button:not([type="button"])');
+  submit.disabled = true;
+  if (form.dataset.form?.startsWith('wf-')) {
+    let ok;
+    if (form.dataset.form === 'wf-start') {
+      ok = await act('workflow.start', { task: form.task.value, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked }, 'Started. Questions will appear here.');
+      if (ok) {
+        form.reset();
+        form.hidden = true;
+      }
+    } else if (form.dataset.form === 'wf-answer') {
+      ok = await act('workflow.answer', { id: form.dataset.id, answers: [...form.querySelectorAll('[name=answer]')].map((field) => field.value) }, 'Answers sent');
+    } else {
+      ok = await act('workflow.reportProblem', { id: form.dataset.id, problem: form.problem.value }, 'Sent back to the builder');
+    }
+    submit.disabled = false;
+    if (ok && form.dataset.draft) {
+      wfDrafts.delete(form.dataset.draft);
+      dialog.close();
+    }
+    if (ok) readLive();
+    return;
+  }
+  if (form.dataset.form === 'fix') {
+    if (await act('pr.fix', { key: form.dataset.key }, 'Started. Progress shows on the pull request.')) {
+      dialog.close();
+      readLive();
+      refresh('agents');
+    }
+  } else if (form.dataset.form === 'approve') {
+    if (await act('pr.approve', { key: form.dataset.key, body: form.body.value }, 'Approved')) {
+      dialog.close();
+      refresh('prs');
+    }
+  } else if (await act('pr.review', { key: form.dataset.key, dryRun: form.dryRun.checked }, 'Review started. The agent appears under Agents.')) {
+    dialog.close();
+    readLive();
+    refresh('agents');
+  }
+  submit.disabled = false;
+});
+
+document.addEventListener('visibilitychange', tick);
+setInterval(() => !document.hidden && readLive(), 3000);
+readLive();
+
+setUpRefreshControls();
+render();
+refresh('prs');
+refresh('agents');
+setInterval(tick, 1000);
+// Keep "12m ago" moving even when no data changes.
+setInterval(render, 30_000);
