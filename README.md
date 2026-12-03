@@ -155,9 +155,23 @@ For the others, names are suggested from what the agent's own CLI lists (`openco
 models.dev, refreshed twice a day and kept in `models.json` in the data folder (`MODELS_URL` changes the source).
 The last choice is remembered. All steps of one workflow run use the same agent and model, shown in the run's header.
 
+With Claude, the model **Auto** gives each step its own model: Opus to understand the task, build, hunt bugs and
+fix them (where a mistake is expensive), Sonnet for the self-test subagent and for making the pull request ready.
+Any other choice is used for every step.
+
 Claude is the fully supported agent. opencode works too: its results are read from its own session record
 (`opencode session export`). With any other agent the workflow reads results through Orca, skills are handed over as "read this file and follow it", token counts are not shown, and
 "run tools without asking" has no effect.
+
+### Keeping token use down
+
+- The builder does not test in its own session. It hands the end-to-end test to a subagent with a short brief
+  (what changed, how to start the app, what to check, what to send back), so test output never fills the session
+  that holds the build.
+- Each round of bug fixes runs in a new session that starts from the spec, the diff and the bugs. The builder's
+  session, long by then, is closed.
+- A run's progress line shows the tokens its agents and their subagents have used so far (input, cache writes and
+  output; Claude only).
 
 ## Jira
 

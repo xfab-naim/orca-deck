@@ -468,7 +468,7 @@ const WF_NODES = [
   ['Manual test', ['manual'], null],
   ['Draft PR', ['pr'], 'builder'],
   ['Bug hunt', ['review'], 'reviewer'],
-  ['Fix bugs', ['fix'], 'builder'],
+  ['Fix bugs', ['fix'], 'fixer'],
   ['Ready for review', ['finish'], 'finisher'],
 ];
 const WF_ROUNDS = 3;
@@ -494,7 +494,7 @@ function wfProgress(run) {
   const word = idle ? 'Stopped: the agent is not working' : lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
   const took = (['done', 'cancelled', 'failed'].includes(run.stage) ? run.updatedAt : Date.now()) - run.createdAt;
   return `<div class="progress ${state}">
-    <div class="progress-text"><b>${percent}%</b><span>${esc(label)}</span><span class="dim">${word} · ${clock(took)} in total</span></div>
+    <div class="progress-text"><b>${percent}%</b><span>${esc(label)}</span><span class="dim">${word} · ${clock(took)} in total${run.tokens ? ` · <span title="Tokens used by this run's agents and their subagents so far: input, cache writes and output. Cache reads are not counted.">${short(run.tokens)} tokens</span>` : ''}</span></div>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="Workflow progress"><i style="width:${percent}%"></i></div>
   </div>`;
 }

@@ -146,3 +146,13 @@ test('model names are read from a CLI listing and from the catalogue', async () 
   assert.deepEqual(idsFromCatalogue(catalogue, { providers: ['acme'] }), ['a-2', 'a-1']);
   assert.deepEqual(idsFromCatalogue(catalogue, { providers: ['acme'], prefixed: true }), ['acme/a-2', 'acme/a-1']);
 });
+
+test('the model "auto" gives each step its own model, on Claude only', async () => {
+  const { modelFor } = await import('../lib/workflow.mjs');
+  const run = (agent, model) => ({ options: { agent, model } });
+  assert.equal(modelFor(run('claude', 'auto'), 'builder'), 'opus');
+  assert.equal(modelFor(run('claude', 'auto'), 'finisher'), 'sonnet');
+  assert.equal(modelFor(run('opencode', 'auto'), 'builder'), null);
+  assert.equal(modelFor(run('claude', 'haiku'), 'finisher'), 'haiku');
+  assert.equal(modelFor(run('claude', null), 'builder'), null);
+});
