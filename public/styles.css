@@ -94,6 +94,12 @@ label.check input { margin-top: 4px; }
 .pips i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
 .pips i.done { background: var(--good); }
 .pips i.now { background: var(--warn); }
+/* Build, Self-test and Manual test, with the way back from Manual test to Build under them */
+.back { flex: 3.3 1 0; min-width: 380px; padding: 30px 0 0; }
+.back .loop-row > .link-line { align-self: flex-start; margin-top: 32px; }
+.loop-back.wide { margin: 5px 16% 0; }
+.back.on .loop-back { border-color: var(--warn); }
+.back.on .loop-back::before { border-bottom-color: var(--warn); }
 /* the way back: from under Fix bugs round to under Bug hunt */
 .loop-back { position: relative; height: 13px; margin: 5px 22% 0; border: 2px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; }
 .loop-back::before { content: ''; position: absolute; left: -5px; top: -3px; border: 4px solid transparent; border-bottom-color: var(--line); border-top-width: 0; }
@@ -276,6 +282,8 @@ details.idle summary { cursor: pointer; color: var(--dim); font-size: 13px; }
   .node { flex: none; min-width: 0; }
   .link-line { align-self: flex-start; width: 2px; height: 10px; margin-left: 17px; }
   .loop { flex: none; min-width: 0; }
+  .back { flex: none; min-width: 0; padding: 0; }
+  .back .loop-row > .link-line { margin-top: 0; }
   .loop-row { flex-direction: column; }
   .link-line.arrow { width: 2px; }
   .link-line.arrow::after { display: none; }

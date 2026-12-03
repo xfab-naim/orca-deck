@@ -123,7 +123,7 @@ The skill lives in `skills/fix-pr/SKILL.md`. The server copies it to `~/.claude/
 2. **Set up.** A new Orca worktree and branch from the latest `origin/main`, and a new Claude session in it.
 3. **Build.** That session implements the spec.
 4. **Self-test.** It runs the app (beta build, dev profile) and tests end to end, in a new Brave window started in debug mode if it needs a browser.
-5. **Manual test.** You get a checklist. Tick every item to go on, or send a problem back to the builder.
+5. **Manual test.** You get a checklist. Tick every item to go on, or send a problem or a question back to the builder. The builder decides what it needs: an answer alone changes no code and is not tested again, and your ticks stay; a change to how the app behaves is tested again and comes with a new checklist.
 6. **Draft pull request.** With a description, screenshots and what a reviewer should verify. With "Ask me before the pull request is created" on (the default) it waits for your button.
 7. **Bug hunt.** A second agent reviews and tests the pull request. Its bug list goes privately to the builder, who fixes it and gets CI green, then the hunter looks again. Ends when the hunter finds nothing, or after 3 rounds.
 8. **Ready.** A last agent marks the pull request ready for review.

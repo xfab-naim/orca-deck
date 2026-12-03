@@ -470,8 +470,8 @@ function openTicketWorkflow(ticket) {
 const WF_DOING = {
   understand: () => 'Reading the code to understand the task',
   setup: () => 'Creating the worktree and branch from the latest main',
-  build: () => 'Building',
-  selftest: (run) => (run.problem ? 'Fixing the problem you reported, then testing again' : 'Testing end to end'),
+  build: (run) => (run.problem ? 'Working on what you sent back' : 'Building'),
+  selftest: () => 'Testing end to end',
   pr: () => 'Opening the draft pull request',
   review: (run) => `Hunting for bugs, round ${run.round} of 3`,
   fix: (run) => `Fixing ${plural(run.bugs.at(-1)?.length || 0, 'bug')}, round ${run.round} of 3`,
@@ -563,7 +563,15 @@ function wfStepper(run) {
     <div class="loop-back${round > 1 ? ' done' : ''}"><span>bugs fixed, hunt again</span></div>
   </div>`;
 
-  return `<div class="graph">${WF_NODES.slice(0, 6).map((item, index) => node(item, index) + link(index)).join('')}${loop}${link(7)}${node(WF_NODES[8], 8)}</div>`;
+  // Build, Self-test and Manual test share a way back: what the user sends from manual testing returns to the builder.
+  const each = (from, to) => WF_NODES.slice(from, to).map((item, index) => node(item, from + index) + (from + index < to - 1 ? link(from + index) : '')).join('');
+  const sentBack = stage === 'build' && !!run.problem;
+  const back = `<div class="back${sentBack ? ' on' : ''}">
+    <div class="loop-row">${each(2, 5)}</div>
+    <div class="loop-back wide${run.problems ? ' done' : ''}"><span>problem or question, back to the builder</span></div>
+  </div>`;
+
+  return `<div class="graph">${each(0, 2)}${link(1)}${back}${link(4)}${node(WF_NODES[5], 5)}${link(5)}${loop}${link(7)}${node(WF_NODES[8], 8)}</div>`;
 }
 
 /** What the run needs right now: an agent's progress, or something for the user to do. */
@@ -580,16 +588,16 @@ function wfNow(run) {
     const allDone = run.checklist.length > 0 && run.checklist.every((item) => item.done);
     return `<div class="wf-box">
       <b>Your turn: test it by hand${run.problems ? ' again' : ''}</b>
-      ${run.problems ? `<p class="dim">The builder worked on the ${plural(run.problems, 'problem')} you reported. This is its new checklist.</p>` : ''}
-      ${run.testSummary ? `<p class="dim">${esc(run.testSummary)}</p>` : ''}
+      ${run.reply ? `<div class="reported"><b>The builder answered</b> <span class="dim">${ago(run.reply.at)} ago · ${run.reply.changed ? (run.reply.retested ? 'code changed and tested again' : 'code changed, no new test needed') : 'no code change, so no new test'}</span><p class="dim">You: ${esc(run.reply.asked)}</p><p>${esc(run.reply.text)}</p></div>` : ''}
+      ${run.testSummary && run.testSummary !== run.reply?.text ? `<p class="dim">${esc(run.testSummary)}</p>` : ''}
       ${run.howToRun ? `<p><span class="dim">How to open it:</span> ${esc(run.howToRun)}</p>` : ''}
       ${run.checklist.map((item, index) => `<label class="check"><input type="checkbox" data-wf-check="${id}" data-index="${index}"${item.done ? ' checked' : ''}> <span>${esc(item.text)}</span></label>`).join('')}
       <div class="foot">
         <span class="dim">${run.options.askBeforePr ? 'Tick everything, then create the pull request.' : 'The pull request is created when the last item is ticked.'}</span>
         ${run.options.askBeforePr ? `<button class="btn primary" data-wf="createPr" data-id="${id}"${allDone ? '' : ' disabled'}>Create draft pull request</button>` : ''}
       </div>
-      <details><summary>Found a problem?</summary>
-        <form data-form="wf-problem" data-id="${id}"><textarea name="problem" rows="2" aria-label="What went wrong" placeholder="What went wrong, and what you expected. Paste or drop pictures here." data-shots="problem:${id}"></textarea>${shotsHtml(`problem:${run.id}`)}
+      <details><summary>Found a problem, or have a question?</summary>
+        <form data-form="wf-problem" data-id="${id}"><textarea name="problem" rows="2" aria-label="What went wrong, or your question" placeholder="What went wrong and what you expected, or a question. Paste or drop pictures here." data-shots="problem:${id}"></textarea>${shotsHtml(`problem:${run.id}`)}
         <div class="foot"><button class="btn">Send back to the builder</button></div></form>
       </details>
     </div>`;
