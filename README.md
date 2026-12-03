@@ -33,6 +33,7 @@ With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
 | `orca-deck logs [-f]` | Prints the server log |
 | `orca-deck serve [--open]` | Runs in the foreground (Ctrl+C stops it) |
 | `orca-deck doctor` | Checks the tools it needs |
+| `orca-deck app [--no-open]` | Makes `~/Applications/Orca Deck.app` and opens it: the dashboard in its own window with its own Dock icon, which starts the server when it is not running. Needs the Xcode Command Line Tools. `update` makes it again |
 | `orca-deck config` | Shows the settings. `orca-deck config max-agents 6` sets how many agents may work at once, `orca-deck config max-memory 75` the memory use above which none is started. Both take effect at once |
 | `orca-deck update [--force]` | Installs the latest `main` and restarts the dashboard if it runs. `--force` installs again even when already on the newest commit |
 | `orca-deck version` | Shows which commit is installed (also `-v`, `--version`) |
@@ -49,6 +50,15 @@ downloads it through `gh`; a checkout does `git pull --ff-only`; the single exec
 
 Data is kept in `~/.orca-deck` (a checkout that has a `.data` folder keeps using it; `ORCA_DECK_HOME` overrides both).
 The Jira panel needs `JIRA_API_TOKEN` in the environment of the shell that runs `start`.
+
+## Mac app
+
+`orca-deck app` builds a small native app around the dashboard (Swift and WebKit, compiled on your machine from
+`app/OrcaDeck.swift`) and puts it in `~/Applications`. It opens the dashboard in its own window, starts the server
+through the `orca-deck` command when it is not running (in a login shell, so `JIRA_API_TOKEN` from your shell
+profile reaches it), sends links to GitHub and Jira to your browser, and reloads by itself after a restart.
+Closing the window quits the app; the server and its agents keep running. ⌘R reloads, ⇧⌘O opens the page in the
+browser. To keep it in the Dock, right-click its icon, then Options, Keep in Dock.
 
 ## Copy on select
 

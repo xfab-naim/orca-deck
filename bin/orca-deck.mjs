@@ -2,11 +2,12 @@
 // The orca-deck command: starts, stops and inspects the dashboard, and sets up
 // private phone access through Tailscale. No dependencies.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../lib/exec.mjs';
-import { HOME, IS_BINARY, ROOT, config, saveConfig } from '../lib/home.mjs';
+import { HOME, IS_BINARY, ROOT, config, saveConfig, shipped } from '../lib/home.mjs';
 
 const REPO = process.env.ORCA_DECK_REPO || 'xfab-naim/orca-deck';
 const PID_FILE = join(HOME, 'server.pid');
@@ -41,6 +42,8 @@ Usage: orca-deck <command>
   phone --auth-key KEY        Sign in with a Tailscale auth key, without a browser
   phone --name NAME           The computer's name in the phone link
   config                      Show the settings
+  app [--no-open]             Make Orca Deck a Mac app in ~/Applications and open it
+                              (its own window and Dock icon; needs Xcode Command Line Tools)
   config max-agents N         How many agents may work at once (6 unless set)
   config max-memory PERCENT   Start no agent above this memory use (75 unless set)
   update                      Install the latest main and restart
@@ -356,11 +359,96 @@ async function update() {
     console.log(`Updated: ${await installed()}`);
   }
 
+  // An app made earlier is made again, in case its code changed.
+  if (existsSync(APP)) {
+    const remade = await run(process.argv[1], ['app', '--no-open'], { timeout: 600_000 });
+    if (remade.stdout.includes('Made')) console.log('The Mac app was made again; quit and reopen it to get the new one.');
+  }
   if (!wasRunning) return console.log('Start it with: orca-deck start');
   // The running server still has the old code; the new command starts the new one.
   await stop();
   const again = await run(process.argv[1], ['start'], { timeout: 60_000 });
   console.log((again.stdout || again.stderr).trim());
+}
+
+// ---- the Mac app --------------------------------------------------------------
+
+const APP = join(homedir(), 'Applications', 'Orca Deck.app');
+const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** Builds ~/Applications/Orca Deck.app: a window around the dashboard that starts the server when it is not running. */
+async function macApp() {
+  if (process.platform !== 'darwin') fail('The app is for macOS. Elsewhere, use: orca-deck open');
+  // The app starts the server through this same command, so it keeps working after "orca-deck update".
+  const command = IS_BINARY ? process.execPath : process.argv[1];
+  const source = shipped('app/OrcaDeck.swift');
+  const icon = shipped('app/icon.png');
+  const stamp = createHash('sha256').update(source).update(icon).update(command).update(String(port())).digest('hex').slice(0, 16);
+  const plistPath = join(APP, 'Contents', 'Info.plist');
+  const current = existsSync(plistPath) && readFileSync(plistPath, 'utf8').includes(`<string>${stamp}</string>`);
+
+  if (!current || flag('rebuild')) {
+    const swiftc = await run('xcrun', ['--find', 'swiftc'], { timeout: 60_000 }).catch(() => null);
+    if (!swiftc || swiftc.code !== 0) fail('Building the app needs the Xcode Command Line Tools. Install them with: xcode-select --install');
+    console.log('Building the app...');
+    const work = join(HOME, 'app-build');
+    rmSync(work, { recursive: true, force: true });
+    const bundle = join(work, 'Orca Deck.app');
+    const macos = join(bundle, 'Contents', 'MacOS');
+    const resources = join(bundle, 'Contents', 'Resources');
+    const iconset = join(work, 'AppIcon.iconset');
+    for (const dir of [macos, resources, iconset]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(work, 'OrcaDeck.swift'), source);
+    writeFileSync(join(work, 'icon.png'), icon);
+
+    // Through xcrun, which also points the compiler at the macOS SDK.
+    const built = await run('xcrun', ['swiftc', '-O', '-o', join(macos, 'OrcaDeck'), join(work, 'OrcaDeck.swift'), '-framework', 'Cocoa', '-framework', 'WebKit'], { timeout: 600_000 });
+    if (built.code !== 0) fail(`The app did not compile:\n${(built.stderr || built.stdout).trim().split('\n').slice(-10).join('\n')}`);
+    for (const size of [16, 32, 128, 256, 512]) {
+      for (const [scale, suffix] of [[1, ''], [2, '@2x']]) {
+        await run('sips', ['-z', String(size * scale), String(size * scale), join(work, 'icon.png'), '--out', join(iconset, `icon_${size}x${size}${suffix}.png`)], { timeout: 60_000 });
+      }
+    }
+    const icns = await run('iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AppIcon.icns')], { timeout: 60_000 });
+    if (icns.code !== 0) console.log('Note: the icon could not be made, so the app has the plain one.');
+
+    const keys = {
+      CFBundleName: 'Orca Deck',
+      CFBundleDisplayName: 'Orca Deck',
+      CFBundleIdentifier: 'local.orca-deck.app',
+      CFBundleExecutable: 'OrcaDeck',
+      CFBundleIconFile: 'AppIcon',
+      CFBundlePackageType: 'APPL',
+      CFBundleShortVersionString: '1.0',
+      CFBundleVersion: '1',
+      LSMinimumSystemVersion: '12.0',
+      OrcaDeckCommand: command,
+      OrcaDeckPort: String(port()),
+      OrcaDeckStamp: stamp,
+    };
+    writeFileSync(join(bundle, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+${Object.entries(keys).map(([key, value]) => `  <key>${key}</key>\n  <string>${xml(value)}</string>`).join('\n')}
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict>
+</plist>
+`);
+    // Signed for this machine only, which is what an app built here needs.
+    await run('codesign', ['--force', '--deep', '--sign', '-', bundle], { timeout: 120_000 });
+    mkdirSync(join(homedir(), 'Applications'), { recursive: true });
+    rmSync(APP, { recursive: true, force: true });
+    await run('mv', [bundle, APP]);
+    rmSync(work, { recursive: true, force: true });
+    console.log(`Made ${APP}`);
+  }
+  if (flag('no-open')) return;
+  await run('open', [APP]);
+  console.log('Opened Orca Deck. Keep it in the Dock: right-click its icon, Options, Keep in Dock.');
 }
 
 // ---- dispatch -----------------------------------------------------------------
@@ -388,6 +476,7 @@ const COMMANDS = {
   doctor,
   phone,
   config: settings,
+  app: macApp,
 };
 const alias = { '--help': 'help', '-h': 'help', '--version': 'version', '-v': 'version' };
 const chosen = COMMANDS[alias[command] || command];
