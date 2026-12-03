@@ -371,6 +371,9 @@ const savedRunner = () => {
 };
 const harnessList = () => (S.orca.harnesses?.length ? S.orca.harnesses : [{ id: 'claude', name: 'Claude', default: true, models: [] }]);
 
+/** Suggestions for the model field: the id is what gets typed, the label and note are shown beside it. */
+const modelOptions = (harness) => (harness?.models || []).map((model) => `<option value="${esc(model.id)}"${model.label ? ` label="${esc([model.label, model.note].filter(Boolean).join(' · '))}"` : ''}>`).join('');
+
 /** The two fields. `what` says what the choice applies to. */
 function runnerFields(what) {
   const saved = savedRunner();
@@ -379,8 +382,8 @@ function runnerFields(what) {
   const model = saved.models?.[chosen.id] || '';
   return `<div class="runner">
     <label>Agent<select name="agent">${list.map((item) => `<option value="${esc(item.id)}"${item.id === chosen.id ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
-    <label>Model<input name="model" list="runnerModels" value="${esc(model)}" placeholder="the agent's default" autocomplete="off" spellcheck="false"></label>
-    <datalist id="runnerModels">${chosen.models.map((id) => `<option value="${esc(id)}">`).join('')}</datalist>
+    <label>Model<input name="model" list="runnerModels" value="${esc(model)}" placeholder="Default (recommended)" autocomplete="off" spellcheck="false"></label>
+    <datalist id="runnerModels">${modelOptions(chosen)}</datalist>
     <span class="dim">Used for ${esc(what)}.</span>
   </div>`;
 }
@@ -425,7 +428,7 @@ document.addEventListener('change', (event) => {
   if (event.target.name !== 'agent' || !event.target.closest('.runner')) return;
   const box = event.target.closest('.runner');
   const harness = harnessList().find((item) => item.id === event.target.value);
-  box.querySelector('datalist').innerHTML = (harness?.models || []).map((id) => `<option value="${esc(id)}">`).join('');
+  box.querySelector('datalist').innerHTML = modelOptions(harness);
   box.querySelector('[name=model]').value = savedRunner().models?.[event.target.value] || '';
 });
 

@@ -149,7 +149,8 @@ filtered by project. `WORKFLOW_REPO` names the project offered first.
 Every form that starts work (new task, a Jira ticket's workflow, fix a pull request, review a pull request) has an
 **Agent** list and a **Model** field. The agents are the ones Orca has installed (Claude, Codex, Cursor and so on);
 the model is any id that agent accepts, and empty means the agent's own default. For Claude the names are the ones its own
-`/model` picker has (`fable`, `opus`, `sonnet`, `haiku`), each always meaning the newest model of that family.
+`/model` picker has, in its order: Default (leave the field empty), `opus`, `fable`, `sonnet`, `haiku`. Each name always
+means the newest model of that family; the version shown beside it ("Opus 5.5") is read from the catalogue.
 For the others, names are suggested from what the agent's own CLI lists (`opencode models`, `cursor-agent models`), or else from the public catalogue at
 models.dev, refreshed twice a day and kept in `models.json` in the data folder (`MODELS_URL` changes the source).
 The last choice is remembered. All steps of one workflow run use the same agent and model, shown in the run's header.
