@@ -50,6 +50,11 @@ downloads it through `gh`; a checkout does `git pull --ff-only`; the single exec
 Data is kept in `~/.orca-deck` (a checkout that has a `.data` folder keeps using it; `ORCA_DECK_HOME` overrides both).
 The Jira panel needs `JIRA_API_TOKEN` in the environment of the shell that runs `start`.
 
+## Copy on select
+
+Text selected anywhere on the page is copied to the clipboard at once, as in a terminal, and a short note says so.
+Text fields are left out, so selecting words in one to retype them does not replace what is on the clipboard.
+
 ## From your phone
 
 `orca-deck phone` gives the dashboard a private address that only your own devices can open:

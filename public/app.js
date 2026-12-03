@@ -1101,6 +1101,28 @@ document.addEventListener('submit', async (event) => {
 });
 
 document.addEventListener('visibilitychange', tick);
+// Copy on select: whatever text is selected on the page goes to the clipboard, as in a terminal.
+// Text fields are left out, so selecting words to retype them does not replace a copied picture.
+let lastCopied = '';
+async function copySelection(event) {
+  if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  const text = String(window.getSelection() || '').trim();
+  if (!text || text === lastCopied) return;
+  lastCopied = text;
+  try {
+    // Only a secure page (localhost) has the clipboard API; the plain http phone link falls back to the copy command.
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else if (!document.execCommand('copy')) throw new Error('copy refused');
+    const line = text.replace(/\s+/g, ' ');
+    toast(`Copied ${line.length > 40 ? `${line.slice(0, 40)}…` : line}`);
+  } catch {
+    lastCopied = '';
+  }
+}
+document.addEventListener('mouseup', (event) => setTimeout(() => copySelection(event), 0));
+document.addEventListener('keyup', (event) => event.shiftKey && copySelection(event));
+// A click that clears the selection lets the same text be copied again later.
+document.addEventListener('selectionchange', () => { if (!String(window.getSelection() || '').trim()) lastCopied = ''; });
 setInterval(() => !document.hidden && readLive(), 3000);
 readLive();
 
