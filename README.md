@@ -170,6 +170,7 @@ Claude is the fully supported agent. opencode works too: its results are read fr
   that holds the build.
 - Each round of bug fixes runs in a new session that starts from the spec, the diff and the bugs. The builder's
   session, long by then, is closed.
+- A run's total time leaves out the time it waited in manual testing, which is shown beside it.
 - A run's progress line shows the tokens its agents and their subagents have used so far (input, cache writes and
   output; Claude only).
 

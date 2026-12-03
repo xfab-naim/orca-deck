@@ -497,6 +497,12 @@ const WF_STATE_WORD = { done: 'Done', failed: 'Failed', skipped: 'Skipped', you:
 const QUIET_MS = 10 * 60_000; // a working agent that has done nothing for this long is flagged
 
 /** How far the whole run is: a bar, the step number out of 8, and the time since it started. The loop counts as one step. */
+/** How long a run has been in the given steps, from its record of step changes. */
+function wfSpent(run, stages) {
+  const timeline = run.timeline || [];
+  return timeline.reduce((sum, entry, index) => (stages.includes(entry.stage) ? sum + ((timeline[index + 1]?.at ?? (stages.includes(run.stage) ? Date.now() : entry.at)) - entry.at) : sum), 0);
+}
+
 function wfProgress(run) {
   const ended = ['cancelled', 'failed'].includes(run.stage);
   const stage = ended ? run.lastStage : run.stage;
@@ -511,9 +517,11 @@ function wfProgress(run) {
   const idle = !lost && run.live && run.live.state !== 'working' && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup'].includes(run.stage) && run.stuck;
   const state = run.stage === 'done' ? 'done' : run.stage === 'failed' ? 'failed' : run.stage === 'cancelled' ? 'stopped' : lost || idle ? 'failed' : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
   const word = idle ? 'Stopped: the agent is not working' : lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
-  const took = (['done', 'cancelled', 'failed'].includes(run.stage) ? run.updatedAt : Date.now()) - run.createdAt;
+  // The run's time is the agents' time: the hours it sits waiting for the user's manual test are shown apart.
+  const manual = wfSpent(run, ['manual']);
+  const took = Math.max((['done', 'cancelled', 'failed'].includes(run.stage) ? run.updatedAt : Date.now()) - run.createdAt - manual, 0);
   return `<div class="progress ${state}">
-    <div class="progress-text"><b>${percent}%</b><span>${esc(label)}</span><span class="dim">${word} · ${clock(took)} in total${run.tokens ? ` · <span title="Tokens used by this run's agents and their subagents so far: input, cache writes and output. Cache reads are not counted.">${short(run.tokens)} tokens</span>` : ''}</span></div>
+    <div class="progress-text"><b>${percent}%</b><span>${esc(label)}</span><span class="dim">${word} · <span title="Time from start, without the time spent in manual testing">${clock(took)} in total</span>${manual ? ` · <span title="Time this run has waited in manual testing; not part of the total">+ ${dur(manual)} manual test</span>` : ''}${run.tokens ? ` · <span title="Tokens used by this run's agents and their subagents so far: input, cache writes and output. Cache reads are not counted.">${short(run.tokens)} tokens</span>` : ''}</span></div>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="Workflow progress"><i style="width:${percent}%"></i></div>
   </div>`;
 }
@@ -524,7 +532,7 @@ function wfStepper(run) {
   const stage = ended ? run.lastStage : run.stage;
   const at = stage === 'done' ? WF_NODES.length : Math.max(0, WF_NODES.findIndex(([, stages]) => stages.includes(stage)));
   const timeline = run.timeline || [];
-  const spent = (stages) => timeline.reduce((sum, entry, index) => (stages.includes(entry.stage) ? sum + ((timeline[index + 1]?.at ?? (stages.includes(run.stage) ? Date.now() : entry.at)) - entry.at) : sum), 0);
+  const spent = (stages) => wfSpent(run, stages);
   const ran = (stages) => timeline.some((entry) => stages.includes(entry.stage));
 
   const node = ([label, stages, role], index) => {
