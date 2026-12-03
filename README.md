@@ -28,18 +28,21 @@ With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
 | --- | --- |
 | `orca-deck start [--port N] [--open]` | Starts the dashboard in the background |
 | `orca-deck stop`, `restart` | Stops it, or stops and starts it |
-| `orca-deck status` | Whether it runs, its address, and the phone link |
+| `orca-deck status` | Whether it runs, its address, the phone link, the agent limit and the data folder |
 | `orca-deck open` | Opens the dashboard in the browser, starting it if needed |
 | `orca-deck logs [-f]` | Prints the server log |
-| `orca-deck serve` | Runs in the foreground |
+| `orca-deck serve [--open]` | Runs in the foreground (Ctrl+C stops it) |
 | `orca-deck doctor` | Checks the tools it needs |
 | `orca-deck config` | Shows the settings. `orca-deck config max-agents 6` sets how many agents may work at once, `orca-deck config max-memory 75` the memory use above which none is started. Both take effect at once |
-| `orca-deck update` | Installs the latest `main` and restarts the dashboard if it runs |
-| `orca-deck version` | Shows which commit is installed |
+| `orca-deck update [--force]` | Installs the latest `main` and restarts the dashboard if it runs. `--force` installs again even when already on the newest commit |
+| `orca-deck version` | Shows which commit is installed (also `-v`, `--version`) |
+| `orca-deck help` | Lists the commands (also `-h`, `--help`) |
 | `orca-deck phone` | Sets up private phone access through Tailscale |
 | `orca-deck phone status`, `phone off` | Shows or switches off phone access |
 | `orca-deck phone reset` | Signs out of Tailscale and starts over with a new link; for a failed sign-in or another account |
 | `orca-deck phone --auth-key KEY` | Signs in with a Tailscale auth key instead of a browser |
+| `orca-deck phone --name NAME` | Sets the computer's name in the phone link |
+| `orca-deck phone --no-wait` | Prints the sign-in link and returns, without waiting for the sign-in |
 
 There are no version numbers: an install is a commit of `main`, and `update` moves to the newest one. An npm install
 downloads it through `gh`; a checkout does `git pull --ff-only`; the single executable has to be built again.
