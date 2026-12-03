@@ -537,7 +537,7 @@ function wfStepper(run) {
 
   const node = ([label, stages, role], index) => {
     const lost = !run.live && !['questions', 'manual', 'setup'].includes(run.stage);
-    let state = index < at ? 'done' : index > at ? 'pending' : !ended && (lost || (run.stuck && run.live?.state !== 'working')) ? 'failed' : ended ? (run.stage === 'failed' ? 'failed' : 'skipped') : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
+    let state = index < at ? 'done' : index > at ? 'pending' : !ended && !['questions', 'manual'].includes(run.stage) && (lost || (run.stuck && run.live?.state !== 'working')) ? 'failed' : ended ? (run.stage === 'failed' ? 'failed' : 'skipped') : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
     // Inside the loop, order does not tell what has run: Fix bugs comes after Bug hunt, yet may be skipped or already done.
     if (stages[0] === 'fix' && state !== 'running') state = run.round > 1 ? 'done' : at > index ? 'skipped' : 'pending';
     if (stages[0] === 'review' && stage === 'fix') state = 'done';
