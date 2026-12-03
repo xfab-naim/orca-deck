@@ -171,3 +171,10 @@ test('token use is counted per day, once per reply, and averaged over the days w
   assert.equal(sum.averagedOver, 3);
   assert.equal(sum.average, 60);
 });
+
+test('a run from before the model could be chosen gets the model its sessions used', async () => {
+  const { describeOldRun } = await import('../lib/workflow.mjs');
+  assert.deepEqual(describeOldRun({ options: { askBeforePr: true }, sessions: { understand: { model: null }, builder: { model: 'claude-opus-5-5' } } }).options, { askBeforePr: true, agent: 'claude', model: 'opus' });
+  assert.equal(describeOldRun({ sessions: {} }).options.model, null);
+  assert.equal(describeOldRun({ options: { agent: 'opencode', model: 'opencode/big-pickle' }, sessions: {} }).options.model, 'opencode/big-pickle');
+});
