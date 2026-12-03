@@ -40,6 +40,9 @@ Usage: orca-deck <command>
                               (use it after a failed sign-in, or to change account)
   phone --auth-key KEY        Sign in with a Tailscale auth key, without a browser
   phone --name NAME           The computer's name in the phone link
+  config                      Show the settings
+  config max-agents N         How many agents may work at once (6 unless set)
+  config max-memory PERCENT   Start no agent above this memory use (75 unless set)
   update                      Install the latest main and restart
   version                     Show which commit is installed
 
@@ -112,7 +115,34 @@ async function status() {
   const phone = config().phone;
   const state = phone ? await tailscaleState() : null;
   console.log(`Phone      ${phone ? `${phone}${state?.running ? '' : '  (Tailscale is not connected; run: orca-deck phone)'}` : 'off. Set it up with: orca-deck phone'}`);
+  console.log(`Agents     at most ${limit('maxAgents')} at once. Change it with: orca-deck config max-agents <number>`);
   console.log(`Data       ${HOME}`);
+}
+
+// ---- settings -----------------------------------------------------------------
+
+// The same order the server uses: the saved setting, then the environment, then the default.
+const LIMITS = { 'max-agents': ['maxAgents', 'MAX_AGENTS', 6, 100], 'max-memory': ['maxMemory', 'MAX_MEMORY_PERCENT', 75, 100] };
+function limit(key) {
+  const [, variable, usual] = Object.values(LIMITS).find((each) => each[0] === key);
+  return Number(config()[key] || process.env[variable] || usual);
+}
+
+function settings() {
+  const [name, value] = rest;
+  if (!name) {
+    console.log(`max-agents   ${limit('maxAgents')}    agents working at once`);
+    console.log(`max-memory   ${limit('maxMemory')}%  no agent is started above this memory use`);
+    console.log(`port         ${port()}`);
+    return console.log('\nChange one with: orca-deck config <name> <number>   (takes effect at once, no restart)');
+  }
+  const known = LIMITS[name];
+  if (!known) fail(`Unknown setting "${name}". Settings: ${Object.keys(LIMITS).join(', ')}`);
+  if (value === undefined) return console.log(limit(known[0]));
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1 || number > known[3]) fail(`${name} takes a whole number from 1 to ${known[3]}.`);
+  saveConfig({ [known[0]]: number });
+  console.log(`${name} is now ${number}.`);
 }
 
 // ---- doctor -------------------------------------------------------------------
@@ -357,6 +387,7 @@ const COMMANDS = {
   },
   doctor,
   phone,
+  config: settings,
 };
 const alias = { '--help': 'help', '-h': 'help', '--version': 'version', '-v': 'version' };
 const chosen = COMMANDS[alias[command] || command];

@@ -33,6 +33,7 @@ With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
 | `orca-deck logs [-f]` | Prints the server log |
 | `orca-deck serve` | Runs in the foreground |
 | `orca-deck doctor` | Checks the tools it needs |
+| `orca-deck config` | Shows the settings. `orca-deck config max-agents 6` sets how many agents may work at once, `orca-deck config max-memory 75` the memory use above which none is started. Both take effect at once |
 | `orca-deck update` | Installs the latest `main` and restarts the dashboard if it runs |
 | `orca-deck version` | Shows which commit is installed |
 | `orca-deck phone` | Sets up private phone access through Tailscale |
@@ -231,7 +232,7 @@ skills/             Skills the agents use, copied to ~/.claude/skills at start:
 public/             The page: index.html, app.js, styles.css
 ```
 
-Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (`github.com/xfabric-sec/olyvr`), `ORCA_BIN`, `GH_BIN`, `ORCA_DECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).
+Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (`github.com/xfabric-sec/olyvr`), `MAX_AGENTS` (6) and `MAX_MEMORY_PERCENT` (75) when `orca-deck config` has not set them, `ORCA_BIN`, `GH_BIN`, `ORCA_DECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).
 
 ## Security
 

@@ -21,16 +21,26 @@ const HOST = '127.0.0.1';
 // Extra hostnames the page may be reached under, for a private proxy such as `tailscale serve`.
 const EXTRA_HOSTS = new Set([...(process.env.DECK_HOSTS || '').split(','), ...(SETTINGS.hosts || [])].map((name) => name.trim()).filter(Boolean));
 const ORCA_POLL_MS = Number(process.env.ORCA_POLL_MS || 3000);
-// Agents that build and test are heavy: several at once filled this machine's memory and hung Orca.
-const MAX_HEAVY_AGENTS = Number(process.env.MAX_HEAVY_AGENTS || 2);
-const MAX_MEMORY_PERCENT = Number(process.env.MAX_MEMORY_PERCENT || 75);
+// Too many agents at once filled this machine's memory and hung Orca, so both are limited.
+// The limits are read each time, so "orca-deck config" takes effect without a restart.
+const maxAgents = () => Number(config().maxAgents || process.env.MAX_AGENTS || 6);
+const maxMemoryPercent = () => Number(config().maxMemory || process.env.MAX_MEMORY_PERCENT || 75);
 
-/** Refuses to start another build-and-test agent when the machine has no room for it. */
+const AGENT_AT_WORK = ['setup', 'understand', 'build', 'selftest', 'pr', 'review', 'fix', 'finish'];
+
+/** Refuses to put one more agent to work when the limit is reached. */
+function needSlot() {
+  // Counted: every review or fix started here that still runs, and every workflow run whose current step has an agent at work.
+  const running = reviews.filter((review) => review.status === 'running').length + workflows.list().filter((run) => AGENT_AT_WORK.includes(run.stage)).length;
+  const most = maxAgents();
+  need(running < most, `${running} agents started from here are already at work, and the limit is ${most}. Wait for one to finish, or raise it with: orca-deck config max-agents <number>`);
+}
+
+/** Refuses to start another agent when the limit is reached or the machine has no memory left for it. */
 function needRoom() {
-  const running = reviews.filter((review) => review.kind === 'fix' && review.status === 'running').length + workflows.list().filter((run) => ['build', 'selftest', 'pr', 'review', 'fix'].includes(run.stage)).length;
-  need(running < MAX_HEAVY_AGENTS, `${running} agents are already building and testing. Wait for one to finish; more at once can exhaust this machine's memory.`);
+  needSlot();
   const used = slices.orca.stats?.host.memoryUsedPercent;
-  need(!(used > MAX_MEMORY_PERCENT), `Memory is ${Math.round(used)}% used. Starting another agent now risks freezing the machine; wait for running work to finish.`);
+  need(!(used > maxMemoryPercent()), `Memory is ${Math.round(used)}% used. Starting another agent now risks freezing the machine; wait for running work to finish.`);
 }
 // Every request must carry this token, so no other web page can drive the CLIs.
 const TOKEN = randomBytes(24).toString('hex');
@@ -218,10 +228,16 @@ const actions = {
     ].join('\n');
     return workflows.start({ task, askBeforePr, skipPermissions, project, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
   },
-  'workflow.answer': (body) => workflows.answer(body),
-  'workflow.check': (body) => workflows.check(body),
-  'workflow.createPr': (body) => workflows.createPr(body),
-  'workflow.reportProblem': (body) => workflows.reportProblem(body),
+  // These put a waiting run's agent back to work, so they need a free place too.
+  'workflow.answer': (body) => (needSlot(), workflows.answer(body)),
+  'workflow.check'(body) {
+    const run = workflows.list().find((each) => each.id === body.id);
+    // Without the "ask me" option the last tick starts the pull request step.
+    if (body.done && run?.stage === 'manual' && !run.options?.askBeforePr && run.checklist?.every((item, index) => item.done || index === body.index)) needSlot();
+    return workflows.check(body);
+  },
+  'workflow.createPr': (body) => (needSlot(), workflows.createPr(body)),
+  'workflow.reportProblem': (body) => (needSlot(), workflows.reportProblem(body)),
   'workflow.nudge': (body) => workflows.nudge(body),
   'workflow.resend': (body) => workflows.resend(body),
   'workflow.askStatus': (body) => workflows.askStatus(body),
@@ -240,6 +256,7 @@ const actions = {
   async 'pr.review'({ key, dryRun, runner }) {
     need(!reviews.some((review) => review.key === key && review.status === 'running'), 'A review of this pull request is already running');
     const plan = reviewPlan(need(findPr(key), 'Unknown pull request'), !!dryRun);
+    needRoom();
     const chosen = runnerFrom(runner, installedAgents);
     if (!existsSync(join(homedir(), SKILL))) need(chosen.agent.startsWith('claude'), 'Only Claude can use a review-pr skill that lives in a project; restart Orca Deck to install the skill for every agent.');
     // A terminal agent, so there is a tab that can be closed when the review is done.
