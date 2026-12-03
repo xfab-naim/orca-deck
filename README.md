@@ -191,6 +191,11 @@ Then one line per working agent with its own tokens, memory and CPU; idle agents
 
 The server still records each agent's state changes into `.data/lifecycle.jsonl` (kept 7 days).
 
+Below the tiles: tokens **today**, over the **last 7 days** and **a day, on average**, with one bar per day. These
+count every Claude Code session on this machine, in every project, by the day of each reply (input, cache writes and
+output; cache reads apart, in the bar's tooltip). The average is over the days since the first use in the week.
+Session files are read once and then only where they grew; the per-day totals are kept in `usage.json`.
+
 ## Refreshing
 
 Each list has its own **Refresh** button and **Auto refresh** interval, remembered in the browser. The default is 1 minute.

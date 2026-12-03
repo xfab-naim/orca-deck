@@ -156,3 +156,18 @@ test('the model "auto" gives each step its own model, on Claude only', async () 
   assert.equal(modelFor(run('claude', 'haiku'), 'finisher'), 'haiku');
   assert.equal(modelFor(run('claude', null), 'builder'), null);
 });
+
+test('token use is counted per day, once per reply, and averaged over the days with use', async () => {
+  const { addLines, summarize, dayOf } = await import('../lib/usage.mjs');
+  const now = new Date(2026, 11, 3, 15).getTime();
+  const line = (id, at, input, output, read) => JSON.stringify({ timestamp: new Date(at).toISOString(), message: { id, usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: read, cache_creation_input_tokens: 0 } } });
+  const entry = { offset: 0, days: {} };
+  addLines(entry, `${line('a', now, 100, 20, 900)}\n${line('a', now, 100, 20, 900)}\n${line('b', now - 2 * 86_400_000, 50, 10, 0)}\n{"half":`);
+  assert.deepEqual(entry.days[dayOf(now)], [120, 20, 900]);
+  const sum = summarize([entry], now);
+  assert.equal(sum.days.length, 7);
+  assert.equal(sum.today, 120);
+  assert.equal(sum.week, 180);
+  assert.equal(sum.averagedOver, 3);
+  assert.equal(sum.average, 60);
+});

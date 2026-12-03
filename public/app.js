@@ -287,6 +287,24 @@ function agentRow(agent) {
   </tr>`;
 }
 
+/** Token use today, over the week and on average, with one bar per day. */
+function usageHtml(usage) {
+  if (!usage) return '';
+  const most = Math.max(...usage.days.map((day) => day.tokens), 1);
+  const name = (day) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' });
+  const bars = usage.days.map((day, index) => `<div class="day${index === usage.days.length - 1 ? ' today' : ''}" title="${esc(`${name(day.day)} ${day.day}: ${short(day.tokens)} tokens, ${short(day.output)} written, ${short(day.cacheRead)} re-read from cache`)}"><i style="height:${Math.max(Math.round((day.tokens / most) * 100), day.tokens ? 4 : 0)}%"></i><small>${esc(name(day.day).slice(0, 2))}</small></div>`).join('');
+  const note = 'Tokens sent and written by Claude Code on this machine, in every project, counted by day. Text re-read from the cache is not counted.';
+  return `<div class="usage" title="${esc(note)}">
+    <div class="usage-numbers">
+      ${stat(short(usage.today), 'today')}
+      ${stat(short(usage.week), 'last 7 days')}
+      ${stat(short(usage.average), 'a day, on average', usage.averagedOver && usage.averagedOver < 7 ? `over ${plural(usage.averagedOver, 'day')}` : '')}
+    </div>
+    <div class="usage-days" aria-hidden="true">${bars}</div>
+    ${usage.complete ? '' : '<small class="dim">Still reading older sessions; the numbers will rise.</small>'}
+  </div>`;
+}
+
 function renderAgents() {
   let html = S.orca.error ? `<div class="error">Orca: ${esc(S.orca.error)}</div>` : '';
   if (!S.orca.at) html += '<div class="empty">Loading agents…</div>';
@@ -304,6 +322,7 @@ function renderAgents() {
       ${stat(bytes(stats?.total.memory), 'memory', stats?.host.memory ? `machine ${percent(stats.host.memoryUsedPercent)} of ${bytes(stats.host.memory)}` : '', 'Memory of the agents’ terminals and everything they started')}
       ${stat(percent(stats?.total.cpu), 'CPU', stats?.host.cores ? `${stats.host.cores} cores · load ${stats.host.load?.toFixed(1)}` : '', '100% is one core fully busy')}
     </div>`;
+    html += usageHtml(stats?.usage);
     const table = (list) => `<table class="agents"><thead><tr><th>Agent</th><th>Tokens</th><th>Memory</th><th>CPU</th></tr></thead><tbody>${list.map(agentRow).join('')}</tbody></table>`;
     const active = [...waiting, ...working];
     html += active.length ? table(active) : '<div class="empty">No agent is working.</div>';
