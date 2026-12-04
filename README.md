@@ -60,6 +60,11 @@ profile reaches it), sends links to GitHub and Jira to your browser, and reloads
 Closing the window quits the app; the server and its agents keep running. ⌘R reloads, ⇧⌘O opens the page in the
 browser. To keep it in the Dock, right-click its icon, then Options, Keep in Dock.
 
+## Light and dark
+
+The page follows the system's light or dark look. The switch at the top right cycles System, Light and Dark;
+the choice is kept in that browser (or in the Mac app) and survives reloads.
+
 ## Copy on select
 
 Text selected anywhere on the page is copied to the clipboard at once, as in a terminal, and a short note says so.

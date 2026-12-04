@@ -6,11 +6,16 @@
   <meta name="deck-token" content="__DECK_TOKEN__">
   <title>Orca Deck</title>
   <link rel="stylesheet" href="/styles.css">
+  <script>
+    // Set before the page draws, so a chosen theme never flashes the other one first.
+    try { const theme = localStorage.getItem('deck-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch {}
+  </script>
 </head>
 <body>
   <header class="top">
     <h1>Orca Deck</h1>
     <p id="summary"></p>
+    <button class="theme" id="theme" type="button" title="Switch between the system's look, light and dark"></button>
   </header>
 
   <section class="panel wide">

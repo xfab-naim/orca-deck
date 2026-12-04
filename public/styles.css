@@ -21,13 +21,20 @@
   --primary-hover: #0b5f59;
   color-scheme: light;
 }
+/* Dark follows the system unless the header switch picked light or dark (data-theme on <html>). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #0f1216; --panel: #171b21; --line: #272d36; --text: #e7eaee; --dim: #98a2b0; --accent: #5fbfb3;
     --on-accent: #06221e; --attn: #e8963f; --working: #7aa2e8; --good: #5fb878; --warn: #d9a93a; --idle: #5c6573; --hover: #1d222a;
     --chip: #222831; --bad: #f87171; --btn: #262d37; --btn-line: #3a4350; --btn-hover: #303946; --primary: #14857a; --primary-hover: #17998c;
     color-scheme: dark;
   }
+}
+:root[data-theme='dark'] {
+    --bg: #0f1216; --panel: #171b21; --line: #272d36; --text: #e7eaee; --dim: #98a2b0; --accent: #5fbfb3;
+    --on-accent: #06221e; --attn: #e8963f; --working: #7aa2e8; --good: #5fb878; --warn: #d9a93a; --idle: #5c6573; --hover: #1d222a;
+    --chip: #222831; --bad: #f87171; --btn: #262d37; --btn-line: #3a4350; --btn-hover: #303946; --primary: #14857a; --primary-hover: #17998c;
+    color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -462,3 +469,7 @@ dialog .plan { border: 1px dashed var(--line); }
 
 /* what a terminal showed when its agent never started */
 .review .shell { margin: 6px 0 0; padding: 6px 8px; border: 1px dashed var(--line); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); }
+
+/* the theme switch in the header */
+.theme { margin-left: auto; align-self: center; padding: 2px 10px; border: 1px solid var(--btn-line); border-radius: 6px; background: none; color: var(--dim); font-size: 12px; cursor: pointer; }
+.theme:hover { color: var(--text); border-color: var(--text); }

@@ -1103,6 +1103,23 @@ document.addEventListener('submit', async (event) => {
 });
 
 document.addEventListener('visibilitychange', tick);
+
+// Theme: follows the system until light or dark is picked; the choice is kept in this browser.
+const THEMES = ['system', 'light', 'dark'];
+const THEME_LABEL = { system: '◐ System', light: '☀ Light', dark: '☾ Dark' };
+function showTheme(theme) {
+  if (theme === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  $('#theme').textContent = THEME_LABEL[theme];
+}
+let theme = 'system';
+try { theme = THEMES.includes(localStorage.getItem('deck-theme')) ? localStorage.getItem('deck-theme') : 'system'; } catch {}
+showTheme(theme);
+$('#theme').addEventListener('click', () => {
+  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+  try { localStorage.setItem('deck-theme', theme); } catch {}
+  showTheme(theme);
+});
 // Copy on select: whatever text is selected on the page goes to the clipboard, as in a terminal.
 // Text fields are left out, so selecting words to retype them does not replace a copied picture.
 let lastCopied = '';
