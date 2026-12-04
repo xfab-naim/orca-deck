@@ -87,8 +87,14 @@ async function settleReviews(agents) {
     for (const review of reviews.filter((item) => item.status === 'running')) {
       const agent = agents.find((item) => item.handle === review.handle);
       if (!agent) {
-        // Not listed yet right after launch; later it means the user closed it.
-        if (Date.now() - review.startedAt > 60_000) end(review, 'closed');
+        // Not listed yet right after launch. Later, an open terminal means the agent never started
+        // (something in the shell took its command); no terminal means the user closed it.
+        if (Date.now() - review.startedAt > 60_000) {
+          const screen = await orca(['terminal', 'read', '--terminal', review.handle, '--limit', '15']).catch(() => null);
+          const lines = (screen?.terminal?.tail || []).map((line) => String(line).trim()).filter(Boolean);
+          if (lines.length) end(review, 'nostart').shell = lines.slice(-4).join('\n').slice(0, 600);
+          else end(review, 'closed');
+        }
         continue;
       }
       if (agent.state !== 'done' || agent.wait) {

@@ -459,3 +459,6 @@ dialog .plan { border: 1px dashed var(--line); }
 .usage-days small { color: var(--dim); font-size: 10px; line-height: 1.4; }
 .usage > small { grid-column: 1 / -1; }
 @media (max-width: 700px) { .usage { grid-template-columns: 1fr; } .usage-numbers { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* what a terminal showed when its agent never started */
+.review .shell { margin: 6px 0 0; padding: 6px 8px; border: 1px dashed var(--line); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); }

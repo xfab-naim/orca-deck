@@ -157,6 +157,7 @@ const REVIEW_ENDED = {
   finished: ['good', 'Dry run finished. Nothing was posted; read it in Orca.'],
   stopped: ['attn', 'The agent stopped without posting a review. Its session is still open.'],
   closed: ['', 'The session was closed before the review finished.'],
+  nostart: ['attn', 'The agent never started: its terminal did not run the command. The terminal shows:'],
 };
 
 /** The progress of a review started from this page, shown inside its pull request row. */
@@ -166,7 +167,8 @@ function reviewBox(pr) {
   const watch = review.agentId ? `<button class="btn" data-focus="${esc(review.agentId)}">Watch in Orca</button>` : '';
   if (review.status !== 'running') {
     const [cls, text] = REVIEW_ENDED[review.status];
-    return `<div class="review"><div class="review-head"><span class="dot ${cls}"></span><span>${text} <span class="dim">${ago(review.endedAt)} ago, took ${dur(review.endedAt - review.startedAt)}</span></span>${watch}</div></div>`;
+    const shell = review.shell ? `<pre class="shell">${esc(review.shell)}</pre>` : '';
+    return `<div class="review"><div class="review-head"><span class="dot ${cls}"></span><span>${text} <span class="dim">${ago(review.endedAt)} ago, took ${dur(review.endedAt - review.startedAt)}</span></span>${watch}</div>${shell}</div>`;
   }
   const steps = review.children
     .map((child) => `<div class="leaf"><span class="dot ${child.state === 'working' ? 'working' : 'good'}"></span><span class="leaf-name">${esc(child.name)}</span><span class="dim">${child.state === 'working' ? 'working' : 'done'}${child.tool ? ` · ${esc(child.tool)}` : ''}</span></div>`)
