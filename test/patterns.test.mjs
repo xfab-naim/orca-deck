@@ -113,6 +113,14 @@ test('Orchestrator-Workers falls back to Evaluator-Optimizer on a single subtask
   assert.match(run.log.at(-1).text, /continues as Evaluator-Optimizer/);
 });
 
+test('an Orchestrator-Workers fallback drops the reason the agent gave for Orchestrator-Workers', async () => {
+  const flows = engine({ runs: [baseRun({ stage: 'plan', pattern: 'orchestrator-workers', patternBy: 'agent', patternReason: 'Splits cleanly.' })] });
+  const run = flows.runs[0];
+  await flows.handle(run, { event: 'planned', subtasks: [{ title: 'one', brief: 'b', files: ['x.js'] }] });
+  assert.equal(run.pattern, 'evaluator-optimizer');
+  assert.equal(run.patternReason, null);
+});
+
 test('Orchestrator-Workers runs workers in parallel, then integrates into the run branch', async () => {
   const flows = engine({ runs: [baseRun({ stage: 'plan', pattern: 'orchestrator-workers', worktreeName: 'w', branchWanted: 'feat/x' })] });
   const run = flows.runs[0];
@@ -143,6 +151,19 @@ test('Parallelization judges candidates, the winner continues and the losers are
   assert.equal(run.agents.builder, 'term-builder-b');
   assert.ok(flows.calls.some((call) => call[0] === 'close' && call[1] === 'builder-a'));
   assert.match(run.log.at(-1).text, /Left in place: w-a/);
+});
+
+test('a judge that picks no built candidate is asked again with the valid keys, once per report', async () => {
+  const flows = engine({ runs: [baseRun({ stage: 'judge', pattern: 'parallelization', branches: [{ key: 'a', role: 'builder-a', state: 'built', worktree: { name: 'w-a' } }, { key: 'b', role: 'builder-b', state: 'failed', worktree: { name: 'w-b' } }] })] });
+  const run = flows.runs[0];
+  await flows.handle(run, { event: 'judged', winner: 'z' });
+  assert.equal(run.stage, 'judge');
+  assert.equal(run.stuck, false);
+  const told = flows.calls.filter((call) => call[0] === 'tell');
+  assert.equal(told.length, 1);
+  assert.equal(told[0][1], 'judge');
+  assert.match(told[0][2], /one of: "a"\./);
+  assert.equal(run.log.filter((entry) => /not a candidate/.test(entry.text)).length, 1);
 });
 
 test('a parallel step waits for free agent slots, and its agents count against the limit', async () => {
@@ -198,6 +219,17 @@ test('Skip manual test is logged and goes on like a full tick, still asking befo
   const auto = engine({ runs: [baseRun({ stage: 'manual', options: { agent: 'claude', askBeforePr: false }, checklist: [{ text: 'a', done: false }] })] });
   await auto.skipManual({ id: 'wf-1' });
   assert.equal(auto.runs[0].stage, 'pr');
+});
+
+test('a skip does not carry over to the checklist that comes back after a problem is sent back', async () => {
+  const flows = engine({ runs: [baseRun({ stage: 'manual', checklist: [{ text: 'a', done: false }], pr: null })] });
+  const run = flows.runs[0];
+  await flows.skipManual({ id: 'wf-1' });
+  await flows.reportProblem({ id: 'wf-1', problem: 'broken' });
+  assert.equal(run.manualSkipped, false);
+  await flows.handle(run, { event: 'tested', checklist: ['new item'], answer: 'fixed', changed: true });
+  assert.equal(run.stage, 'manual');
+  await assert.rejects(flows.createPr({ id: 'wf-1' }), /Tick every checklist item/);
 });
 
 test('a run saved before patterns existed loads as Evaluator-Optimizer', () => {
