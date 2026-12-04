@@ -454,6 +454,7 @@ dialog .plan { border: 1px dashed var(--line); }
 .runner label { display: grid; gap: 3px; margin: 0; color: var(--dim); font-size: 13px; }
 .runner select, .runner input { min-width: 0; width: 190px; padding: 5px 8px; border: 1px solid var(--btn-line); border-radius: 0; background: var(--bg); color: inherit; font: 13px var(--mono); }
 .runner > .dim { flex-basis: 100%; font-size: 12px; }
+.runner select[name=pattern] { width: 260px; }
 @media (max-width: 700px) { .runner label, .runner select, .runner input { width: 100%; } }
 
 /* Token use per day in the agents panel. */

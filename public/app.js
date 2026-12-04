@@ -607,7 +607,7 @@ function wfStepper(run) {
     // A step past its time budget says so.
     const limit = run.budgets?.[stages.at(-1)] ?? run.budgets?.[stages[0]] ?? (step?.parallel ? run.budgets?.[stages[0] === 'workers' ? 'worker' : 'build'] : undefined);
     const over = state === 'running' && limit && spent(stages) > limit * 60_000;
-    return `<div class="node ${state}${over ? ' over' : ''}" title=""${esc(`${label}: ${word}\nSession: ${who}\nWorkspace: ${where || 'not created yet'}${session?.model ? `\nModel: ${session.model}` : ''}`)}"><i>${WF_ICON[state]}</i><div><b>${esc(label)}</b><small>${state === 'you' ? 'Waiting for you' : over ? `${time} · over ${limit}m budget` : time || (state === 'skipped' ? word : state === 'pending' ? 'Not started' : '')}</small><span class="who">${esc(who)}</span><span class="where">${esc(where || '–')}</span>${chips}${session?.model ? `<span class="model">${esc(modelName(session.model))}</span>` : ''}</div></div>`;
+    return `<div class="node ${state}${over ? ' over' : ''}" title="${esc(`${label}: ${word}\nSession: ${who}\nWorkspace: ${where || 'not created yet'}${session?.model ? `\nModel: ${session.model}` : ''}`)}"><i>${WF_ICON[state]}</i><div><b>${esc(label)}</b><small>${state === 'you' ? 'Waiting for you' : over ? `${time} · over ${limit}m budget` : time || (state === 'skipped' ? word : state === 'pending' ? 'Not started' : '')}</small><span class="who">${esc(who)}</span><span class="where">${esc(where || '–')}</span>${chips}${session?.model ? `<span class="model">${esc(modelName(session.model))}</span>` : ''}</div></div>`;
   };
   const link = (index) => `<span class="link-line${index < at ? ' done' : ''}"></span>`;
 
@@ -618,7 +618,7 @@ function wfStepper(run) {
   const loopOn = ['review', 'fix'].includes(stage) && !ended;
   const round = run.round || 0;
   const pips = Array.from({ length: WF_ROUNDS }, (_, index) => `<i class="${index + 1 < round || (index + 1 === round && !loopOn) ? 'done' : index + 1 === round ? 'now' : ''}"></i>`).join('');
-  const loop = `<div class="loop${loopOn ? ' on' : ''}">
+  const loop = reviewAt === -1 ? '' : `<div class="loop${loopOn ? ' on' : ''}">
     <div class="loop-head"><span>↻ Loop until no bugs</span><span class="pips" title="Rounds used, of ${WF_ROUNDS} at most">${pips}</span><span>${round ? `round ${round} of ${WF_ROUNDS}` : `up to ${WF_ROUNDS} rounds`}</span></div>
     <div class="loop-row">${node(nodes[reviewAt], reviewAt)}<span class="link-line arrow${at > reviewAt || stage === 'fix' ? ' done' : ''}"></span>${node(nodes[reviewAt + 1], reviewAt + 1)}</div>
     <div class="loop-back${round > 1 ? ' done' : ''}"><span>bugs fixed, hunt again</span></div>
