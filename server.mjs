@@ -461,8 +461,9 @@ server.listen(PORT, HOST, () => {
     const began = Date.now();
     await refresh('orca');
     workflows.tick().catch((error) => console.error(`workflow: ${error.message}`));
-    // A slow answer means Orca is busy; ask it less often instead of piling on.
-    setTimeout(loop, Math.max(ORCA_POLL_MS, (Date.now() - began) * 10)).unref();
+    // A slow answer means Orca is busy; ask it less often instead of piling on, but never wait
+    // more than 30 s: one slow answer once put the next look minutes away and runs sat still.
+    setTimeout(loop, Math.min(30_000, Math.max(ORCA_POLL_MS, (Date.now() - began) * 3))).unref();
   };
   loop();
   if (process.argv.includes('--open')) run('open', [address]);
