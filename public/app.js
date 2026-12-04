@@ -437,9 +437,44 @@ function projectOf(form) {
   return id;
 }
 
+// ---- which orchestration pattern a workflow run follows ----------------------
+// Auto (Routing) lets the first agent choose. The choice is remembered like the project.
+
+const patternHint = (choice) => [choice?.description, choice?.cost].filter(Boolean).join(' ');
+
+function patternField() {
+  const list = S.orca.patterns || [];
+  if (!list.length) return '';
+  const saved = localStorage.getItem('deck-pattern');
+  const chosen = list.find((item) => item.id === saved) || list[0];
+  return `<div class="runner"><label>Pattern<select name="pattern">${list.map((item) => `<option value="${esc(item.id)}"${item.id === chosen.id ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
+    <span class="dim pattern-hint${chosen.cost ? ' warn' : ''}">${esc(patternHint(chosen))}</span></div>`;
+}
+
+/** Reads the chosen pattern from a form and remembers it for next time. */
+function patternChoiceOf(form) {
+  const id = form.pattern?.value || 'auto';
+  try {
+    localStorage.setItem('deck-pattern', id);
+  } catch {
+    /* private mode */
+  }
+  return id;
+}
+
+// The hint under the select follows the choice, with the cost warning for the parallel patterns.
+document.addEventListener('change', (event) => {
+  if (event.target.name !== 'pattern' || !event.target.closest('.runner')) return;
+  const choice = (S.orca.patterns || []).find((item) => item.id === event.target.value);
+  const hint = event.target.closest('.runner').querySelector('.pattern-hint');
+  hint.textContent = patternHint(choice);
+  hint.classList.toggle('warn', !!choice?.cost);
+});
+
 /** Fills the placeholders that are still empty (the list of harnesses arrives after the page). */
 function drawRunners() {
   if (S.orca.projects) for (const place of document.querySelectorAll('[data-project]:empty')) place.innerHTML = projectField();
+  if (S.orca.patterns) for (const place of document.querySelectorAll('[data-pattern]:empty')) place.innerHTML = patternField();
   if (!S.orca.harnesses?.length) return;
   for (const place of document.querySelectorAll('[data-runner]:empty')) place.innerHTML = runnerFields(place.dataset.runner);
 }
@@ -459,6 +494,7 @@ function openTicketWorkflow(ticket) {
     <p>${esc(ticket.title)}</p>
     <div class="plan">A new run of its own, with its own worktree, branch and agents. The ticket's title and description are the task; the first agent asks you questions before anything is built.</div>
     ${projectField()}
+    ${patternField()}
     ${runnerFields('every step of this run')}
     <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
     <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
@@ -478,20 +514,31 @@ const WF_DOING = {
   review: (run) => `Hunting for bugs, round ${run.round} of 3`,
   fix: (run) => `Fixing ${plural(run.bugs.at(-1)?.length || 0, 'bug')}, round ${run.round} of 3`,
   finish: () => 'Making the pull request ready for review',
+  plan: () => 'Splitting the spec into subtasks',
+  candidates: (run) => (run.branches?.length ? `${run.branches.length} builders building the same spec` : run.waiting || 'Starting the builders'),
+  workers: (run) => (run.branches?.length ? `${run.branches.length} workers building their subtasks` : run.waiting || 'Starting the workers'),
+  judge: () => 'Judging the candidates: tests first, then the diffs',
+  integrate: () => 'Merging the workers\' branches',
 };
 
-// The graph: one node per step, in the order they run. Bug hunt and Fix bugs form the loop.
-const WF_NODES = [
-  ['Understand', ['understand', 'questions'], 'understand'],
-  ['Set up', ['setup'], null],
-  ['Build', ['build'], 'builder'],
-  ['Self-test', ['selftest'], 'builder'],
-  ['Manual test', ['manual'], null],
-  ['Draft PR', ['pr'], 'builder'],
-  ['Bug hunt', ['review'], 'reviewer'],
-  ['Fix bugs', ['fix'], 'fixer'],
-  ['Ready for review', ['finish'], 'finisher'],
+// The graph: one node per step of the run's pattern, in the order they run. Bug hunt and Fix bugs form the loop.
+const WF_DEFAULT_STEPS = [
+  { id: 'understand', label: 'Understand', stages: ['understand', 'questions'], role: 'understand' },
+  { id: 'setup', label: 'Set up', stages: ['setup'], role: null },
+  { id: 'build', label: 'Build', stages: ['build'], role: 'builder' },
+  { id: 'selftest', label: 'Self-test', stages: ['selftest'], role: 'builder' },
+  { id: 'manual', label: 'Manual test', stages: ['manual'], role: null },
+  { id: 'pr', label: 'Draft PR', stages: ['pr'], role: 'builder' },
+  { id: 'review', label: 'Bug hunt', stages: ['review'], role: 'reviewer' },
+  { id: 'fix', label: 'Fix bugs', stages: ['fix'], role: 'fixer' },
+  { id: 'finish', label: 'Ready for review', stages: ['finish'], role: 'finisher' },
 ];
+const wfNodes = (run) => (run.steps?.length ? run.steps : WF_DEFAULT_STEPS).map((step) => [step.label, step.stages, step.role, step]);
+/** The node a stage belongs to. What the user sends back from manual testing returns to the builder: in a pattern without a Build node, that is Self-test. */
+function wfIndex(nodes, stage) {
+  const index = nodes.findIndex(([, stages]) => stages.includes(stage));
+  return index === -1 && stage === 'build' ? nodes.findIndex(([, , , step]) => step.id === 'selftest') : index;
+}
 const WF_ROUNDS = 3;
 const WF_ICON = { done: '✓', failed: '✕', skipped: '–', you: '!', running: '', pending: '' };
 const WF_STATE_WORD = { done: 'Done', failed: 'Failed', skipped: 'Skipped', you: 'Waiting for you', running: 'Running', pending: 'Not started', cancelled: 'Cancelled' };
@@ -508,14 +555,18 @@ function wfSpent(run, stages) {
 function wfProgress(run) {
   const ended = ['cancelled', 'failed'].includes(run.stage);
   const stage = ended ? run.lastStage : run.stage;
-  const total = 8;
-  const node = WF_NODES.findIndex(([, stages]) => stages.includes(stage));
-  const step = stage === 'done' ? total : Math.min(Math.max(node, 0), 8) - (node >= 7 ? 1 : 0); // Bug hunt and Fix bugs share step 7
+  const nodes = wfNodes(run);
+  const fixAt = nodes.findIndex(([, , , step]) => step.id === 'fix');
+  const total = nodes.length - (fixAt === -1 ? 0 : 1);
+  const node = wfIndex(nodes, stage);
+  const step = stage === 'done' ? total : Math.max(node, 0) - (fixAt !== -1 && node >= fixAt ? 1 : 0); // Bug hunt and Fix bugs share a step
   // Inside the loop each round is a third of the step, and fixing is the second half of a round.
   const inLoop = ['review', 'fix'].includes(stage) ? (Math.max(run.round, 1) - 1 + (stage === 'fix' ? 0.5 : 0)) / WF_ROUNDS : 0;
   const percent = Math.round(((step + inLoop) / total) * 100);
-  const label = stage === 'done' ? 'All 8 steps done' : `Step ${step + 1} of ${total}: ${WF_NODES[Math.max(node, 0)][0]}${['review', 'fix'].includes(stage) ? `, round ${run.round} of ${WF_ROUNDS}` : ''}`;
-  const lost = !run.live && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup'].includes(run.stage);
+  const label = stage === 'done' ? `All ${total} steps done` : `Step ${step + 1} of ${total}: ${nodes[Math.max(node, 0)][0]}${['review', 'fix'].includes(stage) ? `, round ${run.round} of ${WF_ROUNDS}` : ''}`;
+  // A parallel step has no single agent: its branches show their own state.
+  const many = ['candidates', 'workers'].includes(run.stage);
+  const lost = !many && !run.live && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup'].includes(run.stage);
   const idle = !lost && run.live && run.live.state !== 'working' && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup'].includes(run.stage) && run.stuck;
   const state = run.stage === 'done' ? 'done' : run.stage === 'failed' ? 'failed' : run.stage === 'cancelled' ? 'stopped' : lost || idle ? 'failed' : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
   const word = idle ? 'Stopped: the agent is not working' : lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
@@ -532,13 +583,14 @@ function wfProgress(run) {
 function wfStepper(run) {
   const ended = ['cancelled', 'failed'].includes(run.stage);
   const stage = ended ? run.lastStage : run.stage;
-  const at = stage === 'done' ? WF_NODES.length : Math.max(0, WF_NODES.findIndex(([, stages]) => stages.includes(stage)));
+  const nodes = wfNodes(run);
+  const at = stage === 'done' ? nodes.length : Math.max(0, wfIndex(nodes, stage));
   const timeline = run.timeline || [];
   const spent = (stages) => wfSpent(run, stages);
   const ran = (stages) => timeline.some((entry) => stages.includes(entry.stage));
 
-  const node = ([label, stages, role], index) => {
-    const lost = !run.live && !['questions', 'manual', 'setup'].includes(run.stage);
+  const node = ([label, stages, role, step], index) => {
+    const lost = !run.live && !['questions', 'manual', 'setup', 'candidates', 'workers'].includes(run.stage);
     let state = index < at ? 'done' : index > at ? 'pending' : !ended && !['questions', 'manual'].includes(run.stage) && (lost || (run.stuck && run.live?.state !== 'working')) ? 'failed' : ended ? (run.stage === 'failed' ? 'failed' : 'skipped') : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
     // Inside the loop, order does not tell what has run: Fix bugs comes after Bug hunt, yet may be skipped or already done.
     if (stages[0] === 'fix' && state !== 'running') state = run.round > 1 ? 'done' : at > index ? 'skipped' : 'pending';
@@ -546,34 +598,43 @@ function wfStepper(run) {
     const time = ran(stages) ? (state === 'running' ? clock : dur)(spent(stages)) : state === 'running' ? clock(Date.now() - run.sentAt) : '';
     const word = state === 'skipped' && ended ? WF_STATE_WORD.cancelled : WF_STATE_WORD[state];
     // Who does this step and where: the agent's session title and its workspace.
-    const session = run.sessions?.[role];
-    const who = stages[0] === 'manual' ? 'You' : stages[0] === 'setup' ? 'Orca Deck' : session?.title || (role ? `${role === 'understand' ? 'first' : role} agent` : '');
-    const where = stages[0] === 'manual' ? 'by hand, in the app' : stages[0] === 'setup' ? run.worktree?.name || 'new worktree' : session?.workspace || (role === 'understand' ? '' : run.worktree?.name) || '';
+    const session = step?.parallel ? null : run.sessions?.[role];
+    const many = step?.parallel && run.branches?.length && ran(stages);
+    const who = stages[0] === 'manual' ? 'You' : stages[0] === 'setup' ? 'Orca Deck' : many ? `${run.branches.length} ${role} agents` : session?.title || (role ? `${role === 'understand' ? 'first' : role} agent` : '');
+    const where = stages[0] === 'manual' ? 'by hand, in the app' : stages[0] === 'setup' ? run.worktree?.name || 'new worktree' : many ? run.branches.map((branch) => branch.worktree.name).join(', ') : session?.workspace || (role === 'understand' ? '' : run.worktree?.name) || '';
+    // A parallel step shows one chip per branch, each with its own state.
+    const chips = many ? `<span class="chips">${run.branches.map((branch) => { const chip = run.judgement ? (branch.key === run.judgement.winner ? 'won' : 'lost') : branch.state === 'working' && !branch.live ? 'failed' : branch.state; return `<span class="chip ${chip}" title="${esc(`${branch.key}: ${branch.title || branch.worktree.branch} · ${chip}`)}">${esc(branch.key)}</span>`; }).join('')}</span>` : '';
     // A step past its time budget says so.
-    const limit = run.budgets?.[stages.at(-1)] ?? run.budgets?.[stages[0]];
+    const limit = run.budgets?.[stages.at(-1)] ?? run.budgets?.[stages[0]] ?? (step?.parallel ? run.budgets?.[stages[0] === 'workers' ? 'worker' : 'build'] : undefined);
     const over = state === 'running' && limit && spent(stages) > limit * 60_000;
-    return `<div class="node ${state}${over ? ' over' : ''}" title=""${esc(`${label}: ${word}\nSession: ${who}\nWorkspace: ${where || 'not created yet'}${session?.model ? `\nModel: ${session.model}` : ''}`)}"><i>${WF_ICON[state]}</i><div><b>${esc(label)}</b><small>${state === 'you' ? 'Waiting for you' : over ? `${time} · over ${limit}m budget` : time || (state === 'skipped' ? word : state === 'pending' ? 'Not started' : '')}</small><span class="who">${esc(who)}</span><span class="where">${esc(where || '–')}</span>${session?.model ? `<span class="model">${esc(modelName(session.model))}</span>` : ''}</div></div>`;
+    return `<div class="node ${state}${over ? ' over' : ''}" title="${esc(`${label}: ${word}\nSession: ${who}\nWorkspace: ${where || 'not created yet'}${session?.model ? `\nModel: ${session.model}` : ''}`)}"><i>${WF_ICON[state]}</i><div><b>${esc(label)}</b><small>${state === 'you' ? 'Waiting for you' : over ? `${time} · over ${limit}m budget` : time || (state === 'skipped' ? word : state === 'pending' ? 'Not started' : '')}</small><span class="who">${esc(who)}</span><span class="where">${esc(where || '–')}</span>${chips}${session?.model ? `<span class="model">${esc(modelName(session.model))}</span>` : ''}</div></div>`;
   };
   const link = (index) => `<span class="link-line${index < at ? ' done' : ''}"></span>`;
 
+  const ids = nodes.map(([, , , step]) => step.id);
+  const reviewAt = ids.indexOf('review');
+  const manualAt = ids.indexOf('manual');
+  const backFrom = ids.includes('build') ? ids.indexOf('build') : ids.indexOf('selftest');
   const loopOn = ['review', 'fix'].includes(stage) && !ended;
   const round = run.round || 0;
   const pips = Array.from({ length: WF_ROUNDS }, (_, index) => `<i class="${index + 1 < round || (index + 1 === round && !loopOn) ? 'done' : index + 1 === round ? 'now' : ''}"></i>`).join('');
-  const loop = `<div class="loop${loopOn ? ' on' : ''}">
+  const loop = reviewAt === -1 ? '' : `<div class="loop${loopOn ? ' on' : ''}">
     <div class="loop-head"><span>↻ Loop until no bugs</span><span class="pips" title="Rounds used, of ${WF_ROUNDS} at most">${pips}</span><span>${round ? `round ${round} of ${WF_ROUNDS}` : `up to ${WF_ROUNDS} rounds`}</span></div>
-    <div class="loop-row">${node(WF_NODES[6], 6)}<span class="link-line arrow${at > 6 || stage === 'fix' ? ' done' : ''}"></span>${node(WF_NODES[7], 7)}</div>
+    <div class="loop-row">${node(nodes[reviewAt], reviewAt)}<span class="link-line arrow${at > reviewAt || stage === 'fix' ? ' done' : ''}"></span>${node(nodes[reviewAt + 1], reviewAt + 1)}</div>
     <div class="loop-back${round > 1 ? ' done' : ''}"><span>bugs fixed, hunt again</span></div>
   </div>`;
 
   // Build, Self-test and Manual test share a way back: what the user sends from manual testing returns to the builder.
-  const each = (from, to) => WF_NODES.slice(from, to).map((item, index) => node(item, from + index) + (from + index < to - 1 ? link(from + index) : '')).join('');
+  const each = (from, to) => nodes.slice(from, to).map((item, index) => node(item, from + index) + (from + index < to - 1 ? link(from + index) : '')).join('');
   const sentBack = stage === 'build' && !!run.problem;
   const back = `<div class="back${sentBack ? ' on' : ''}">
-    <div class="loop-row">${each(2, 5)}</div>
+    <div class="loop-row">${each(backFrom, manualAt + 1)}</div>
     <div class="loop-back wide${run.problems ? ' done' : ''}"><span>problem or question, back to the builder</span></div>
   </div>`;
 
-  return `<div class="graph">${each(0, 2)}${link(1)}${back}${link(4)}${node(WF_NODES[5], 5)}${link(5)}${loop}${link(7)}${node(WF_NODES[8], 8)}</div>`;
+  // The bug-hunt loop is drawn only in patterns that have it.
+  const tail = reviewAt === -1 ? each(manualAt + 1, nodes.length) : `${each(manualAt + 1, reviewAt)}${link(reviewAt - 1)}${loop}${link(reviewAt + 1)}${each(reviewAt + 2, nodes.length)}`;
+  return `<div class="graph">${each(0, backFrom)}${link(backFrom - 1)}${back}${link(manualAt)}${tail}</div>`;
 }
 
 /** What the run needs right now: an agent's progress, or something for the user to do. */
@@ -587,7 +648,7 @@ function wfNow(run) {
     </div>`;
   }
   if (run.stage === 'manual') {
-    const allDone = run.checklist.length > 0 && run.checklist.every((item) => item.done);
+    const allDone = run.manualSkipped || (run.checklist.length > 0 && run.checklist.every((item) => item.done));
     return `<div class="wf-box">
       <b>Your turn: test it by hand${run.problems ? ' again' : ''}</b>
       ${run.reply ? `<div class="reported"><b>The builder answered</b> <span class="dim">${ago(run.reply.at)} ago · ${run.reply.changed ? (run.reply.retested ? 'code changed and tested again' : 'code changed, no new test needed') : 'no code change, so no new test'}</span><p class="dim">You: ${esc(run.reply.asked)}</p><p>${esc(run.reply.text)}</p></div>` : ''}
@@ -595,7 +656,8 @@ function wfNow(run) {
       ${run.howToRun ? `<p><span class="dim">How to open it:</span> ${esc(run.howToRun)}</p>` : ''}
       ${run.checklist.map((item, index) => `<label class="check"><input type="checkbox" data-wf-check="${id}" data-index="${index}"${item.done ? ' checked' : ''}> <span>${esc(item.text)}</span></label>`).join('')}
       <div class="foot">
-        <span class="dim">${run.options.askBeforePr ? 'Tick everything, then create the pull request.' : 'The pull request is created when the last item is ticked.'}</span>
+        <span class="dim">${run.manualSkipped ? 'You skipped manual testing.' : run.options.askBeforePr ? 'Tick everything, then create the pull request.' : 'The pull request is created when the last item is ticked.'}</span>
+        ${run.manualSkipped ? '' : `<button class="btn" data-wf="skipManual" data-id="${id}">Skip manual test</button>`}
         ${run.options.askBeforePr ? `<button class="btn primary" data-wf="createPr" data-id="${id}"${allDone ? '' : ' disabled'}>Create draft pull request</button>` : ''}
       </div>
       <details><summary>Found a problem, or have a question?</summary>
@@ -608,6 +670,7 @@ function wfNow(run) {
   if (run.stage === 'cancelled') return '<div class="wf-box dim">Cancelled.</div>';
   if (run.stage === 'failed') return `<div class="wf-box"><div class="error">${esc(run.error)}</div></div>`;
 
+  if (['candidates', 'workers'].includes(run.stage)) return wfParallel(run, id);
   const live = run.live;
   const watch = live ? `<button class="btn" data-focus="${esc(live.agentId)}">Watch in Orca</button>` : '';
   let trouble = '';
@@ -630,6 +693,36 @@ function wfNow(run) {
   </div>`;
 }
 
+/** A parallel step: one row per branch, each with its own state, or what the step waits for. */
+function wfParallel(run, id) {
+  const branches = run.branches || [];
+  const lost = branches.some((branch) => branch.state === 'blocked' || (branch.state === 'working' && !branch.live));
+  const quiet = branches.some((branch) => branch.state === 'working' && branch.live?.state === 'working' && Date.now() - branch.live.updatedAt > QUIET_MS);
+  const rows = branches.map((branch) => `<div class="leaf"><span class="dot ${branch.state === 'built' ? 'good' : branch.state === 'working' && branch.live ? 'working' : 'bad'}"></span><span class="leaf-name">${esc(branch.key)} · ${esc(branch.title || branch.worktree.name)}</span><span class="dim">${esc(branch.state === 'working' && !branch.live ? 'session not open' : branch.state)}${branch.reason ? `: ${esc(branch.reason)}` : ''}</span>${branch.live ? `<button class="btn" data-focus="${esc(branch.live.agentId)}">Watch in Orca</button>` : ''}</div>`).join('');
+  let trouble = '';
+  if (run.mismatch) trouble = `<div class="error">An agent stopped with a report for another step. <button class="btn" data-wf="resend" data-id="${id}">Send this step's instructions again</button></div>`;
+  else if (branches.some((branch) => branch.stuck && branch.state === 'working')) trouble = `<div class="error">An agent stopped without a result the dashboard can read. <button class="btn" data-wf="nudge" data-id="${id}">Ask it again</button></div>`;
+  else if (lost) trouble = `<div class="error">${esc(run.stuck ? run.log.at(-1)?.text || '' : 'A branch is not running: its agent is blocked or its session is not open in Orca.')} <button class="btn" data-wf="restart" data-id="${id}">Restart this step</button></div>`;
+  else if (quiet) trouble = `<div class="error">An agent has shown no activity for a while. <button class="btn" data-wf="askStatus" data-id="${id}">Ask it to stop waiting and report</button></div>`;
+  return `<div class="wf-box">
+    <div class="review-head"><span class="dot working ${branches.length ? 'pulse' : ''}"></span><span><b>${esc(WF_DOING[run.stage](run))}</b><span class="dim"> · ${clock(Date.now() - (run.timeline?.at(-1)?.at || run.sentAt))} in this step</span></span></div>
+    ${rows}${trouble}
+  </div>`;
+}
+
+/** The run's pattern, why it was chosen, and the control to change it where that is safe. */
+function wfPattern(run, id) {
+  const name = run.patternInfo?.name || 'Auto (Routing): the first agent is choosing';
+  const why = run.patternBy === 'agent' && run.patternReason ? ` <span class="dim">· chosen by agent: ${esc(run.patternReason)}</span>` : '';
+  const judged = run.judgement ? ` <span class="dim">· judge picked ${esc(run.judgement.winner)}: ${esc(run.judgement.reason)}</span>` : '';
+  const choices = run.patternChoices || [];
+  const open = choices.filter((choice) => !choice.refused);
+  const ended = ['done', 'cancelled', 'failed'].includes(run.stage);
+  const why_not = !ended && !open.length ? choices.find((choice) => choice.refused && choice.id !== run.pattern)?.refused : '';
+  const control = ended ? '' : `<label class="pattern-change">Change to <select data-wf-pattern="${id}"${open.length ? '' : ' disabled'}><option value="">–</option>${choices.map((choice) => `<option value="${esc(choice.id)}"${choice.refused ? ` disabled title="${esc(choice.refused)}"` : ''}>${esc(choice.name)}</option>`).join('')}</select></label>${why_not ? ` <span class="dim">${esc(why_not)}</span>` : ''}`;
+  return `<div class="wf-pattern"><span><span class="dim">Pattern:</span> <b>${esc(name)}</b>${why}${judged}</span>${control}</div>`;
+}
+
 // Runs the user folded down to their header and progress line. Kept across reloads.
 const wfMin = new Set(JSON.parse(localStorage.getItem('deck-wf-min') || '[]'));
 function foldRun(id, fold = !wfMin.has(id)) {
@@ -647,6 +740,7 @@ function wfCard(run) {
       <button class="wf-min" aria-expanded="${!min}" aria-label="${min ? 'Show' : 'Minimize'} ${esc(run.title)}">${min ? '▸' : '▾'}</button>
       <div class="item-title">${esc(run.title)}</div>
       ${run.project ? `<span class="tag" title="The Orca project this run works in">${esc(run.project.name)}</span>` : ''}
+      <span class="tag" title="The orchestration pattern this run follows">${esc(run.patternInfo?.name || 'Auto (Routing)')}</span>
       ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request</a>` : ''}
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
       ${run.worktree ? `<span class="tag">${esc(run.worktree.branch)}</span>` : ''}
@@ -659,7 +753,8 @@ function wfCard(run) {
 }
 
 function wfCardBody(run, id) {
-  return `${wfStepper(run)}
+  return `${wfPattern(run, id)}
+    ${wfStepper(run)}
     ${wfNow(run)}
     <details class="wf-log" data-keep="log:${id}"${S.open.has(`log:${run.id}`) ? ' open' : ''}><summary>History (${run.log.length})</summary><ul>${[...run.log].reverse().map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>`;
 }
@@ -971,8 +1066,9 @@ document.addEventListener('click', (event) => {
     const run = S.workflows.find((item) => item.id === button.dataset.id);
     return run && openQuestions(run);
   }
+  if (button?.dataset.wf === 'skipManual' && !confirm('Skip manual testing? The run goes on as if you had ticked every item.')) return;
   if (button?.dataset.wf) {
-    const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', cancel: 'Cancelled', remove: 'Removed' }[button.dataset.wf];
+    const done = { skipManual: 'Manual test skipped', resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', cancel: 'Cancelled', remove: 'Removed' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
   if (button?.dataset.tab) {
@@ -1014,6 +1110,13 @@ document.addEventListener('keydown', (event) => {
 
 document.addEventListener('change', (event) => {
   if (event.target.name === 'dryRun') return showReviewPlan();
+  if (event.target.dataset.wfPattern) {
+    const select = event.target;
+    if (!select.value) return;
+    const name = select.selectedOptions[0].textContent;
+    if (!confirm(`Change this run's pattern to ${name}?`)) return void (select.value = '');
+    return act('workflow.changePattern', { id: select.dataset.wfPattern, pattern: select.value }, `Pattern changed to ${name}`).then(readLive);
+  }
   if (event.target.dataset.wfCheck) {
     return act('workflow.check', { id: event.target.dataset.wfCheck, index: Number(event.target.dataset.index), done: event.target.checked }, '').then(readLive);
   }
@@ -1048,13 +1151,14 @@ document.addEventListener('submit', async (event) => {
     let ok;
     let flashRun = null;
     if (form.dataset.form === 'wf-start') {
-      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will appear here.');
+      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form), pattern: patternChoiceOf(form) }, 'Started. Questions will appear here.');
       if (ok) {
         shots.delete('task');
         drawShots('task');
         form.reset();
         form.querySelector('[data-runner]').innerHTML = ''; // drawn again with the choice just saved
         form.querySelector('[data-project]').innerHTML = '';
+        form.querySelector('[data-pattern]').innerHTML = '';
         drawRunners();
         form.hidden = true;
       }
@@ -1078,7 +1182,7 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (form.dataset.form === 'ticket') {
-    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will pop up here.')) {
+    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form), pattern: patternChoiceOf(form) }, 'Started. Questions will pop up here.')) {
       dialog.close();
       readLive();
       scrollTo({ top: 0, behavior: 'smooth' });

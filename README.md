@@ -151,9 +151,21 @@ The skill lives in `skills/fix-pr/SKILL.md`. The server copies it to `~/.claude/
 7. **Bug hunt.** A second agent reviews and tests the pull request. Its bug list goes privately to the builder, who fixes it and gets CI green, then the hunter looks again. Ends when the hunter finds nothing, or after 3 rounds.
 8. **Ready.** A last agent marks the pull request ready for review.
 
-Each run is drawn like a CI pipeline: a node per step with its state and time, and the bug-hunt loop boxed with its round count. Under it, the step running now: the agent's session title, its workspace and branch, what it is doing, when it last did something, and what it has used.
+### Patterns
 
-Every agent the workflow starts gets the same working rules ahead of its own instructions (`WORK_RULES` in `lib/workflow.mjs`): the coding guidelines in `skills/karpathy-guidelines/SKILL.md` of this repository, pasted into the prompt word for word (so they reach every agent program and need no skill, plugin or network), run only the tests that cover the change and leave the full suite to CI, one test run at a time, no rerunning a flaky test in loops, no command that waits for input or sits silent for 5 minutes, and a time budget per step (understand 15 min, build 30, self-test 30, pull request 10, bug hunt 30, fix 30, ready 10). The `/fix-pr` skill carries the same rules.
+The steps above are the **Evaluator-Optimizer** pattern. The New task form and the Jira "Start workflow" pop-up offer a **Pattern** choice (remembered like Project and Agent):
+
+- **Auto (Routing)**, the default: the Understand agent picks one of the patterns below from the task, preferring Prompt Chaining. The run header shows its choice and reason.
+- **Prompt Chaining**: the same steps without the bug hunt. For small, well-specified changes.
+- **Evaluator-Optimizer**: the eight steps above, with a fresh bug hunter and fixer looping up to 3 rounds.
+- **Parallelization (best-of-N)**: 2 or 3 builders build the same spec in separate worktrees; a judge drops those whose tests fail and picks one, which continues. About N times the tokens.
+- **Orchestrator-Workers**: a planner splits the spec into 2 or 3 subtasks with separate files, workers build them in parallel and an integrator merges them. The most expensive.
+
+Each parallel agent takes one of the `max-agents` slots; a parallel step waits until at least 2 are free. A run can change pattern from its header where that is safe. Manual testing can be skipped with **Skip manual test**, only by you. See [docs/orchestration-patterns.md](docs/orchestration-patterns.md) for each pattern, its sources and the patterns not built.
+
+Each run is drawn like a CI pipeline: a node per step of its pattern with its state and time, a chip per branch of a parallel step, and the bug-hunt loop boxed with its round count. Under it, the step running now: the agent's session title, its workspace and branch, what it is doing, when it last did something, and what it has used.
+
+Every agent the workflow starts gets the same working rules ahead of its own instructions (`WORK_RULES` in `lib/workflow.mjs`): the coding guidelines in `skills/karpathy-guidelines/SKILL.md` of this repository, pasted into the prompt word for word (so they reach every agent program and need no skill, plugin or network), run only the tests that cover the change and leave the full suite to CI, one test run at a time, no rerunning a flaky test in loops, no command that waits for input or sits silent for 5 minutes, and a time budget per step (understand 15 min, build 30, self-test 30, pull request 10, bug hunt 30, fix 30, ready 10, plan 10, worker 30, integrate 30, judge 15). The `/fix-pr` skill carries the same rules.
 
 A step past its budget is marked on its block. A working agent with no activity for 10 minutes gets a warning with a button that tells it to stop what hangs and report.
 

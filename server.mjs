@@ -11,6 +11,7 @@ import { run } from './lib/exec.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
 import { approve, pullRequests } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
+import { CHOICES as PATTERN_CHOICES } from './lib/patterns.mjs';
 import { Workflows } from './lib/workflow.mjs';
 import { agentStats } from './lib/stats.mjs';
 import { RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
@@ -26,12 +27,13 @@ const ORCA_POLL_MS = Number(process.env.ORCA_POLL_MS || 3000);
 const maxAgents = () => Number(config().maxAgents || process.env.MAX_AGENTS || 6);
 const maxMemoryPercent = () => Number(config().maxMemory || process.env.MAX_MEMORY_PERCENT || 75);
 
-const AGENT_AT_WORK = ['setup', 'understand', 'build', 'selftest', 'pr', 'review', 'fix', 'finish'];
+/** Agents started from here that are at work: every review or fix that still runs, and every agent at work in a workflow run (a parallel step has several). */
+const agentsAtWork = () => reviews.filter((review) => review.status === 'running').length + workflows.list().reduce((sum, run) => sum + run.atWork, 0);
+const memoryOk = () => !(slices.orca.stats?.host.memoryUsedPercent > maxMemoryPercent());
 
 /** Refuses to put one more agent to work when the limit is reached. */
 function needSlot() {
-  // Counted: every review or fix started here that still runs, and every workflow run whose current step has an agent at work.
-  const running = reviews.filter((review) => review.status === 'running').length + workflows.list().filter((run) => AGENT_AT_WORK.includes(run.stage)).length;
+  const running = agentsAtWork();
   const most = maxAgents();
   need(running < most, `${running} agents started from here are already at work, and the limit is ${most}. Wait for one to finish, or raise it with: orca-deck config max-agents <number>`);
 }
@@ -167,6 +169,7 @@ const READERS = {
     settleReviews(data.agents).catch((error) => console.error(error.message));
     data.harnesses = installedAgents;
     data.projects = workflows.projects(data);
+    data.patterns = PATTERN_CHOICES;
     // Installed agents and their model names change rarely; look again every minute.
     if (Date.now() - harnessesAt > 60_000) {
       harnessesAt = Date.now();
@@ -194,7 +197,8 @@ function refresh(name) {
   return inFlight[name];
 }
 
-const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca, () => refresh('orca'));
+// A parallel workflow step asks how many agent slots are free before it starts its agents.
+const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca, () => refresh('orca'), () => ({ free: maxAgents() - agentsAtWork(), memoryOk: memoryOk() }));
 
 // ---- actions ---------------------------------------------------------------
 
@@ -217,9 +221,9 @@ const actions = {
     const pr = need(findPr(key), 'Unknown pull request');
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
-  'workflow.start': ({ task, askBeforePr, skipPermissions, runner, project }) => (needRoom(), workflows.start({ task, askBeforePr, skipPermissions, project, runner: runnerFrom(runner, installedAgents) })),
+  'workflow.start': ({ task, askBeforePr, skipPermissions, runner, project, pattern }) => (needRoom(), workflows.start({ task, askBeforePr, skipPermissions, project, pattern, runner: runnerFrom(runner, installedAgents) })),
   /** A workflow run of its own for one Jira ticket: the ticket's text is the task. */
-  'workflow.startFromTicket'({ key, askBeforePr, skipPermissions, runner, project }) {
+  'workflow.startFromTicket'({ key, askBeforePr, skipPermissions, runner, project, pattern }) {
     const ticket = need(slices.jira.tickets.find((item) => item.key === key), 'Unknown ticket; refresh the Jira list');
     need(!workflows.list().some((run) => run.ticket?.key === key && !['done', 'cancelled', 'failed'].includes(run.stage)), `A workflow for ${key} is already running`);
     needRoom();
@@ -232,7 +236,7 @@ const actions = {
       '',
       `Put the ticket key ${ticket.key} in the pull request title.`,
     ].join('\n');
-    return workflows.start({ task, askBeforePr, skipPermissions, project, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
+    return workflows.start({ task, askBeforePr, skipPermissions, project, pattern, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
   },
   // These put a waiting run's agent back to work, so they need a free place too.
   'workflow.answer': (body) => (needSlot(), workflows.answer(body)),
@@ -244,6 +248,12 @@ const actions = {
   },
   'workflow.createPr': (body) => (needSlot(), workflows.createPr(body)),
   'workflow.reportProblem': (body) => (needSlot(), workflows.reportProblem(body)),
+  // Without the "ask me" option, skipping starts the pull request step.
+  'workflow.skipManual'(body) {
+    if (!workflows.list().find((each) => each.id === body.id)?.options?.askBeforePr) needSlot();
+    return workflows.skipManual(body);
+  },
+  'workflow.changePattern': (body) => workflows.changePattern(body),
   'workflow.nudge': (body) => workflows.nudge(body),
   'workflow.resend': (body) => workflows.resend(body),
   'workflow.askStatus': (body) => workflows.askStatus(body),
