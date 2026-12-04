@@ -1,7 +1,7 @@
 :root {
   --bg: #f5f6f8;
   --panel: #ffffff;
-  --line: #e3e6eb;
+  --line: #cdd2d9;
   --text: #1a1e25;
   --dim: #626b78;
   --accent: #0f766e;
@@ -15,7 +15,7 @@
   --chip: #eef0f3;
   --bad: #c92a2a;
   --btn: #ffffff;
-  --btn-line: #cfd4db;
+  --btn-line: #a9b1bc;
   --btn-hover: #f1f3f5;
   --primary: #0f766e;
   --primary-hover: #0b5f59;
