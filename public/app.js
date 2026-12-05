@@ -290,17 +290,27 @@ function agentRow(agent) {
 }
 
 /** Token use today, over the week and on average, with one bar per day. */
+/** 12.345 -> "$12.35", 0.004 -> "<$0.01", 1234 -> "$1,234". */
+function money(dollars) {
+  if (dollars == null) return '–';
+  if (dollars > 0 && dollars < 0.01) return '<$0.01';
+  return `$${dollars.toLocaleString(undefined, { minimumFractionDigits: dollars >= 1000 ? 0 : 2, maximumFractionDigits: dollars >= 1000 ? 0 : 2 })}`;
+}
+
 function usageHtml(usage) {
   if (!usage) return '';
   const most = Math.max(...usage.days.map((day) => day.tokens), 1);
   const name = (day) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' });
-  const bars = usage.days.map((day, index) => `<div class="day${index === usage.days.length - 1 ? ' today' : ''}" title="${esc(`${name(day.day)} ${day.day}: ${short(day.tokens)} tokens, ${short(day.output)} written, ${short(day.cacheRead)} re-read from cache`)}"><i style="height:${Math.max(Math.round((day.tokens / most) * 100), day.tokens ? 4 : 0)}%"></i><small>${esc(name(day.day).slice(0, 2))}</small></div>`).join('');
-  const note = 'Tokens sent and written by Claude Code on this machine, in every project, counted by day. Text re-read from the cache is not counted.';
+  const bars = usage.days.map((day, index) => `<div class="day${index === usage.days.length - 1 ? ' today' : ''}" title="${esc(`${name(day.day)} ${day.day}: ${short(day.tokens)} tokens, ${short(day.output)} written, ${short(day.cacheRead)} re-read from cache, ${money(day.cost)} at API prices`)}"><i style="height:${Math.max(Math.round((day.tokens / most) * 100), day.tokens ? 4 : 0)}%"></i><small>${esc(name(day.day).slice(0, 2))}</small></div>`).join('');
+  const note = 'Claude Code on this machine, in every project, counted by day. Tokens are those sent and written; text re-read from the cache is not counted in them. The price is what the same use would cost at Anthropic’s Claude API list prices, cache reads and writes included; a subscription is not billed per token.';
+  const tokens = (count, extra = '') => `${short(count)} tokens${extra}`;
+  const month = usage.month || { tokens: 0, cost: 0, days: 0 };
   return `<div class="usage" title="${esc(note)}">
     <div class="usage-numbers">
-      ${stat(short(usage.today), 'today')}
-      ${stat(short(usage.week), 'last 7 days')}
-      ${stat(short(usage.average), 'a day, on average', usage.averagedOver && usage.averagedOver < 7 ? `over ${plural(usage.averagedOver, 'day')}` : '')}
+      ${stat(money(usage.todayCost), 'today', tokens(usage.today))}
+      ${stat(money(usage.weekCost), 'last 7 days', tokens(usage.week))}
+      ${stat(money(usage.averageCost), 'a day, on average', tokens(usage.average, usage.averagedOver && usage.averagedOver < 7 ? ` · over ${plural(usage.averagedOver, 'day')}` : ''))}
+      ${stat(money(month.cost), 'this month', tokens(month.tokens, month.days ? ` · ${money(month.cost / month.days)} a day` : ''))}
     </div>
     <div class="usage-days" aria-hidden="true">${bars}</div>
     ${usage.complete ? '' : '<small class="dim">Still reading older sessions; the numbers will rise.</small>'}

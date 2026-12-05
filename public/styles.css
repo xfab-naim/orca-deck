@@ -458,14 +458,14 @@ dialog .plan { border: 1px dashed var(--line); }
 
 /* Token use per day in the agents panel. */
 .usage { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 8px 12px; align-items: stretch; margin: 0 0 14px; }
-.usage-numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.usage-numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .usage-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; align-items: end; min-height: 62px; padding: 6px 8px 4px; border: 1px solid var(--line); }
 .usage-days .day { display: grid; grid-template-rows: 1fr auto; height: 100%; align-items: end; justify-items: center; }
 .usage-days i { display: block; width: 100%; background: var(--btn-line); }
 .usage-days .today i { background: var(--accent); }
 .usage-days small { color: var(--dim); font-size: 10px; line-height: 1.4; }
 .usage > small { grid-column: 1 / -1; }
-@media (max-width: 700px) { .usage { grid-template-columns: 1fr; } .usage-numbers { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .usage { grid-template-columns: 1fr; } .usage-numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* what a terminal showed when its agent never started */
 .review .shell { margin: 6px 0 0; padding: 6px 8px; border: 1px dashed var(--line); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); }

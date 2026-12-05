@@ -221,9 +221,16 @@ Then one line per working agent with its own tokens, memory and CPU; idle agents
 
 The server still records each agent's state changes into `.data/lifecycle.jsonl` (kept 7 days).
 
-Below the tiles: tokens **today**, over the **last 7 days** and **a day, on average**, with one bar per day. These
-count every Claude Code session on this machine, in every project, by the day of each reply (input, cache writes and
-output; cache reads apart, in the bar's tooltip). The average is over the days since the first use in the week.
+Below the tiles: the price and tokens for **today**, the **last 7 days**, **a day, on average** and **this month**
+(with its own daily average), and one bar per day. These count every Claude Code session on this machine, in every
+project, by the day of each reply (tokens are input, cache writes and output; cache reads apart, in the bar's
+tooltip). The average is over the days since the first use in the week.
+
+The price is what the same use would cost at Anthropic's Claude API list prices, per model (`lib/prices.mjs`):
+input, output, 5-minute and 1-hour cache writes and cache reads, twice the price in fast mode. A Claude
+subscription is not billed per token, so take it as the value of the use, not the bill. Replies from a model with no
+known price count in the tokens but not in the price.
+
 Session files are read once and then only where they grew; the per-day totals are kept in `usage.json`.
 
 ## Refreshing

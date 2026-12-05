@@ -163,13 +163,41 @@ test('token use is counted per day, once per reply, and averaged over the days w
   const line = (id, at, input, output, read) => JSON.stringify({ timestamp: new Date(at).toISOString(), message: { id, usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: read, cache_creation_input_tokens: 0 } } });
   const entry = { offset: 0, days: {} };
   addLines(entry, `${line('a', now, 100, 20, 900)}\n${line('a', now, 100, 20, 900)}\n${line('b', now - 2 * 86_400_000, 50, 10, 0)}\n{"half":`);
-  assert.deepEqual(entry.days[dayOf(now)], [120, 20, 900]);
+  assert.deepEqual(entry.days[dayOf(now)], [120, 20, 900, 0]); // no model, no price
   const sum = summarize([entry], now);
   assert.equal(sum.days.length, 7);
   assert.equal(sum.today, 120);
   assert.equal(sum.week, 180);
   assert.equal(sum.averagedOver, 3);
   assert.equal(sum.average, 60);
+});
+
+test('a reply is priced by its model, cache writes by how long they last, and fast mode twice', async () => {
+  const { costOf } = await import('../lib/prices.mjs');
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+  // Opus 5.5: $4 in, $20 out, $5 and $8 for 5-minute and 1-hour cache writes, $0.20 for a cache read, per million.
+  const usage = { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 2e6, cache_creation: { ephemeral_5m_input_tokens: 1e6, ephemeral_1h_input_tokens: 1e6 } };
+  near(costOf('claude-opus-5-5', usage), 4 + 20 + 0.2 + 5 + 8);
+  near(costOf('claude-opus-5-5', { ...usage, speed: 'fast' }), 2 * (4 + 20 + 0.2 + 5 + 8));
+  near(costOf('claude-opus-5', { input_tokens: 1e6 }), 5); // not taken for Opus 5.5
+  near(costOf('claude-sonnet-5', { cache_creation_input_tokens: 1e6 }), 2.5); // no split: a 5-minute write
+  near(costOf('claude-haiku-5-5', { input_tokens: 1000, output_tokens: 1000 }), 0.0006);
+  near(costOf('claude-haiku-5-5', { input_tokens: 200_000 }), 0.1); // over 100K: five times the price
+  assert.equal(costOf('<synthetic>', usage), null);
+});
+
+test('the month and the price are summed per day', async () => {
+  const { addLines, summarize, dayOf } = await import('../lib/usage.mjs');
+  const now = new Date(2026, 11, 10, 15).getTime();
+  const at = (day) => new Date(2026, day[0], day[1], 12).toISOString();
+  const line = (id, when, model, input) => JSON.stringify({ timestamp: at(when), message: { id, model, usage: { input_tokens: input, output_tokens: 0 } } });
+  const entry = { offset: 0, days: {} };
+  addLines(entry, [line('a', [11, 10], 'claude-opus-5-5', 1e6), line('b', [11, 2], 'claude-sonnet-5-5', 1e6), line('c', [10, 30], 'claude-opus-5-5', 1e6), line('d', [11, 10], '<synthetic>', 5)].join('\n') + '\n');
+  assert.equal(entry.days[dayOf(now)][3], 4);
+  const sum = summarize([entry], now);
+  assert.equal(sum.todayCost, 4);
+  assert.equal(sum.weekCost, 4); // December 2 is more than seven days back
+  assert.deepEqual(sum.month, { tokens: 2e6 + 5, cost: 6, days: 10 });
 });
 
 test('a run from before the model could be chosen gets the model its sessions used', async () => {
