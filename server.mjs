@@ -9,7 +9,7 @@ import { dirname, extname, join, normalize } from 'node:path';
 import { HOME, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
-import { approve, pullRequests } from './lib/github.mjs';
+import { approve, lookupPullRequest, myLatestReview, pullRequests } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
 import { agentStats } from './lib/stats.mjs';
@@ -121,7 +121,9 @@ async function settleReviews(agents) {
         }
         continue;
       }
-      const posted = findPr(review.key)?.myReview;
+      // A pull request that is not on the lists is asked about directly.
+      const listed = findPr(review.key);
+      const posted = listed ? listed.myReview : await myLatestReview(review.key).catch(() => null);
       if (posted && Date.parse(posted.at) > review.startedAt) {
         await closeSession(review.handle).catch((error) => console.error(`Could not close ${review.handle}: ${error.message}`));
         end(review, 'posted');
@@ -204,6 +206,12 @@ function need(value, message) {
 }
 const findWorktree = (id) => slices.orca.worktrees.find((worktree) => worktree.id === id);
 const findPr = (key) => slices.github.prs.find((pr) => pr.key === key);
+/** A pull request from the lists, or any other one asked for by "owner/repo#number". */
+async function prFor(key) {
+  const pr = findPr(key) || (await lookupPullRequest(key));
+  need(!pr.state || pr.state === 'OPEN', `#${pr.number} is ${String(pr.state).toLowerCase()}, so there is nothing to review`);
+  return pr;
+}
 
 const actions = {
   /** Shows an agent in the Orca app. */
@@ -261,7 +269,7 @@ const actions = {
   /** Starts an Orca agent that runs the /review-pr skill on the pull request. */
   async 'pr.review'({ key, dryRun, runner }) {
     need(!reviews.some((review) => review.key === key && review.status === 'running'), 'A review of this pull request is already running');
-    const plan = reviewPlan(need(findPr(key), 'Unknown pull request'), !!dryRun);
+    const plan = reviewPlan(await prFor(key), !!dryRun);
     needRoom();
     const chosen = runnerFrom(runner, installedAgents);
     if (!existsSync(join(homedir(), SKILL))) need(chosen.agent.startsWith('claude'), 'Only Claude can use a review-pr skill that lives in a project; restart Orca Deck to install the skill for every agent.');
@@ -418,8 +426,9 @@ async function api(req, res, url) {
   if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list() });
   if (url.pathname === '/api/review-plan') {
     // What the Review button would run, shown in its confirmation.
-    const plan = reviewPlan(need(findPr(body.key), 'Unknown pull request'), !!body.dryRun);
-    return send(res, 200, { prompt: plan.prompt, workspace: `${plan.worktree.repo} / ${plan.worktree.name}`, sameRepo: plan.sameRepo });
+    const pr = await prFor(body.key);
+    const plan = reviewPlan(pr, !!body.dryRun);
+    return send(res, 200, { prompt: plan.prompt, workspace: `${plan.worktree.repo} / ${plan.worktree.name}`, sameRepo: plan.sameRepo, title: pr.title, author: pr.author, url: pr.url, isDraft: !!pr.isDraft });
   }
   if (url.pathname === '/api/action') {
     const action = need(Object.hasOwn(actions, body.type) && actions[body.type], `Unknown action: ${body.type}`);

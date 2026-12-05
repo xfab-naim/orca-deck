@@ -97,6 +97,10 @@ npm test
 
 ## Pull requests
 
+**Review a pull request** (top of the panel) reviews any open pull request, also one you were not asked to
+review: pick the Orca project, type the number, and the dialog shows its title and author before you start. It runs
+the same `/review-pr` agent as the Review button, and closes its session once GitHub shows your review.
+
 Tabs, left to right:
 
 | Tab | Group | Meaning |

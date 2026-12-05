@@ -925,15 +925,59 @@ async function openReview(pr) {
   await showReviewPlan();
 }
 
+/** "Review a pull request": any open pull request in an Orca project, picked by project and number. */
+function openReviewAny() {
+  const projects = (S.orca.projects || []).filter((item) => /^github\.com\/[\w.-]+\/[\w.-]+$/.test(item.remote || ''));
+  if (!projects.length) return toast('Orca has no project with a GitHub remote', true);
+  let saved = null;
+  try { saved = localStorage.getItem('deck-review-project'); } catch {}
+  const chosen = projects.find((item) => item.remote === saved) || projects.find((item) => item.default) || projects[0];
+  dialog.innerHTML = `<form data-form="review" data-key="">
+    <h2>Review a pull request</h2>
+    <p class="dim">Any open pull request, also one you were not asked to review.</p>
+    <div class="runner"><label>Project<select name="reviewRepo">${projects.map((item) => `<option value="${esc(item.remote.replace('github.com/', ''))}"${item === chosen ? ' selected' : ''}>${esc(item.name)} <span>(${esc(item.remote.replace('github.com/', ''))})</span></option>`).join('')}</select></label>
+      <label>Pull request #<input name="reviewNumber" inputmode="numeric" pattern="[0-9]*" placeholder="1234" autocomplete="off" required></label></div>
+    <p class="plan dim" id="reviewPlan">Type the pull request number.</p>
+    ${runnerFields('this review')}
+    <label class="check"><input type="checkbox" name="dryRun"> Dry run: show the findings, post nothing</label>
+    <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" disabled>Start review</button></div>
+  </form>`;
+  dialog.showModal();
+  dialog.querySelector('[name="reviewNumber"]').focus();
+}
+
+let reviewAnyTimer = null;
+/** Looks the typed pull request up shortly after typing stops. */
+function reviewAnyChanged(form) {
+  const number = form.reviewNumber.value.trim().replace(/^#/, '');
+  form.querySelector('.primary').disabled = true;
+  clearTimeout(reviewAnyTimer);
+  if (!/^\d{1,7}$/.test(number)) {
+    form.dataset.key = '';
+    $('#reviewPlan').className = 'plan dim';
+    $('#reviewPlan').textContent = number ? 'A pull request number is digits only.' : 'Type the pull request number.';
+    return;
+  }
+  form.dataset.key = `${form.reviewRepo.value}#${number}`;
+  try { localStorage.setItem('deck-review-project', `github.com/${form.reviewRepo.value}`); } catch {}
+  $('#reviewPlan').className = 'plan dim';
+  $('#reviewPlan').textContent = 'Looking it up on GitHub…';
+  reviewAnyTimer = setTimeout(showReviewPlan, 400);
+}
+
 async function showReviewPlan() {
   const form = dialog.querySelector('form[data-form="review"]');
   if (!form) return;
   const dryRun = form.dryRun.checked;
   const place = $('#reviewPlan');
   try {
-    const plan = await api('/api/review-plan', { key: form.dataset.key, dryRun });
+    const key = form.dataset.key;
+    const plan = await api('/api/review-plan', { key, dryRun });
+    // Typing moved on while this was asked: a newer lookup will answer.
+    if (form.dataset.key !== key) return;
     place.className = 'plan';
-    place.innerHTML = `An agent in <b>${esc(plan.workspace)}</b> runs<br><code>${esc(plan.prompt)}</code><br>
+    const which = form.reviewNumber ? `<b>${esc(plan.title)}</b>${plan.isDraft ? ' <span class="dim">(draft)</span>' : ''} <span class="dim">by ${esc(plan.author)}</span><br>` : '';
+    place.innerHTML = `${which}An agent in <b>${esc(plan.workspace)}</b> runs<br><code>${esc(plan.prompt)}</code><br>
       <span class="dim">${dryRun ? 'It shows you the review and posts nothing. The session stays open so you can read it.' : 'It posts one review with inline comments on GitHub, as a comment. It does not approve. When the review is posted, the session closes itself in Orca and Claude.'}</span>`;
     form.querySelector('.primary').disabled = false;
   } catch (error) {
@@ -989,6 +1033,7 @@ document.addEventListener('click', (event) => {
   }
   if (button?.dataset.approve) return openApprove(prByKey(button.dataset.approve));
   if (button?.dataset.review) return openReview(prByKey(button.dataset.review));
+  if (button?.hasAttribute('data-review-any')) return openReviewAny();
   if (button?.dataset.fix) return openFix(prByKey(button.dataset.fix));
   if (button?.dataset.shotRemove) {
     const key = button.dataset.shotRemove;
@@ -1013,7 +1058,8 @@ document.addEventListener('keydown', (event) => {
 });
 
 document.addEventListener('change', (event) => {
-  if (event.target.name === 'dryRun') return showReviewPlan();
+  if (event.target.name === 'dryRun') return dialog.querySelector('form')?.dataset.key ? showReviewPlan() : undefined;
+  if (event.target.name === 'reviewRepo') return reviewAnyChanged(event.target.form);
   if (event.target.dataset.wfCheck) {
     return act('workflow.check', { id: event.target.dataset.wfCheck, index: Number(event.target.dataset.index), done: event.target.checked }, '').then(readLive);
   }
@@ -1169,3 +1215,7 @@ refresh('jira');
 setInterval(tick, 1000);
 // Keep "12m ago" moving even when no data changes.
 setInterval(render, 30_000);
+
+document.addEventListener('input', (event) => {
+  if (event.target.name === 'reviewNumber') reviewAnyChanged(event.target.form);
+});
