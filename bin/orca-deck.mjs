@@ -46,6 +46,7 @@ Usage: orca-deck <command>
                               (its own window and Dock icon; needs Xcode Command Line Tools)
   config max-agents N         How many agents may work at once (6 unless set)
   config max-memory PERCENT   Start no agent above this memory use (75 unless set)
+  autostart on | off | status Let macOS start it at login and again whenever it stops
   update                      Install the latest main and restart
   version                     Show which commit is installed
 
@@ -73,6 +74,7 @@ async function answers() {
 }
 
 async function start() {
+  if (autostartOn()) return (await answers()) ? console.log(`Already running: ${address()}  (kept running by launchd)`) : launchdStart();
   if (runningPid()) return console.log(`Already running: ${address()}`);
   if (await answers()) fail(`Something already answers on ${address()} that this command did not start. Stop it, or use --port.`);
   if (option('port')) saveConfig({ port: port() });
@@ -100,6 +102,16 @@ async function start() {
 }
 
 async function stop() {
+  // Under launchd, stopping means unloading it; it comes back at the next login.
+  if (autostartOn()) {
+    await launchctl(['bootout', `${DOMAIN}/${LABEL}`]);
+    rmSync(PID_FILE, { force: true });
+    return console.log('Stopped. Autostart is on, so it starts again at the next login or with: orca-deck start');
+  }
+  return stopProcess();
+}
+
+async function stopProcess() {
   const pid = runningPid();
   if (!pid) return console.log('Not running.');
   process.kill(pid, 'SIGTERM');
@@ -118,6 +130,7 @@ async function status() {
   const phone = config().phone;
   const state = phone ? await tailscaleState() : null;
   console.log(`Phone      ${phone ? `${phone}${state?.running ? '' : '  (Tailscale is not connected; run: orca-deck phone)'}` : 'off. Set it up with: orca-deck phone'}`);
+  if (process.platform === 'darwin') console.log(`Autostart  ${autostartOn() ? 'on (launchd starts it at login and when it stops)' : 'off. Turn it on with: orca-deck autostart on'}`);
   console.log(`Agents     at most ${limit('maxAgents')} at once. Change it with: orca-deck config max-agents <number>`);
   console.log(`Data       ${HOME}`);
 }
@@ -371,6 +384,80 @@ async function update() {
   console.log((again.stdout || again.stderr).trim());
 }
 
+// ---- autostart (macOS launchd) ------------------------------------------------
+
+// With autostart on, launchd runs the server: it starts it at login and starts it
+// again whenever it stops, for whatever reason.
+const LABEL = 'local.orca-deck';
+const PLIST = join(homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
+const DOMAIN = `gui/${process.getuid?.() ?? 501}`;
+const autostartOn = () => process.platform === 'darwin' && existsSync(PLIST);
+const launchctl = (args) => run('launchctl', args, { timeout: 30_000 });
+const loaded = async () => (await launchctl(['print', `${DOMAIN}/${LABEL}`])).code === 0;
+
+async function waitForAnswer(seconds) {
+  for (let tries = 0; tries < seconds * 4; tries++) {
+    if (await answers()) return true;
+    await sleep(250);
+  }
+  return false;
+}
+
+async function launchdStart() {
+  if (await loaded()) await launchctl(['kickstart', `${DOMAIN}/${LABEL}`]);
+  else {
+    const booted = await launchctl(['bootstrap', DOMAIN, PLIST]);
+    if (booted.code !== 0) fail(`launchd would not start it: ${(booted.stderr || booted.stdout).trim()}`);
+  }
+  if (!(await waitForAnswer(30))) fail(`It did not start. Last lines of ${LOG_FILE}:\n${tail(15)}`);
+  console.log(`Orca Deck  ${address()}  (kept running by launchd)`);
+  const phone = config().phone;
+  if (phone) console.log(`Phone      ${phone}`);
+}
+
+async function autostart() {
+  if (process.platform !== 'darwin') fail('Autostart uses launchd, so it is for macOS only.');
+  const sub = rest[0];
+  if (!sub || sub === 'status') return console.log(autostartOn() ? `On. launchd starts Orca Deck at login and again whenever it stops.${(await loaded()) ? '' : ' (not loaded right now; run: orca-deck start)'}` : 'Off. Turn it on with: orca-deck autostart on');
+  if (sub === 'off') {
+    if (!autostartOn()) return console.log('Autostart is already off.');
+    await launchctl(['bootout', `${DOMAIN}/${LABEL}`]);
+    rmSync(PLIST, { force: true });
+    rmSync(PID_FILE, { force: true });
+    console.log('Autostart is off and the server is stopped. Start it by hand with: orca-deck start');
+    return;
+  }
+  if (sub !== 'on') fail('Use: orca-deck autostart on | off | status');
+  // The server runs through the same command, in a login shell, so it gets the PATH and
+  // JIRA_API_TOKEN a terminal has.
+  const command = IS_BINARY ? process.execPath : process.argv[1];
+  const quoted = `'${command.replace(/'/g, `'\\''`)}'`;
+  const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  mkdirSync(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true });
+  writeFileSync(PLIST, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/zsh</string><string>-lic</string><string>${xml(`exec ${quoted} serve`)}</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PORT</key><string>${port()}</string><key>ORCA_DECK_HOME</key><string>${xml(HOME)}</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>${xml(LOG_FILE)}</string>
+  <key>StandardErrorPath</key><string>${xml(LOG_FILE)}</string>
+</dict>
+</plist>
+`);
+  // The server started by hand makes way for the one launchd keeps running.
+  if (runningPid()) await stopProcess();
+  if (await loaded()) await launchctl(['bootout', `${DOMAIN}/${LABEL}`]);
+  await launchdStart();
+  console.log('Autostart is on: launchd starts it at login and again whenever it stops. Turn it off with: orca-deck autostart off');
+}
+
 // ---- the Mac app --------------------------------------------------------------
 
 const APP = join(homedir(), 'Applications', 'Orca Deck.app');
@@ -457,7 +544,11 @@ const COMMANDS = {
   help: () => console.log(HELP),
   version: async () => console.log(await installed()),
   update,
-  serve: () => import('../server.mjs'),
+  serve: () => {
+    // The pid is written here too, so status and stop know a server that launchd started.
+    writeFileSync(PID_FILE, String(process.pid));
+    return import('../server.mjs');
+  },
   start,
   stop,
   restart: async () => {
@@ -477,6 +568,7 @@ const COMMANDS = {
   phone,
   config: settings,
   app: macApp,
+  autostart,
 };
 const alias = { '--help': 'help', '-h': 'help', '--version': 'version', '-v': 'version' };
 const chosen = COMMANDS[alias[command] || command];
