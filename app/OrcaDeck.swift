@@ -3,6 +3,8 @@
 import Cocoa
 import WebKit
 
+var signalSources: [DispatchSourceSignal] = []
+
 final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
   var window: NSWindow!
   var web: WKWebView!
@@ -135,6 +137,30 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     add("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Close", #selector(NSWindow.performClose(_:)), "w")])
     NSApp.mainMenu = main
   }
+}
+
+// "--serve": no window. Runs the server as this app's child and lives as long as it does.
+// Autostart has launchd start the server this way, so macOS asks once whether Orca Deck may
+// read folders such as Documents, where repositories often live. A server that launchd starts
+// directly cannot be given that access: macOS refuses without asking.
+if CommandLine.arguments.contains("--serve") {
+  let info = Bundle.main.infoDictionary ?? [:]
+  let command = info["OrcaDeckCommand"] as? String ?? "orca-deck"
+  let server = Process()
+  server.executableURL = URL(fileURLWithPath: "/bin/zsh")
+  // A login shell, so the server gets the same PATH and JIRA_API_TOKEN as a terminal.
+  server.arguments = ["-lic", "exec '\(command.replacingOccurrences(of: "'", with: "'\\''"))' serve"]
+  do { try server.run() } catch { FileHandle.standardError.write("Could not start \(command): \(error)\n".data(using: .utf8)!); exit(1) }
+  // launchd stops the app with SIGTERM; pass it on so the server stops too.
+  for signal in [SIGTERM, SIGINT, SIGHUP] {
+    Foundation.signal(signal, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: signal, queue: .main)
+    source.setEventHandler { server.terminate() }
+    source.resume()
+    signalSources.append(source)
+  }
+  server.terminationHandler = { exit($0.terminationStatus) }
+  dispatchMain()
 }
 
 let app = NSApplication.shared

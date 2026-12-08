@@ -377,6 +377,11 @@ async function update() {
     const remade = await run(process.argv[1], ['app', '--no-open'], { timeout: 600_000 });
     if (remade.stdout.includes('Made')) console.log('The Mac app was made again; quit and reopen it to get the new one.');
   }
+  // With autostart on, the launchd job is written again by the new code, which also restarts the server.
+  if (autostartOn()) {
+    const again = await run(process.argv[1], ['autostart', 'on'], { timeout: 600_000 });
+    return console.log((again.stdout || again.stderr).trim());
+  }
   if (!wasRunning) return console.log('Start it with: orca-deck start');
   // The running server still has the old code; the new command starts the new one.
   await stop();
@@ -428,11 +433,12 @@ async function autostart() {
     return;
   }
   if (sub !== 'on') fail('Use: orca-deck autostart on | off | status');
-  // The server runs through the same command, in a login shell, so it gets the PATH and
-  // JIRA_API_TOKEN a terminal has.
-  const command = IS_BINARY ? process.execPath : process.argv[1];
-  const quoted = `'${command.replace(/'/g, `'\\''`)}'`;
-  const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  // launchd starts the Mac app without a window, and the app runs the server (in a login
+  // shell, so it gets the PATH and JIRA_API_TOKEN a terminal has). Through the app, macOS
+  // asks once whether Orca Deck may read Documents and other protected folders; a server
+  // launchd started directly is refused without asking, and git fails there.
+  await macApp({ open: false });
+  const program = [join(APP, 'Contents', 'MacOS', 'OrcaDeck'), '--serve'];
   mkdirSync(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true });
   writeFileSync(PLIST, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -440,7 +446,7 @@ async function autostart() {
 <dict>
   <key>Label</key><string>${LABEL}</string>
   <key>ProgramArguments</key>
-  <array><string>/bin/zsh</string><string>-lic</string><string>${xml(`exec ${quoted} serve`)}</string></array>
+  <array>${program.map((part) => `<string>${xml(part)}</string>`).join('')}</array>
   <key>EnvironmentVariables</key>
   <dict><key>PORT</key><string>${port()}</string><key>ORCA_DECK_HOME</key><string>${xml(HOME)}</string></dict>
   <key>RunAtLoad</key><true/>
@@ -464,7 +470,7 @@ const APP = join(homedir(), 'Applications', 'Orca Deck.app');
 const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Builds ~/Applications/Orca Deck.app: a window around the dashboard that starts the server when it is not running. */
-async function macApp() {
+async function macApp({ open = !flag('no-open') } = {}) {
   if (process.platform !== 'darwin') fail('The app is for macOS. Elsewhere, use: orca-deck open');
   // The app starts the server through this same command, so it keeps working after "orca-deck update".
   const command = IS_BINARY ? process.execPath : process.argv[1];
@@ -520,6 +526,16 @@ async function macApp() {
 ${Object.entries(keys).map(([key, value]) => `  <key>${key}</key>\n  <string>${xml(value)}</string>`).join('\n')}
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are in Documents.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are on the Desktop.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are in Downloads.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are on other drives.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are on network drives.</string>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>
@@ -533,7 +549,7 @@ ${Object.entries(keys).map(([key, value]) => `  <key>${key}</key>\n  <string>${x
     rmSync(work, { recursive: true, force: true });
     console.log(`Made ${APP}`);
   }
-  if (flag('no-open')) return;
+  if (!open) return;
   await run('open', [APP]);
   console.log('Opened Orca Deck. Keep it in the Dock: right-click its icon, Options, Keep in Dock.');
 }
