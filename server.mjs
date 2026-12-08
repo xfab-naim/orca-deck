@@ -253,6 +253,7 @@ const actions = {
   'workflow.createPr': (body) => (needSlot(), workflows.createPr(body)),
   'workflow.reportProblem': (body) => (needSlot(), workflows.reportProblem(body)),
   'workflow.nudge': (body) => workflows.nudge(body),
+  'workflow.moreTime': (body) => workflows.moreTime(body),
   'workflow.resend': (body) => workflows.resend(body),
   'workflow.askStatus': (body) => workflows.askStatus(body),
   'workflow.restart': (body) => workflows.restart(body),

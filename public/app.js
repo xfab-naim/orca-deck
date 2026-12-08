@@ -507,6 +507,7 @@ const WF_ICON = { done: '✓', failed: '✕', skipped: '–', you: '!', running:
 const WF_STATE_WORD = { done: 'Done', failed: 'Failed', skipped: 'Skipped', you: 'Waiting for you', running: 'Running', pending: 'Not started', cancelled: 'Cancelled' };
 
 const QUIET_MS = 10 * 60_000; // a working agent that has done nothing for this long is flagged
+const MORE_MINUTES = 30; // what "Give it more time" adds; the server says the same
 
 /** How far the whole run is: a bar, the step number out of 8, and the time since it started. The loop counts as one step. */
 /** How long a run has been in the given steps, from its record of step changes. */
@@ -621,7 +622,7 @@ function wfNow(run) {
   const live = run.live;
   const watch = live ? `<button class="btn" data-focus="${esc(live.agentId)}">Watch in Orca</button>` : '';
   let trouble = '';
-  if (run.stuck) trouble = `<div class="error">${esc(run.log.at(-1)?.text || 'The agent stopped without a result.')} <button class="btn" data-wf="${run.mismatch ? 'resend' : 'nudge'}" data-id="${id}">${run.mismatch ? "Send this step's instructions again" : 'Ask it again'}</button></div>`;
+  if (run.stuck) trouble = `<div class="error">${esc(run.log.at(-1)?.text || 'The agent stopped without a result.')} <button class="btn" data-wf="${run.mismatch ? 'resend' : 'nudge'}" data-id="${id}">${run.mismatch ? "Send this step's instructions again" : 'Ask it again'}</button>${run.mismatch ? '' : ` <button class="btn" data-wf="moreTime" data-id="${id}">Give it ${MORE_MINUTES} more minutes</button>`}</div>`;
   else if (live?.state === 'working' && Date.now() - live.updatedAt > QUIET_MS) trouble = `<div class="error">No activity for ${dur(Date.now() - live.updatedAt)}. The agent may be waiting on something that hangs. <button class="btn" data-wf="askStatus" data-id="${id}">Ask it to stop waiting and report</button></div>`;
   else if (live?.needsYou) trouble = '<div class="error">The agent is waiting for you in Orca, probably for a permission.</div>';
   else if (!live && run.stage !== 'setup') trouble = `<div class="error">This step is not running: its agent session is not open in Orca (closed, or lost when Orca restarted). If Orca reopens it, it is picked up again by itself. <button class="btn" data-wf="restart" data-id="${id}">Restart this step</button></div>`;
@@ -1026,7 +1027,7 @@ document.addEventListener('click', (event) => {
     return run && openQuestions(run);
   }
   if (button?.dataset.wf) {
-    const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', cancel: 'Cancelled', remove: 'Removed' }[button.dataset.wf];
+    const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
   if (button?.dataset.tab) {
