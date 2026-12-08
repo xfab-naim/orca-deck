@@ -15,6 +15,9 @@
   <header class="top">
     <h1>Orca Deck</h1>
     <p id="summary"></p>
+    <label class="engine" title="Which app runs the agents: Orca, or Olyvr Code (read only for now)">Engine
+      <select id="engine"><option value="orca">Orca</option><option value="olyvr">Olyvr Code</option></select>
+    </label>
     <button class="theme" id="theme" type="button" title="Switch between the system's look, light and dark"></button>
   </header>
 
@@ -49,7 +52,7 @@
     </section>
 
     <div class="stack">
-    <section class="panel">
+    <section class="panel" data-engine-panel="orca">
       <div class="panel-head">
         <h2>Agents</h2>
         <div class="refresh" data-board="agents"></div>
@@ -57,7 +60,7 @@
       <div id="agentList"></div>
     </section>
 
-    <section class="panel">
+    <section class="panel" data-engine-panel="olyvr" hidden>
       <div class="panel-head">
         <h2>Olyvr Code agents</h2>
         <div class="refresh" data-board="olyvr"></div>

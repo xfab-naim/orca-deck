@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
-import { HOME, config, shipped } from './lib/home.mjs';
+import { HOME, config, saveConfig, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom as orcaRunnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
 import { NOT_YET, olyvrSnapshot } from './lib/olyvr.mjs';
@@ -54,9 +54,12 @@ const slices = {
   olyvr: { ok: false, error: null, at: 0, installed: false, agents: [], projects: [], stats: null, unsupported: [] },
 };
 
-/** Every form that starts work can pick Orca or Olyvr Code; only Orca can start agents for now. */
+/** The engine that runs agents: "orca" or "olyvr" (Olyvr Code). Read each time, so the page and the CLI can change it. */
+const engine = () => (config().engine === 'olyvr' ? 'olyvr' : 'orca');
+
+/** Only Orca can start agents for now; with Olyvr Code as the engine, starting work is refused. */
 function runnerFrom(choice, installed) {
-  need(choice?.host !== 'olyvr', NOT_YET);
+  need(engine() !== 'olyvr', NOT_YET);
   return orcaRunnerFrom(choice, installed);
 }
 let jiraRange = 'week'; // which tickets the page last asked for
@@ -224,6 +227,11 @@ async function prFor(key) {
 
 const actions = {
   /** Shows an agent in the Orca app. */
+  'engine.set'({ engine: chosen }) {
+    need(['orca', 'olyvr'].includes(chosen), 'The engine is orca or olyvr');
+    saveConfig({ engine: chosen });
+    return { engine: engine() };
+  },
   async 'agent.focus'({ id, host }) {
     need(host !== 'olyvr', 'Olyvr Code does not support opening an agent from Orca Deck yet. Find it in the Olyvr Code window.');
     const agent = need(slices.orca.agents.find((item) => item.id === id), 'Unknown agent');
@@ -437,7 +445,7 @@ async function api(req, res, url) {
     return send(res, 200, { path: file });
   }
   // Everything that changes by the second: running reviews and workflow runs.
-  if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list() });
+  if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list(), engine: engine() });
   if (url.pathname === '/api/review-plan') {
     // What the Review button would run, shown in its confirmation.
     const pr = await prFor(body.key);

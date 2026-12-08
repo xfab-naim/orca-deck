@@ -34,7 +34,7 @@ With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
 | `orca-deck serve [--open]` | Runs in the foreground (Ctrl+C stops it) |
 | `orca-deck doctor` | Checks the tools it needs |
 | `orca-deck app [--no-open]` | Makes `~/Applications/Orca Deck.app` and opens it: the dashboard in its own window with its own Dock icon, which starts the server when it is not running. Needs the Xcode Command Line Tools. `update` makes it again |
-| `orca-deck config` | Shows the settings. `orca-deck config max-agents 6` sets how many agents may work at once, `orca-deck config max-memory 75` the memory use above which none is started. Both take effect at once |
+| `orca-deck config` | Shows the settings. `orca-deck config max-agents 6` sets how many agents may work at once, `orca-deck config max-memory 75` the memory use above which none is started, `orca-deck config engine olyvr` the app that runs the agents (`orca` or `olyvr`). All take effect at once |
 | `orca-deck autostart on`, `off`, `status` | macOS: launchd starts the server at login and again whenever it stops. `start`, `stop`, `restart` and `update` work through launchd while it is on; `stop` lasts until the next login |
 | `orca-deck update [--force]` | Installs the latest `main` and restarts the dashboard if it runs. `--force` installs again even when already on the newest commit |
 | `orca-deck version` | Shows which commit is installed (also `-v`, `--version`) |
@@ -61,6 +61,14 @@ profile reaches it), sends links to GitHub and Jira to your browser, and reloads
 Closing the window quits the app; the server and its agents keep running. ⌘R reloads, ⇧⌘O opens the page in the
 browser. To keep it in the Dock, right-click its icon, then Options, Keep in Dock.
 
+## Engine: Orca or Olyvr Code
+
+**Engine** at the top right picks the app that runs the agents: Orca (the default) or Olyvr Code. The choice is kept
+in the server's settings, so every window and the phone see the same one; `orca-deck config engine orca|olyvr`
+changes it from the shell. With Olyvr Code, the Agents panel is replaced by the Olyvr Code agents panel below, and
+every form that starts agents (New task, Jira, Review, Fix) says that Olyvr Code does not support it yet; the server
+refuses those starts too. Workflow runs already going in Orca keep running whatever the engine.
+
 ## Olyvr Code agents
 
 The **Olyvr Code agents** panel lists the sessions Olyvr Code ran in the last 7 days, the same way as the Agents
@@ -70,8 +78,7 @@ comes from `~/.olyvr/cli.json`, `OLYVR_STATE_DIR` overrides it), each session's 
 and `ps`. It needs `sqlite3`, which macOS has.
 
 Olyvr has no API that Orca Deck may call yet (see `docs/olyvr-code-support.md`), so the panel is read only, and it
-says so. Every form that starts agents has **Run in: Orca / Olyvr Code**; picking Olyvr Code shows that it is not
-supported yet, and the server refuses it. Opening an Olyvr Code agent from the page, sending it messages, answering
+says so. Opening an Olyvr Code agent from the page, sending it messages, answering
 its approvals, its subagents and the tokens of Codex and opencode sessions are not supported yet either.
 
 ## Light and dark

@@ -476,5 +476,9 @@ dialog .plan { border: 1px dashed var(--line); }
 .review .shell { margin: 6px 0 0; padding: 6px 8px; border: 1px dashed var(--line); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); }
 
 /* the theme switch in the header */
+.engine { margin-left: auto; align-self: center; display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; }
+.engine select { padding: 2px 6px; border: 1px solid var(--btn-line); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; }
+body[data-engine="olyvr"] .engine select { border-color: var(--warn); }
+.engine + .theme { margin-left: 0; }
 .theme { margin-left: auto; align-self: center; padding: 2px 10px; border: 1px solid var(--btn-line); border-radius: 6px; background: none; color: var(--dim); font-size: 12px; cursor: pointer; }
 .theme:hover { color: var(--text); border-color: var(--text); }

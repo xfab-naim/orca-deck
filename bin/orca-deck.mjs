@@ -46,6 +46,7 @@ Usage: orca-deck <command>
                               (its own window and Dock icon; needs Xcode Command Line Tools)
   config max-agents N         How many agents may work at once (6 unless set)
   config max-memory PERCENT   Start no agent above this memory use (75 unless set)
+  config engine orca|olyvr    Which app runs the agents (Olyvr Code is read only for now)
   autostart on | off | status Let macOS start it at login and again whenever it stops
   update                      Install the latest main and restart
   version                     Show which commit is installed
@@ -150,10 +151,17 @@ function settings() {
     console.log(`max-agents   ${limit('maxAgents')}    agents working at once`);
     console.log(`max-memory   ${limit('maxMemory')}%  no agent is started above this memory use`);
     console.log(`port         ${port()}`);
-    return console.log('\nChange one with: orca-deck config <name> <number>   (takes effect at once, no restart)');
+    console.log(`engine       ${config().engine === 'olyvr' ? 'olyvr' : 'orca'}   the app that runs the agents: orca, or olyvr (Olyvr Code, read only for now)`);
+    return console.log('\nChange one with: orca-deck config <name> <value>   (takes effect at once, no restart)');
+  }
+  if (name === 'engine') {
+    if (value === undefined) return console.log(config().engine === 'olyvr' ? 'olyvr' : 'orca');
+    if (!['orca', 'olyvr'].includes(value)) fail('engine is orca or olyvr.');
+    saveConfig({ engine: value });
+    return console.log(`engine is now ${value}.${value === 'olyvr' ? ' Olyvr Code is read only for now: agents can be watched, not started.' : ''}`);
   }
   const known = LIMITS[name];
-  if (!known) fail(`Unknown setting "${name}". Settings: ${Object.keys(LIMITS).join(', ')}`);
+  if (!known) fail(`Unknown setting "${name}". Settings: ${[...Object.keys(LIMITS), 'engine'].join(', ')}`);
   if (value === undefined) return console.log(limit(known[0]));
   const number = Number(value);
   if (!Number.isInteger(number) || number < 1 || number > known[3]) fail(`${name} takes a whole number from 1 to ${known[3]}.`);

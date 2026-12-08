@@ -16,6 +16,7 @@ const S = {
   open: new Set(), // expanded rows, as "pr:<key>" or "agent:<id>"
   jira: { at: 0, error: null, tickets: [], range: 'week', site: null },
   olyvr: { at: 0, error: null, installed: false, agents: [], projects: [], stats: null, unsupported: [] }, // read only
+  engine: 'orca', // which app runs the agents: 'orca' or 'olyvr' (Olyvr Code); the server keeps the choice
   jiraRange: 'week', // 'week': updated in the last 7 days; 'open': everything not done
   auto: { prs: 60, agents: 60, jira: 300, olyvr: 60 }, // seconds between refreshes, 0 for off
   busy: new Set(),
@@ -471,14 +472,12 @@ function runnerFields(what) {
   const list = harnessList();
   const chosen = list.find((item) => item.id === saved.agent) || list.find((item) => item.default) || list[0];
   const model = saved.models?.[chosen.id] || '';
-  const host = saved.host === 'olyvr' ? 'olyvr' : 'orca';
   return `<div class="runner">
-    <label>Run in<select name="host"><option value="orca"${host === 'orca' ? ' selected' : ''}>Orca</option><option value="olyvr"${host === 'olyvr' ? ' selected' : ''}>Olyvr Code</option></select></label>
     <label>Agent<select name="agent">${list.map((item) => `<option value="${esc(item.id)}"${item.id === chosen.id ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
     <label>Model<input name="model" list="runnerModels" value="${esc(model)}" placeholder="Default (recommended)" autocomplete="off" spellcheck="false"></label>
     <datalist id="runnerModels">${modelOptions(chosen)}</datalist>
     <span class="dim">Used for ${esc(what)}.</span>
-    <p class="notice-line" data-host-note${host === 'olyvr' ? '' : ' hidden'}>${esc(OLYVR_NOT_YET)} Choose Orca to start it.</p>
+    <p class="notice-line" data-engine-note${S.engine === 'olyvr' ? '' : ' hidden'}>${esc(OLYVR_NOT_YET)} Switch the engine at the top to Orca to start it.</p>
   </div>`;
 }
 
@@ -486,17 +485,30 @@ function runnerFields(what) {
 function runnerOf(form) {
   const agent = form.agent.value;
   const model = form.model.value.trim();
-  const host = form.host?.value === 'olyvr' ? 'olyvr' : 'orca';
   const saved = savedRunner();
-  localStorage.setItem('deck-runner', JSON.stringify({ host, agent, models: { ...saved.models, [agent]: model } }));
-  return { host, agent, model };
+  localStorage.setItem('deck-runner', JSON.stringify({ agent, models: { ...saved.models, [agent]: model } }));
+  return { agent, model };
 }
 
-// Olyvr Code cannot be driven yet: say so as soon as it is picked.
-document.addEventListener('change', (event) => {
-  if (event.target.name !== 'host' || !event.target.closest('.runner')) return;
-  const note = event.target.closest('.runner').querySelector('[data-host-note]');
-  if (note) note.hidden = event.target.value !== 'olyvr';
+// ---- engine: Orca or Olyvr Code ------------------------------------------------
+// One choice for the whole page, kept by the server. It picks which agents panel shows; with Olyvr Code, forms
+// that start agents say it is not supported yet (the server refuses them too).
+
+function showEngine(engine) {
+  S.engine = engine === 'olyvr' ? 'olyvr' : 'orca';
+  $('#engine').value = S.engine;
+  for (const panel of document.querySelectorAll('[data-engine-panel]')) panel.hidden = panel.dataset.enginePanel !== S.engine;
+  for (const note of document.querySelectorAll('[data-engine-note]')) note.hidden = S.engine !== 'olyvr';
+  document.body.dataset.engine = S.engine;
+}
+
+$('#engine').addEventListener('change', async (event) => {
+  const chosen = event.target.value;
+  const before = S.engine;
+  showEngine(chosen);
+  if (!(await act('engine.set', { engine: chosen }, chosen === 'olyvr' ? 'Engine: Olyvr Code (read only for now)' : 'Engine: Orca'))) return showEngine(before);
+  refresh(chosen === 'olyvr' ? 'olyvr' : 'agents');
+  render();
 });
 
 // ---- which Orca project a workflow runs in ------------------------------------
@@ -775,7 +787,7 @@ function render() {
   renderOlyvr();
   renderJira();
   const prs = S.github.prs.filter(needsMe).length;
-  const everyAgent = [...S.orca.agents, ...S.olyvr.agents];
+  const everyAgent = S.engine === 'olyvr' ? S.olyvr.agents : S.orca.agents;
   const waiting = everyAgent.filter(needsYou).length;
   const working = everyAgent.filter((agent) => agent.state === 'working').length;
   $('#summary').textContent = S.github.at || S.orca.at ? `${plural(prs, 'pull request')} need you · ${plural(waiting, 'agent')} waiting on you · ${working} working` : '';
@@ -834,7 +846,12 @@ async function readLive() {
   try {
     const before = JSON.stringify([S.reviews, S.workflows]);
     const posted = (list) => list.filter((review) => ['posted', 'fixed', 'unfixed'].includes(review.status)).length;
-    const { reviews, workflows } = await api('/api/live', {});
+    const { reviews, workflows, engine } = await api('/api/live', {});
+    if (engine && engine !== S.engine) {
+      // Changed elsewhere: another window, or `orca-deck config engine`.
+      showEngine(engine);
+      refresh(engine === 'olyvr' ? 'olyvr' : 'agents');
+    }
     if (JSON.stringify([reviews, workflows]) === before) return;
     // A review that was just posted changes the pull request, so read GitHub again.
     if (posted(reviews) > posted(S.reviews)) refresh('prs');
@@ -853,6 +870,8 @@ function tick() {
   if (!document.hidden && getSelection().isCollapsed && S.workflows.some((run) => run.live)) renderWorkflows();
   for (const [board, { source }] of Object.entries(BOARDS)) {
     renderFreshness(board);
+    // Only the chosen engine's agents are read. Orca's stay read in the server for the workflows either way.
+    if ((board === 'olyvr' && S.engine !== 'olyvr') || (board === 'agents' && S.engine === 'olyvr')) continue;
     const seconds = S.auto[board];
     if (!document.hidden && seconds > 0 && Date.now() - S[source].at >= seconds * 1000) refresh(board);
   }
