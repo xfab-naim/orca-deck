@@ -8,7 +8,8 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { HOME, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
-import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
+import { closeSession, harnesses, launchArgs, orca, runnerFrom as orcaRunnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
+import { NOT_YET, olyvrSnapshot } from './lib/olyvr.mjs';
 import { approve, lookupPullRequest, myLatestReview, pullRequests } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
@@ -50,7 +51,14 @@ const slices = {
   orca: { ok: false, error: null, at: 0, agents: [], worktrees: [], repos: [] },
   github: { ok: false, error: null, at: 0, viewer: null, prs: [] },
   jira: { ok: false, error: null, at: 0, tickets: [], range: 'week', site: null },
+  olyvr: { ok: false, error: null, at: 0, installed: false, agents: [], projects: [], stats: null, unsupported: [] },
 };
+
+/** Every form that starts work can pick Orca or Olyvr Code; only Orca can start agents for now. */
+function runnerFrom(choice, installed) {
+  need(choice?.host !== 'olyvr', NOT_YET);
+  return orcaRunnerFrom(choice, installed);
+}
 let jiraRange = 'week'; // which tickets the page last asked for
 let installedAgents = [];
 let harnessesAt = Date.now();
@@ -179,6 +187,7 @@ const READERS = {
   },
   github: pullRequests,
   jira: () => jiraTickets(jiraRange),
+  olyvr: olyvrSnapshot, // read only: the page shows what Olyvr Code runs, and warns about the rest
 };
 const inFlight = {};
 
@@ -215,7 +224,8 @@ async function prFor(key) {
 
 const actions = {
   /** Shows an agent in the Orca app. */
-  async 'agent.focus'({ id }) {
+  async 'agent.focus'({ id, host }) {
+    need(host !== 'olyvr', 'Olyvr Code does not support opening an agent from Orca Deck yet. Find it in the Olyvr Code window.');
     const agent = need(slices.orca.agents.find((item) => item.id === id), 'Unknown agent');
     if (agent.handle) return orca(['terminal', 'switch', '--terminal', agent.handle]);
     const worktree = need(findWorktree(agent.worktreeId), 'Agent has no open workspace');
@@ -225,7 +235,11 @@ const actions = {
     const pr = need(findPr(key), 'Unknown pull request');
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
-  'workflow.start': ({ task, askBeforePr, skipPermissions, runner, project }) => (needRoom(), workflows.start({ task, askBeforePr, skipPermissions, project, runner: runnerFrom(runner, installedAgents) })),
+  'workflow.start': ({ task, askBeforePr, skipPermissions, runner, project }) => {
+    const chosen = runnerFrom(runner, installedAgents);
+    needRoom();
+    return workflows.start({ task, askBeforePr, skipPermissions, project, runner: chosen });
+  },
   /** A workflow run of its own for one Jira ticket: the ticket's text is the task. */
   'workflow.startFromTicket'({ key, askBeforePr, skipPermissions, runner, project }) {
     const ticket = need(slices.jira.tickets.find((item) => item.key === key), 'Unknown ticket; refresh the Jira list');

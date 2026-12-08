@@ -61,6 +61,19 @@ profile reaches it), sends links to GitHub and Jira to your browser, and reloads
 Closing the window quits the app; the server and its agents keep running. ⌘R reloads, ⇧⌘O opens the page in the
 browser. To keep it in the Dock, right-click its icon, then Options, Keep in Dock.
 
+## Olyvr Code agents
+
+The **Olyvr Code agents** panel lists the sessions Olyvr Code ran in the last 7 days, the same way as the Agents
+panel: working, needs you (an approval waits), idle, with the project and workstream, the tool in use, tokens, memory
+and CPU. It reads Olyvr's own files and changes nothing: its database (`olyvr.sqlite3`, opened read-only; the folder
+comes from `~/.olyvr/cli.json`, `OLYVR_STATE_DIR` overrides it), each session's event log, the Claude session files
+and `ps`. It needs `sqlite3`, which macOS has.
+
+Olyvr has no API that Orca Deck may call yet (see `docs/olyvr-code-support.md`), so the panel is read only, and it
+says so. Every form that starts agents has **Run in: Orca / Olyvr Code**; picking Olyvr Code shows that it is not
+supported yet, and the server refuses it. Opening an Olyvr Code agent from the page, sending it messages, answering
+its approvals, its subagents and the tokens of Codex and opencode sessions are not supported yet either.
+
 ## Light and dark
 
 The page follows the system's light or dark look. The switch at the top right cycles System, Light and Dark;

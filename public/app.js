@@ -15,8 +15,9 @@ const S = {
   prTab: 'review',
   open: new Set(), // expanded rows, as "pr:<key>" or "agent:<id>"
   jira: { at: 0, error: null, tickets: [], range: 'week', site: null },
+  olyvr: { at: 0, error: null, installed: false, agents: [], projects: [], stats: null, unsupported: [] }, // read only
   jiraRange: 'week', // 'week': updated in the last 7 days; 'open': everything not done
-  auto: { prs: 60, agents: 60, jira: 300 }, // seconds between refreshes, 0 for off
+  auto: { prs: 60, agents: 60, jira: 300, olyvr: 60 }, // seconds between refreshes, 0 for off
   busy: new Set(),
 };
 
@@ -25,7 +26,9 @@ const BOARDS = {
   prs: { source: 'github', choices: [30, 60, 120, 300, 900, 0] },
   agents: { source: 'orca', choices: [5, 15, 30, 60, 300, 0] },
   jira: { source: 'jira', choices: [60, 300, 900, 0] },
+  olyvr: { source: 'olyvr', choices: [5, 15, 30, 60, 300, 0] },
 };
+const OLYVR_NOT_YET = 'Olyvr Code does not support that yet: Olyvr has no API that Orca Deck may use to start or control its agents.';
 const TIMELINE_MS = 6 * 3600_000;
 
 // ---- helpers ---------------------------------------------------------------
@@ -345,6 +348,63 @@ function renderAgents() {
   setHtml($('#agentList'), html);
 }
 
+// ---- olyvr code (read only) ----------------------------------------------------
+// What Olyvr Code runs, read from its own files. Orca Deck cannot start or control these agents yet.
+
+function olyvrWarning() {
+  const items = S.olyvr.unsupported || [];
+  return `<details class="notice"${S.open.has('olyvr-notice') ? ' open' : ''} data-keep="olyvr-notice">
+    <summary>Read only: Olyvr Code does not support everything yet</summary>
+    <p>Orca Deck shows what Olyvr Code runs, but cannot control it: Olyvr has no API that Orca Deck may use yet.</p>
+    <ul>${items.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
+  </details>`;
+}
+
+function olyvrRow(agent) {
+  const [dot, word] = stateOf(agent);
+  const numbers = S.olyvr.stats?.agents[agent.id];
+  const doing = agent.state === 'working' && agent.tool ? ` · ${agent.tool}` : '';
+  const where = [agent.project, agent.workstream].filter(Boolean).join(' / ');
+  const ended = agent.state === 'done' && agent.status !== 'done' ? ` (${agent.status})` : '';
+  const tokenTitle = numbers?.tokens != null ? `${short(numbers.output)} written by the agent · ${short(numbers.cacheRead)} re-read from cache · context now ${short(numbers.context)}${numbers.model ? ` · ${numbers.model}` : ''}` : agent.runtime === 'claude' ? 'No token count: this session’s file was not found' : `No token count for ${agent.runtime} yet`;
+  const detail = agent.approval ? `Waiting for approval: ${agent.approval}` : agent.lastMessage || '';
+  return `<tr>
+    <td class="agent-name"><span class="dot ${dot} ${dot === 'working' ? 'pulse' : ''}"></span><button class="link" data-olyvr-focus title="${esc(detail.slice(0, 600))}">${esc(agent.title)}</button>
+      <div class="dim">${esc(where)} · ${word}${esc(ended)}${esc(doing)} · ${ago(agent.stateStartedAt)} · ${esc(agent.runtime)}${numbers?.model ? ` · ${esc(modelName(numbers.model))}` : ''}</div></td>
+    <td title="${esc(tokenTitle)}">${short(numbers?.tokens)}</td>
+    <td>${bytes(numbers?.memory)}</td>
+    <td>${percent(numbers?.cpu)}</td>
+  </tr>`;
+}
+
+function renderOlyvr() {
+  let html = S.olyvr.error ? `<div class="error">Olyvr Code: ${esc(S.olyvr.error)}</div>` : '';
+  if (!S.olyvr.at) html += '<div class="empty">Loading Olyvr Code…</div>';
+  else if (!S.olyvr.installed && !S.olyvr.error) html += '<div class="empty">Olyvr Code has not run on this computer.</div>';
+  else if (S.olyvr.installed) {
+    html += olyvrWarning();
+    const agents = S.olyvr.agents;
+    const working = agents.filter((agent) => agent.state === 'working' && !needsYou(agent));
+    const waiting = agents.filter(needsYou);
+    const idle = agents.filter((agent) => agent.state !== 'working' && !needsYou(agent));
+    const total = S.olyvr.stats?.total;
+    html += `<div class="stats">
+      ${stat(working.length, 'working', `of ${agents.length} this week`)}
+      ${stat(waiting.length, 'need you', waiting.length ? 'answer in Olyvr Code' : '')}
+      ${stat(short(total?.tokens), 'tokens', total ? `${short(total.output)} written` : '', 'Sent and written by these Claude sessions. Text re-read from the cache is not counted here.')}
+      ${stat(bytes(total?.memory), 'memory', '', 'Memory of the agents that run now and everything they started')}
+      ${stat(percent(total?.cpu), 'CPU', '', '100% is one core fully busy')}
+    </div>`;
+    const table = (list) => `<table class="agents"><thead><tr><th>Agent</th><th>Tokens</th><th>Memory</th><th>CPU</th></tr></thead><tbody>${list.map(olyvrRow).join('')}</tbody></table>`;
+    const active = [...waiting, ...working];
+    html += active.length ? table(active) : '<div class="empty">No Olyvr Code agent is working.</div>';
+    if (idle.length) {
+      html += `<details class="idle"${S.open.has('olyvr-idle') ? ' open' : ''} data-keep="olyvr-idle"><summary>${plural(idle.length, 'idle agent')}</summary>${table(idle)}</details>`;
+    }
+  }
+  setHtml($('#olyvrList'), html);
+}
+
 // ---- jira ------------------------------------------------------------------
 
 const JIRA_STATUS = { new: '', indeterminate: 'warn', done: 'good' };
@@ -411,11 +471,14 @@ function runnerFields(what) {
   const list = harnessList();
   const chosen = list.find((item) => item.id === saved.agent) || list.find((item) => item.default) || list[0];
   const model = saved.models?.[chosen.id] || '';
+  const host = saved.host === 'olyvr' ? 'olyvr' : 'orca';
   return `<div class="runner">
+    <label>Run in<select name="host"><option value="orca"${host === 'orca' ? ' selected' : ''}>Orca</option><option value="olyvr"${host === 'olyvr' ? ' selected' : ''}>Olyvr Code</option></select></label>
     <label>Agent<select name="agent">${list.map((item) => `<option value="${esc(item.id)}"${item.id === chosen.id ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
     <label>Model<input name="model" list="runnerModels" value="${esc(model)}" placeholder="Default (recommended)" autocomplete="off" spellcheck="false"></label>
     <datalist id="runnerModels">${modelOptions(chosen)}</datalist>
     <span class="dim">Used for ${esc(what)}.</span>
+    <p class="notice-line" data-host-note${host === 'olyvr' ? '' : ' hidden'}>${esc(OLYVR_NOT_YET)} Choose Orca to start it.</p>
   </div>`;
 }
 
@@ -423,10 +486,18 @@ function runnerFields(what) {
 function runnerOf(form) {
   const agent = form.agent.value;
   const model = form.model.value.trim();
+  const host = form.host?.value === 'olyvr' ? 'olyvr' : 'orca';
   const saved = savedRunner();
-  localStorage.setItem('deck-runner', JSON.stringify({ agent, models: { ...saved.models, [agent]: model } }));
-  return { agent, model };
+  localStorage.setItem('deck-runner', JSON.stringify({ host, agent, models: { ...saved.models, [agent]: model } }));
+  return { host, agent, model };
 }
+
+// Olyvr Code cannot be driven yet: say so as soon as it is picked.
+document.addEventListener('change', (event) => {
+  if (event.target.name !== 'host' || !event.target.closest('.runner')) return;
+  const note = event.target.closest('.runner').querySelector('[data-host-note]');
+  if (note) note.hidden = event.target.value !== 'olyvr';
+});
 
 // ---- which Orca project a workflow runs in ------------------------------------
 // Only the task workflow uses this; pull requests, agents and Jira show everything.
@@ -701,10 +772,12 @@ function render() {
   renderWorkflows();
   renderPrs();
   renderAgents();
+  renderOlyvr();
   renderJira();
   const prs = S.github.prs.filter(needsMe).length;
-  const waiting = S.orca.agents.filter(needsYou).length;
-  const working = S.orca.agents.filter((agent) => agent.state === 'working').length;
+  const everyAgent = [...S.orca.agents, ...S.olyvr.agents];
+  const waiting = everyAgent.filter(needsYou).length;
+  const working = everyAgent.filter((agent) => agent.state === 'working').length;
   $('#summary').textContent = S.github.at || S.orca.at ? `${plural(prs, 'pull request')} need you · ${plural(waiting, 'agent')} waiting on you · ${working} working` : '';
   document.title = `${prs + waiting ? `(${prs + waiting}) ` : ''}Orca Deck`;
   for (const board of Object.keys(BOARDS)) renderFreshness(board);
@@ -1056,6 +1129,7 @@ document.addEventListener('click', (event) => {
   }
   if (button?.dataset.ticket) return openTicketWorkflow(S.jira.tickets.find((ticket) => ticket.key === button.dataset.ticket));
   if (button?.dataset.focus) return act('agent.focus', { id: button.dataset.focus }, 'Shown in Orca');
+  if (button?.hasAttribute('data-olyvr-focus')) return toast('Olyvr Code does not support opening an agent from Orca Deck yet. Find it in the Olyvr Code window.', true);
   const row = target.closest('[data-toggle]');
   if (row && !button && getSelection().isCollapsed) toggle(row.dataset.toggle);
 });

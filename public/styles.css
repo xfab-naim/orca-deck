@@ -242,6 +242,11 @@ table.agents .dot { position: absolute; left: 0; top: 14px; margin: 0; width: 9p
 table.agents .dim { font-size: 12px; }
 .link { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .link:hover { text-decoration: underline; }
+details.notice { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 8px; color: color-mix(in srgb, var(--warn) 65%, var(--text)); font-size: 13px; }
+details.notice summary { cursor: pointer; font-weight: 600; }
+details.notice p, details.notice ul { margin: 6px 0 0; }
+.notice-line { flex-basis: 100%; margin: 0; padding: 6px 10px; border: 1px solid var(--warn); border-radius: 8px; color: color-mix(in srgb, var(--warn) 65%, var(--text)); font-size: 12px; }
+.notice-line[hidden] { display: none; }
 details.idle { margin-top: 14px; }
 details.idle summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 
