@@ -1,22 +1,87 @@
 # Orca Deck
 
-One local page with two lists: the pull requests waiting on you, and the agents Orca is running.
-It reads through the `orca` and `gh` CLIs and has no dependencies.
+A local dashboard for working with coding agents. One page shows the pull requests waiting on you, the agents
+[Orca](https://orca.dev) is running, and your Jira tickets, and it can start agents that review or fix a pull
+request or take a ticket all the way to a draft pull request. It reads everything through the `orca`, `gh` and
+`claude` command line tools, runs on your own machine, and has no npm dependencies.
 
-## Install
+![Orca Deck: a task workflow at the build step, pull requests waiting for review, running agents with their cost, and Jira tickets](docs/screenshots/overview.png)
 
-Needs the Orca app running, `gh auth login` done, and Claude Code.
+<sub>All screenshots show made-up sample data.</sub>
+
+## What you need
+
+| Tool | Needed for | Without it |
+| --- | --- | --- |
+| Node 20 or newer | Everything | Use the single executable (below), which needs no Node |
+| [GitHub CLI](https://cli.github.com), signed in (`gh auth login`) | The pull request panel, approving, updates | Nothing on the pull request panel loads |
+| [Orca](https://orca.dev) with its `orca` command | The Agents panel and everything that starts an agent: Review, Fix, Review a pull request, New task, Start workflow | Those panels and buttons show an error; pull requests and Jira still work |
+| [Claude Code](https://claude.com/claude-code) (`claude`) | The agents Orca starts for reviews, fixes and workflows | Orca can run other agents (Codex, Cursor, opencode), with fewer features (see Agent and model) |
+| `JIRA_API_TOKEN` (optional) | The Jira panel | The Jira panel stays empty |
+| Tailscale (optional) | Opening the dashboard on your phone | Use it on the computer only |
+
+`orca-deck doctor` checks all of these and says what is missing.
+
+## If you already use Orca
+
+1. Make sure the Orca app is running and its command line tool works: `orca status` should answer.
+   If the command is not found, turn on Orca's command line tool, or point `ORCA_BIN` at it (on macOS it is inside
+   the app, at `/Applications/Orca.app/Contents/Resources/bin/orca`).
+2. Sign in to GitHub: `gh auth login`.
+3. Install and start Orca Deck:
+
+   ```sh
+   npm install -g github:xfab-naim/orca-deck
+   orca-deck doctor          # checks orca, gh and claude
+   orca-deck start --open    # opens http://127.0.0.1:4517
+   ```
+
+4. Optional: `orca-deck autostart on` keeps it running across restarts (macOS), `orca-deck app` makes it a Mac app,
+   and `orca-deck phone` opens it on your phone.
+
+Reviews, fixes and workflows run inside your Orca projects. The pull request buttons look for a checkout of the
+pull request's repository among them, and the task workflow runs in the project you pick, so add the repositories
+you work on to Orca first.
+
+## If you do not have Orca
+
+Orca Deck still works as a pull request and Jira dashboard:
 
 ```sh
-npm install -g github:xfab-naim/orca-deck   # needs Node 20 or newer
-orca-deck doctor                            # checks orca, gh, claude
+gh auth login
+npm install -g github:xfab-naim/orca-deck
 orca-deck start --open
+```
+
+You get the pull request tabs (what needs your review, what changed since you reviewed, your own pull requests),
+**Approve**, **See changes** and **Discard**, and the Jira panel. The Agents panel says Orca is not installed, and
+the buttons that start an agent (Review, Fix, Review a pull request, New task, Start workflow) answer with the same
+message.
+
+To get the rest, install Orca from [orca.dev](https://orca.dev) (desktop app for macOS, Windows and Linux), open it,
+add your repositories as projects and make sure `orca status` answers in a terminal. Install
+[Claude Code](https://claude.com/claude-code) for the agents. Orca Deck picks Orca up on its next refresh; no
+restart is needed.
+
+## Jira setup
+
+Set `JIRA_API_TOKEN` in the shell that starts the dashboard (for the Mac app and autostart, in your shell profile),
+plus the site and login: either the `jira` CLI's config file, or `JIRA_SERVER` and `JIRA_LOGIN`. Details under
+Jira, further down.
+
+## From source, or as one executable
+
+```sh
+git clone https://github.com/xfab-naim/orca-deck
+cd orca-deck
+npm start              # runs in the foreground and opens the page; no npm install needed
+npm link               # optional: puts the orca-deck command on your PATH from this checkout
 ```
 
 Or build one executable that needs no Node on the machine that runs it:
 
 ```sh
-npm run build:binary      # writes dist/orca-deck
+npm run build:binary   # writes dist/orca-deck
 ```
 
 The build needs an official Node 25.5 or newer from nodejs.org; Homebrew's Node cannot write executables.
@@ -63,6 +128,8 @@ browser. To keep it in the Dock, right-click its icon, then Options, Keep in Doc
 
 ## Light and dark
 
+<img src="docs/screenshots/overview-light.png" alt="The dashboard in light mode" width="720">
+
 The page follows the system's light or dark look. The switch at the top right cycles System, Light and Dark;
 the choice is kept in that browser (or in the Mac app) and survives reloads.
 
@@ -72,6 +139,8 @@ Text selected anywhere on the page is copied to the clipboard at once, as in a t
 Text fields are left out, so selecting words in one to retype them does not replace what is on the clipboard.
 
 ## From your phone
+
+<img src="docs/screenshots/phone.png" alt="The dashboard on a phone" width="260">
 
 `orca-deck phone` gives the dashboard a private address that only your own devices can open:
 
@@ -97,6 +166,8 @@ npm test
 ```
 
 ## Pull requests
+
+![The pull request panel: two new review requests, one with a review agent at work, and one re-review](docs/screenshots/pull-requests.png)
 
 **Review a pull request** (top of the panel) reviews any open pull request, also one you were not asked to
 review: pick the Orca project, type the number, and the dialog shows its title and author before you start. It runs
@@ -145,7 +216,9 @@ The skill lives in `skills/fix-pr/SKILL.md`. The server copies it to `~/.claude/
 
 ## Task workflow
 
-**New task** runs one task through eight fixed steps in olyvr. Each step is a Claude Code session in Orca; the dashboard starts them, reads their results and passes work between them.
+![A workflow run drawn as a pipeline: understand and set up done, the builder at work, the bug-hunt loop still to come](docs/screenshots/workflow.png)
+
+**New task** runs one task through eight fixed steps in the Orca project you pick. Each step is a Claude Code session in Orca; the dashboard starts them, reads their results and passes work between them.
 
 1. **Understand.** An agent reads the code and asks questions. They pop up on this page; answer and it asks again or writes a spec.
 2. **Set up.** A new Orca worktree and branch from the latest `origin/main`, and a new Claude session in it.
@@ -213,6 +286,8 @@ Jira is read through its REST API. The site and login come from the `jira` CLI's
 
 ## Agents
 
+![The Agents panel: totals, the price of AI use per day, and one line per agent](docs/screenshots/agents.png)
+
 Totals first: how many agents are working and how many need you, the tokens they have used, and their memory and CPU.
 Then one line per working agent with its own tokens, memory and CPU; idle agents are folded away underneath. Click a name to open that agent in Orca.
 
@@ -267,7 +342,7 @@ skills/             Skills the agents use, copied to ~/.claude/skills at start:
 public/             The page: index.html, app.js, styles.css
 ```
 
-Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (`github.com/xfabric-sec/olyvr`), `MAX_AGENTS` (6) and `MAX_MEMORY_PERCENT` (75) when `orca-deck config` has not set them, `ORCA_BIN`, `GH_BIN`, `ORCA_DECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).
+Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (the project offered first when none was picked before, as `github.com/owner/name`), `MAX_AGENTS` (6) and `MAX_MEMORY_PERCENT` (75) when `orca-deck config` has not set them, `ORCA_BIN`, `GH_BIN`, `ORCA_DECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).
 
 ## Security
 

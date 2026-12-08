@@ -171,7 +171,7 @@ async function has(tool, args = ['--version']) {
 async function doctor() {
   const checks = [
     ['node 20 or newer', Number(process.versions.node.split('.')[0]) >= 20 ? `v${process.versions.node}` : null, 'Install Node 20 or newer.'],
-    ['orca', await has(process.env.ORCA_BIN || 'orca', ['status', '--json']).then((out) => out && 'found'), 'Install Orca and its command line tool; the dashboard reads everything through it.'],
+    ['orca', await has(process.env.ORCA_BIN || 'orca', ['status', '--json']).then((out) => out && 'found'), 'Install Orca from https://orca.dev and its orca command (or point ORCA_BIN at it). Without it the pull request and Jira panels still work; agents and workflows do not.'],
     ['gh, signed in', await has(process.env.GH_BIN || 'gh', ['auth', 'status']).then((out) => out && 'signed in'), 'Install GitHub CLI and run: gh auth login'],
     ['claude', await has('claude'), 'Install Claude Code; workflow agents are Claude sessions.'],
     ['Jira token (optional)', process.env.JIRA_API_TOKEN ? 'set' : null, 'Export JIRA_API_TOKEN to see your tickets.'],
