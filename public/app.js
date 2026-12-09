@@ -270,7 +270,7 @@ function renderLoop() {
   if (!set.enabled) {
     return setHtml($('#loopBar'), `<div class="rl-bar off">
       <span class="rl-state"><span class="dot"></span><b>Review loop</b> off</span>
-      <span class="dim">Reviews pull requests waiting on you, on a timer.</span>
+      <span class="dim">On a timer: reviews pull requests waiting on you, and fixes conflicts, CI and comments on yours.</span>
       <span class="rl-acts"><button class="btn" data-loop="settings">Set up</button></span>
     </div>`);
   }
@@ -280,10 +280,11 @@ function renderLoop() {
     `every <b>${set.intervalMinutes}m</b>`,
     `sessions <b>${loop.running}/${set.maxSessions}</b>`,
     `<b>${esc(agent)}</b> · ${esc(models)}`,
+    set.fixMine && !set.dryRun ? `fix mine: <b>${esc(set.fixKinds.join(', '))}</b>` : '',
     set.dryRun ? '<b class="warn">dry run</b>' : '',
     set.repos.length ? `${esc(set.repos.join(', '))}` : '',
   ].filter(Boolean);
-  const lastText = last ? `last pass ${ago(last.at)} ago: ${last.started.length ? `started ${plural(last.started.length, 'review')}` : esc(last.note || 'nothing started')}` : 'no pass yet';
+  const lastText = last ? `last pass ${ago(last.at)} ago: ${last.started.length ? `started ${plural(last.started.length, 'session')}` : esc(last.note || 'nothing started')}` : 'no pass yet';
   const passes = loop.passes.length
     ? `<details class="rl-log" data-keep="loop-log"${S.open.has('loop-log') ? ' open' : ''}><summary>${esc(lastText)}</summary><ol>${loop.passes.map(passLine).join('')}</ol></details>`
     : `<span class="dim rl-log">${lastText}</span>`;
@@ -296,9 +297,10 @@ function renderLoop() {
 }
 
 function passLine(pass) {
-  const started = pass.started.map((item) => `<li class="good">+ ${esc(item.key)}${item.model ? ` <span class="dim">(${esc(item.model)})</span>` : ''}</li>`).join('');
-  const left = pass.left.map((item) => `<li class="dim">− ${esc(item.key)}: ${esc(item.why)}</li>`).join('');
-  return `<li><span class="dim">${hhmm(pass.at)}</span> ${esc(pass.note || `started ${plural(pass.started.length, 'review')}`)}${started || left ? `<ul>${started}${left}</ul>` : ''}</li>`;
+  const what = (item) => (item.kind === 'fix' ? `fix${item.needs ? ` ${item.needs.join('+')}` : ''}` : 'review');
+  const started = pass.started.map((item) => `<li class="good">+ ${what(item)} ${esc(item.key)}${item.model ? ` <span class="dim">(${esc(item.model)})</span>` : ''}</li>`).join('');
+  const left = pass.left.map((item) => `<li class="dim">− ${item.kind ? `${item.kind} ` : ''}${esc(item.key)}: ${esc(item.why)}</li>`).join('');
+  return `<li><span class="dim">${hhmm(pass.at)}</span> ${esc(pass.note || `started ${plural(pass.started.length, 'session')}`)}${started || left ? `<ul>${started}${left}</ul>` : ''}</li>`;
 }
 
 /** Model choices for the loop's agent: tick any number; the loop takes them in turn. */
@@ -320,7 +322,7 @@ function openLoop() {
   dialog.className = 'wide';
   dialog.innerHTML = `<form data-form="review-loop" class="rl-form">
     <h2>Review loop</h2>
-    <p class="dim">Every few minutes, start a <code>/review-pr</code> agent for each pull request waiting on your review. A commit it has reviewed is not reviewed again until new commits arrive. Its reviews show on their pull requests like any other and close themselves once posted.</p>
+    <p class="dim">Every few minutes: a <code>/review-pr</code> agent for each pull request waiting on your review, and a <code>/fix-pr</code> agent for each of yours with conflicts, failing CI or unresolved comments. Nothing starts while a session is active in that pull request's worktree. The same commit is not reviewed twice, and the same problems are not fixed twice. Its sessions show on their pull requests like any other and close themselves when done.</p>
     <label class="rl-switch"><input type="checkbox" name="enabled"${set.enabled ? ' checked' : ''}><span></span> Loop on</label>
     <div class="rl-grid">
       <label>Sessions at once<input type="number" name="maxSessions" min="1" max="10" step="1" value="${set.maxSessions}" required>
@@ -330,11 +332,15 @@ function openLoop() {
       <datalist id="loopEvery">${[10, 15, 30, 60, 120, 240].map((minutes) => `<option value="${minutes}">`).join('')}</datalist>
     </div>
     <label>Agent<select name="loopAgent">${list.map((item) => `<option value="${esc(item.id)}"${item.id === agentId ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
-    <label>Models <span class="dim">· taken in turn, one per review; none ticked means the agent's default</span></label>
+    <label>Models <span class="dim">· taken in turn, one per session; none ticked means the agent's default</span></label>
     <div id="loopModels">${loopModels(agentId, set.models)}</div>
-    <label>Which pull requests</label>
+    <label>Pull requests to review</label>
     <div class="rl-chips">${Object.entries(LOOP_KINDS).map(([id, text]) => `<label class="rl-chip"><input type="checkbox" name="loopStatus" value="${id}"${set.statuses.includes(id) ? ' checked' : ''}> ${text}</label>`).join('')}
       <label class="rl-chip"><input type="checkbox" name="includeDrafts"${set.includeDrafts ? ' checked' : ''}> Drafts too</label></div>
+    <label>Your pull requests</label>
+    <div class="rl-chips"><label class="rl-chip"><input type="checkbox" name="fixMine"${set.fixMine ? ' checked' : ''}> Fix them</label>
+      ${Object.entries(FIX_WORDS).map(([id, text]) => `<label class="rl-chip"><input type="checkbox" name="fixKind" value="${id}"${set.fixKinds.includes(id) ? ' checked' : ''}> ${text}</label>`).join('')}</div>
+    <small class="dim">Each pull request is fixed at most 3 times by the loop until nothing is left to fix. Skipped on a dry run, since a fix pushes code.</small>
     <label>Only these repositories <span class="dim">· owner/repo, comma separated; empty means all</span>
       <input name="repos" value="${esc(set.repos.join(', '))}" placeholder="acme/shop-web, acme/api" autocomplete="off" spellcheck="false"></label>
     <label class="check"><input type="checkbox" name="dryRun"${set.dryRun ? ' checked' : ''}> Dry run: the agent shows its findings in its session and posts nothing</label>
@@ -359,6 +365,8 @@ function loopSettingsOf(form) {
     includeDrafts: form.includeDrafts.checked,
     repos: form.repos.value,
     dryRun: form.dryRun.checked,
+    fixMine: form.fixMine.checked,
+    fixKinds: ticked('fixKind'),
   };
 }
 
@@ -367,7 +375,7 @@ function loopPlan(form) {
   const set = loopSettingsOf(form);
   const first = set.models[0] ? ` --model ${set.models[0]}` : '';
   $('#loopPlan').innerHTML = set.enabled
-    ? `Every <b>${set.intervalMinutes || '?'} min</b>, up to <b>${set.maxSessions || '?'}</b> at once:<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} … /review-pr &lt;pr url&gt; --repo &lt;owner/repo&gt;${set.dryRun ? ' --dry-run' : ''}</code>`
+    ? `Every <b>${set.intervalMinutes || '?'} min</b>, up to <b>${set.maxSessions || '?'}</b> at once, when no session is active in the pull request's worktree:<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} … /review-pr &lt;pr url&gt; --repo &lt;owner/repo&gt;${set.dryRun ? ' --dry-run' : ''}</code>${set.fixMine && !set.dryRun && set.fixKinds.length ? `<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} --worktree &lt;your pr's branch&gt; … /fix-pr &lt;pr url&gt; ${set.fixKinds.map((kind) => `--${kind}`).join(' ')}</code>` : ''}`
     : 'The loop is off. Nothing starts on its own; the Review buttons still work.';
 }
 

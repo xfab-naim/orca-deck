@@ -207,18 +207,22 @@ how many of your own threads were addressed (`yours 3/5 addressed`, meaning reso
 
 ### Review loop
 
-Off by default. The bar above the pull request tabs switches it on: **Set up** (or **Settings**) opens its settings.
+Off by default. On a timer it reviews the pull requests waiting on you, and fixes your own pull requests (conflicts, failing CI, unresolved comments).
+The bar above the pull request tabs switches it on: **Set up** (or **Settings**) opens its settings.
 
 - **Sessions at once**: how many review agents the loop runs at the same time (1 to 10). The deck-wide agent limit and the memory guard still apply.
 - **Minutes between passes**: 5 to 1440. Switching the loop on, or changing this, runs a pass right away; **Run now** runs one at any time.
-- **Agent** and **Models**: tick any number of models and the loop takes them in turn, one per review. None ticked means the agent's own default. Model ids that are not listed can be typed in.
+- **Agent** and **Models**: tick any number of models and the loop takes them in turn, one per session. None ticked means the agent's own default. Model ids that are not listed can be typed in.
 - **Which pull requests**: new ones not reviewed by you, ones changed since your review, or both; drafts only when ticked; optionally only some repositories (`owner/repo`).
-- **Dry run**: the agents show their findings in their sessions and post nothing.
+- **Your pull requests**: **Fix them**, and which problems: resolve conflicts, make CI green, address comments. Each starts the same `/fix-pr` agent as the fix button, on the pull request's own branch.
+- **Dry run**: the review agents show their findings in their sessions and post nothing; fixes are skipped, since a fix pushes code.
 
 Each pass reads GitHub, then starts the same `/review-pr` agent as the Review button for each pull request that qualifies, the one waiting longest first.
-A commit the loop has reviewed is not reviewed again until new commits are pushed, and a pull request someone is already reviewing or fixing from here is skipped.
+Nothing starts on a pull request while a session is active in its worktree (a worktree linked to it or on its branch): an agent there that is working, waiting or blocked. An agent that finished and was left open does not count.
+A commit the loop has reviewed is not reviewed again until new commits are pushed. A fix is not started again for the same commit, problems and comment count, and the loop fixes one pull request at most 3 times until nothing is left to fix; after that it is left to you.
+A pull request someone is already reviewing or fixing from here is skipped.
 Discarded pull requests are never picked. The bar shows the next pass, the sessions in use, and a log of the last passes with what each one started or left and why.
-Its reviews show on their rows marked `loop` with the model, and close themselves once posted, like any other.
+Its sessions show on their rows marked `loop` with the model, and close themselves when done (a review once posted, a fix once nothing is left), like any other.
 The settings and the log are kept in `review-loop.json` in the data folder.
 
 ## Fixing your own pull requests

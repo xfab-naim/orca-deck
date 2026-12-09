@@ -278,25 +278,7 @@ const actions = {
   },
   'reviewLoop.runNow': () => reviewLoop.runNow(),
   /** Starts an agent on the pull request's own branch that runs /fix-pr for whatever is wrong with it. */
-  async 'pr.fix'({ key, runner }) {
-    need(!reviews.some((review) => review.key === key && review.status === 'running'), 'An agent is already working on this pull request');
-    const pr = need(findPr(key), 'Unknown pull request');
-    need(pr.role === 'author', 'Only your own pull requests can be fixed from here');
-    const needs = FIX_FLAGS.filter((flag) => pr.fix[flag]);
-    need(needs.length, 'Nothing to fix on this pull request');
-    needRoom();
-    installFixSkill();
-    const chosen = runnerFrom(runner, installedAgents);
-    const worktree = await workspaceFor(pr);
-    const startedAt = Date.now();
-    const result = await orca(launchArgs(chosen, worktree.selector, skillPrompt(chosen, 'fix-pr', `${pr.url} ${needs.map((flag) => `--${flag}`).join(' ')}`)));
-    if (result.outcome?.handle) {
-      reviews = reviews.filter((review) => review.key !== key);
-      reviews.push({ key, kind: 'fix', needs, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running' });
-      saveReviews();
-    }
-    return { ...result, worktree: worktree.name };
-  },
+  'pr.fix': ({ key, runner }) => startFix({ key, runner }),
 };
 
 const FIX_FLAGS = ['conflicts', 'comments', 'ci']; // the order /fix-pr works in
@@ -319,19 +301,65 @@ async function startReview({ key, dryRun, runner, loop = false }) {
   return result;
 }
 
+/**
+ * Starts an agent on the pull request's own branch that runs /fix-pr. `needs` limits what it fixes;
+ * `loop` marks one the review loop started.
+ */
+async function startFix({ key, runner, needs: only, loop = false }) {
+  need(!reviews.some((review) => review.key === key && review.status === 'running'), 'An agent is already working on this pull request');
+  const pr = need(findPr(key), 'Unknown pull request');
+  need(pr.role === 'author', 'Only your own pull requests can be fixed from here');
+  const needs = FIX_FLAGS.filter((flag) => pr.fix[flag] && (!only || only.includes(flag)));
+  need(needs.length, 'Nothing to fix on this pull request');
+  needRoom();
+  installFixSkill();
+  const chosen = runnerFrom(runner, installedAgents);
+  const worktree = await workspaceFor(pr);
+  const startedAt = Date.now();
+  const result = await orca(launchArgs(chosen, worktree.selector, skillPrompt(chosen, 'fix-pr', `${pr.url} ${needs.map((flag) => `--${flag}`).join(' ')}`)));
+  if (result.outcome?.handle) {
+    reviews = reviews.filter((review) => review.key !== key);
+    reviews.push({ key, kind: 'fix', needs, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
+    saveReviews();
+  }
+  return { ...result, worktree: worktree.name };
+}
+
+/** Orca worktrees that hold a pull request: linked to it, or on its branch in its repository. */
+function worktreesOf(pr) {
+  const repoIds = new Set(slices.orca.repos.filter((repo) => repo.remote === `github.com/${pr.repo}`).map((repo) => repo.id));
+  return slices.orca.worktrees.filter((worktree) => repoIds.has(worktree.repoId) && (worktree.pr?.number === pr.number || (pr.branch && worktree.branch === pr.branch)));
+}
+
+/**
+ * Why a session counts as active in a pull request's worktree, or null. Active means an agent
+ * there is working, waiting on someone or blocked; a finished agent left open does not count.
+ */
+function activeSessionOn(pr) {
+  const ids = new Set(worktreesOf(pr).map((worktree) => worktree.id));
+  if (!ids.size) return null;
+  const busy = slices.orca.agents.find((agent) => ids.has(agent.worktreeId) && !agent.isSubagent && (agent.state !== 'done' || agent.wait));
+  if (!busy) return null;
+  const where = slices.orca.worktrees.find((worktree) => worktree.id === busy.worktreeId)?.name || 'its worktree';
+  return `a session is active in ${where} (${busy.state === 'working' ? 'working' : 'waiting'})`;
+}
+
 // The review loop: off until switched on from the page. Its reviews are ordinary reviews,
 // so they show on their pull requests, close themselves, and count toward every limit.
 const reviewLoop = new ReviewLoop(join(HOME, 'review-loop.json'), {
   async pullRequests() {
-    await refresh('github');
+    // Orca too: whether a worktree has an active session must be known now, not guessed.
+    await Promise.all([refresh('github'), refresh('orca')]);
     if (!slices.github.ok) throw new Error(slices.github.error || 'GitHub could not be read');
+    if (!slices.orca.ok) throw new Error(slices.orca.error || 'Orca could not be read, so active sessions are unknown');
     return { prs: slices.github.prs, discarded };
   },
   running() {
     const busy = reviews.filter((review) => review.status === 'running');
     return { keys: new Set(busy.map((review) => review.key)), mine: busy.filter((review) => review.loop).length };
   },
-  start: (choice) => startReview({ ...choice, loop: true }),
+  start: ({ kind, ...choice }) => (kind === 'fix' ? startFix({ ...choice, loop: true }) : startReview({ ...choice, loop: true })),
+  activeOn: activeSessionOn,
 });
 
 /** Copies this project's fix-pr skill into ~/.claude/skills, where Claude Code loads it in any checkout. */
