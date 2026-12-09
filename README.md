@@ -218,6 +218,9 @@ The bar above the pull request tabs switches it on: **Set up** (or **Settings**)
 - **Your pull requests**: **Fix them**, and which problems: resolve conflicts, make CI green, address comments. Each job starts the same `/fix-pr` agent as the fix button, on the pull request's own branch.
 - **Dry run**: the review agents show their findings in their sessions and post nothing; fixes are skipped, since a fix pushes code.
 
+- **By hand:** while the loop is on, **Review**, **Re-review**, **Review a pull request** and the fix button do not start an agent at once: the job joins the queue ahead of the loop's own jobs (behind others you asked for), keeps the agent, model and dry run you chose, and the button shows `Queued #n`. It replaces the loop's job for the same pull request, and a pass never moves it. With the loop off they start at once, as before.
+- **Pool size counts everything:** every review and fix agent started from here is in the pool, the loop's and the ones you asked for.
+
 Before a job starts it is checked again against the pull request as last read, and dropped if it no longer applies.
 A commit the loop has reviewed is not reviewed again until new commits are pushed. A fix is not started again for the same commit, problems and comment count, and the loop fixes one pull request at most 3 times until nothing is left to fix; after that it is left to you.
 The bar shows the pool's slots, the queue in order with why each job waits, and an activity log (passes, starts, drops, errors). **✕** takes a job out of the queue; it comes back only when its pull request changes.

@@ -181,6 +181,11 @@ function reviewBox(pr) {
   </div>`;
 }
 const reviewRunning = (pr) => S.reviews.some((review) => review.key === pr.key && review.status === 'running');
+/** Its place in the review loop's queue, from 1, or 0. */
+const queuedAt = (pr, kind) => (S.loop?.queue || []).findIndex((job) => job.key === pr.key && job.kind === kind) + 1;
+const loopOn = () => !!S.loop?.settings.enabled;
+/** In a review or fix dialog while the loop is on: this joins the queue instead of starting at once. */
+const queueNote = () => (loopOn() ? `<p class="plan dim">The review loop is on, so this joins its queue ahead of the loop's own jobs (behind ${plural(S.loop.queue.filter((job) => job.manual).length, 'other job')} you asked for). The pool has ${S.loop.running} of ${S.loop.settings.maxSessions} slots busy and starts it as soon as one is free and no session is active in the pull request's worktree.</p>` : '');
 
 function prItem(pr) {
   const key = `pr:${pr.key}`;
@@ -190,11 +195,11 @@ function prItem(pr) {
     : reviewer
     ? `<button class="btn quiet" data-discard="${esc(pr.key)}" title="Hide this pull request. You can restore it from the Discarded tab.">Discard</button>
        ${pr.myReview ? `<a class="btn" href="${esc(pr.sinceUrl)}" target="_blank" rel="noopener">See changes</a>` : ''}
-       <button class="btn" data-review="${esc(pr.key)}"${reviewRunning(pr) ? ' disabled' : ''}>${reviewRunning(pr) ? 'Reviewing…' : pr.myReview ? 'Re-review' : 'Review'}</button>
+       <button class="btn" data-review="${esc(pr.key)}"${reviewRunning(pr) || queuedAt(pr, 'review') ? ' disabled' : ''}>${reviewRunning(pr) ? 'Reviewing…' : queuedAt(pr, 'review') ? `Queued #${queuedAt(pr, 'review')}` : pr.myReview ? 'Re-review' : 'Review'}</button>
        ${pr.approvedByMe ? '' : `<button class="btn primary" data-approve="${esc(pr.key)}">Approve</button>`}`
     : `<button class="btn quiet" data-discard="${esc(pr.key)}" title="Hide this pull request. You can restore it from the Discarded tab.">Discard</button>
        <a class="btn" href="${esc(pr.url)}" target="_blank" rel="noopener">Open</a>
-       ${fixLabel(pr) ? `<button class="btn primary" data-fix="${esc(pr.key)}"${reviewRunning(pr) ? ' disabled' : ''}>${reviewRunning(pr) ? 'Fixing…' : esc(fixLabel(pr))}</button>` : ''}`;
+       ${fixLabel(pr) ? `<button class="btn primary" data-fix="${esc(pr.key)}"${reviewRunning(pr) || queuedAt(pr, 'fix') ? ' disabled' : ''}>${reviewRunning(pr) ? 'Fixing…' : queuedAt(pr, 'fix') ? `Queued #${queuedAt(pr, 'fix')}` : esc(fixLabel(pr))}</button>` : ''}`;
   return `<div class="item">
     <div class="item-row" data-toggle="${esc(key)}" tabindex="0" role="button" aria-expanded="${S.open.has(key)}">
       <span class="dot ${PR_DOT[pr.status] || ''}"></span>
@@ -289,7 +294,7 @@ function renderLoop() {
   const queue = loop.queue.length
     ? `<ol class="rl-queue">${loop.queue
         .map((job, index) => `<li><span class="rl-pos">${index + 1}</span><div class="rl-job"><div class="rl-line"><span class="rl-kind rl-${job.kind}">${job.kind === 'fix' ? `fix ${esc((job.needs || []).join('+'))}` : 'review'}</span>
-          <a href="${esc(job.url)}" target="_blank" rel="noopener">${esc(job.key)}</a> <span class="rl-title">${esc(job.title)}</span></div>
+          <a href="${esc(job.url)}" target="_blank" rel="noopener">${esc(job.key)}</a>${job.manual ? ` <span class="tag info" title="You asked for it; it goes ahead of the loop's own jobs">you${job.model ? ` · ${esc(job.model)}` : ''}${job.dryRun ? ' · dry run' : ''}</span>` : ''} <span class="rl-title">${esc(job.title)}</span></div>
           <div class="rl-wait${job.hold ? ' held' : ''}">${job.hold ? `waits: ${esc(job.hold)}` : full ? 'next free slot' : 'starting'} · queued ${ago(job.queuedAt)} ago</div></div>
           <button class="btn quiet" data-loop-drop="${esc(job.key)}" data-kind="${job.kind}" title="Take it out of the queue. It comes back only when the pull request changes.">✕</button></li>`)
         .join('')}</ol>`
@@ -1062,7 +1067,7 @@ function openFix(pr) {
       <ul>${flags.map((flag) => `<li>${esc(detail[flag])}</li>`).join('')}</ul>
       It does not merge or mark the pull request ready. The session closes itself when nothing is left to fix.</div>
     ${runnerFields('this fix')}
-    <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Start</button></div>
+    ${queueNote()}<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${loopOn() ? 'Add to queue' : 'Start'}</button></div>
   </form>`;
   dialog.showModal();
 }
@@ -1074,7 +1079,7 @@ async function openReview(pr) {
     <p class="plan" id="reviewPlan">Finding the skill…</p>
     ${runnerFields('this review')}
     <label class="check"><input type="checkbox" name="dryRun"> Dry run: show the findings, post nothing</label>
-    <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" disabled>Start review</button></div>
+    ${queueNote()}<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" disabled>${loopOn() ? 'Add to queue' : 'Start review'}</button></div>
   </form>`;
   dialog.showModal();
   await showReviewPlan();
@@ -1095,7 +1100,7 @@ function openReviewAny() {
     <p class="plan dim" id="reviewPlan">Type the pull request number.</p>
     ${runnerFields('this review')}
     <label class="check"><input type="checkbox" name="dryRun"> Dry run: show the findings, post nothing</label>
-    <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" disabled>Start review</button></div>
+    ${queueNote()}<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" disabled>${loopOn() ? 'Add to queue' : 'Start review'}</button></div>
   </form>`;
   dialog.showModal();
   dialog.querySelector('[name="reviewNumber"]').focus();
@@ -1302,7 +1307,9 @@ document.addEventListener('submit', async (event) => {
       scrollTo({ top: 0, behavior: 'smooth' });
     }
   } else if (form.dataset.form === 'fix') {
-    if (await act('pr.fix', { key: form.dataset.key, runner: runnerOf(form) }, 'Started. Progress shows on the pull request.')) {
+    const result = await act('pr.fix', { key: form.dataset.key, runner: runnerOf(form) });
+    if (result) {
+      toast(result.queued ? `Queued #${result.queued}. The pool starts it when a slot is free.` : 'Started. Progress shows on the pull request.');
       dialog.close();
       readLive();
       refresh('agents');
@@ -1312,10 +1319,14 @@ document.addEventListener('submit', async (event) => {
       dialog.close();
       refresh('prs');
     }
-  } else if (await act('pr.review', { key: form.dataset.key, dryRun: form.dryRun.checked, runner: runnerOf(form) }, 'Review started. The agent appears under Agents.')) {
-    dialog.close();
-    readLive();
-    refresh('agents');
+  } else if (form.dataset.form === 'review') {
+    const result = await act('pr.review', { key: form.dataset.key, dryRun: form.dryRun.checked, runner: runnerOf(form) });
+    if (result) {
+      toast(result.queued ? `Queued #${result.queued}. The pool starts it when a slot is free.` : 'Review started. The agent appears under Agents.');
+      dialog.close();
+      readLive();
+      refresh('agents');
+    }
   }
   submit.disabled = false;
 });

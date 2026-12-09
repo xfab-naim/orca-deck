@@ -169,3 +169,25 @@ test('a pass starts fixes with their problems and counts the tries', async () =>
   assert.deepEqual(state.started.map((item) => [item.kind, item.key, item.needs]), [['fix', 'acme/web#1', ['comments', 'ci']]]);
   assert.equal(loop.tries['acme/web#1'], 1);
 });
+
+test('a review you ask for joins the queue ahead of the loop jobs and keeps your choices', async () => {
+  const { loop, state } = pool([pr(1), pr(2), pr(3, { role: 'other' })]);
+  state.busy = 2;
+  loop.configure({ enabled: true, maxSessions: 2, models: ['sonnet'] });
+  await loop.tick();
+  assert.deepEqual(loop.queue.map((job) => job.key), ['acme/web#1', 'acme/web#2']);
+  assert.equal(loop.enqueue({ kind: 'review', pr: pr(3), runner: { agent: 'claude', model: 'fable' }, dryRun: true }), 1);
+  assert.equal(loop.enqueue({ kind: 'review', pr: pr(2), runner: { agent: 'claude', model: null } }), 2, 'replaces the loop job for #2, behind your first one');
+  assert.deepEqual(loop.queue.map((job) => [job.key, !!job.manual]), [['acme/web#3', true], ['acme/web#2', true], ['acme/web#1', false]]);
+  assert.throws(() => loop.enqueue({ kind: 'review', pr: pr(3), runner: {} }), /already in the queue/);
+
+  loop.runNow();
+  await loop.tick();
+  assert.deepEqual(loop.queue.map((job) => job.key), ['acme/web#3', 'acme/web#2', 'acme/web#1'], 'a pass keeps your jobs at the front');
+  assert.equal(state.started.length, 0, 'nothing starts while the pool is full');
+
+  state.busy = 1;
+  await loop.tick();
+  assert.deepEqual(state.started.map((item) => [item.key, item.runner.model, item.dryRun, item.manual]), [['acme/web#3', 'fable', true, true]]);
+  assert.equal(loop.seen['review:acme/web#3'], 'sha3', 'the loop does not review the same commit again');
+});

@@ -271,7 +271,14 @@ const actions = {
     return saveDiscarded();
   },
   /** Starts an Orca agent that runs the /review-pr skill on the pull request. */
-  'pr.review': ({ key, dryRun, runner }) => startReview({ key, dryRun, runner }),
+  // While the review loop is on, a review or fix asked for here joins its queue, at the front.
+  async 'pr.review'({ key, dryRun, runner }) {
+    if (!reviewLoop.settings.enabled) return startReview({ key, dryRun, runner });
+    need(!reviews.some((review) => review.key === key && review.status === 'running'), 'A review of this pull request is already running');
+    const pr = await prFor(key);
+    reviewPlan(pr, !!dryRun); // refuses now, not later, when no workspace has the skill
+    return { queued: reviewLoop.enqueue({ kind: 'review', pr, runner: runnerFrom(runner, installedAgents), dryRun }) };
+  },
   'reviewLoop.save'({ settings = {} }) {
     if (settings.agent) runnerFrom({ agent: settings.agent }, installedAgents);
     return reviewLoop.configure(settings);
@@ -279,7 +286,15 @@ const actions = {
   'reviewLoop.runNow': () => reviewLoop.runNow(),
   'reviewLoop.drop': (body) => reviewLoop.drop(body),
   /** Starts an agent on the pull request's own branch that runs /fix-pr for whatever is wrong with it. */
-  'pr.fix': ({ key, runner }) => startFix({ key, runner }),
+  'pr.fix'({ key, runner }) {
+    if (!reviewLoop.settings.enabled) return startFix({ key, runner });
+    need(!reviews.some((review) => review.key === key && review.status === 'running'), 'An agent is already working on this pull request');
+    const pr = need(findPr(key), 'Unknown pull request');
+    need(pr.role === 'author', 'Only your own pull requests can be fixed from here');
+    const needs = FIX_FLAGS.filter((flag) => pr.fix[flag]);
+    need(needs.length, 'Nothing to fix on this pull request');
+    return { queued: reviewLoop.enqueue({ kind: 'fix', pr, needs, runner: runnerFrom(runner, installedAgents) }) };
+  },
 };
 
 const FIX_FLAGS = ['conflicts', 'comments', 'ci']; // the order /fix-pr works in
@@ -357,9 +372,10 @@ const reviewLoop = new ReviewLoop(join(HOME, 'review-loop.json'), {
   },
   running() {
     const busy = reviews.filter((review) => review.status === 'running');
-    return { keys: new Set(busy.map((review) => review.key)), mine: busy.filter((review) => review.loop).length };
+    // Every review and fix agent started from here is in the pool, the loop's and the ones asked for by hand.
+    return { keys: new Set(busy.map((review) => review.key)), mine: busy.length };
   },
-  start: ({ kind, ...choice }) => (kind === 'fix' ? startFix({ ...choice, loop: true }) : startReview({ ...choice, loop: true })),
+  start: ({ kind, manual, ...choice }) => (kind === 'fix' ? startFix({ ...choice, loop: !manual }) : startReview({ ...choice, loop: !manual })),
   activeOn: activeSessionOn,
   lookup: (key) => findPr(key) || null,
   discarded: () => discarded,
