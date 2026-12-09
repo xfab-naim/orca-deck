@@ -277,6 +277,7 @@ const actions = {
     return reviewLoop.configure(settings);
   },
   'reviewLoop.runNow': () => reviewLoop.runNow(),
+  'reviewLoop.drop': (body) => reviewLoop.drop(body),
   /** Starts an agent on the pull request's own branch that runs /fix-pr for whatever is wrong with it. */
   'pr.fix': ({ key, runner }) => startFix({ key, runner }),
 };
@@ -360,6 +361,8 @@ const reviewLoop = new ReviewLoop(join(HOME, 'review-loop.json'), {
   },
   start: ({ kind, ...choice }) => (kind === 'fix' ? startFix({ ...choice, loop: true }) : startReview({ ...choice, loop: true })),
   activeOn: activeSessionOn,
+  lookup: (key) => findPr(key) || null,
+  discarded: () => discarded,
 });
 
 /** Copies this project's fix-pr skill into ~/.claude/skills, where Claude Code loads it in any checkout. */

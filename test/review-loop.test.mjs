@@ -36,47 +36,89 @@ test('a pass picks only what still needs this loop, oldest first', () => {
     pr(8),
   ];
   const { jobs, left } = pickJobs(prs, { settings, seen: { 'review:acme/web#6': 'sha6', 'review:acme/web#7': 'old' }, running: new Set(['acme/web#8']) });
-  assert.deepEqual(jobs.map((job) => job.pr.number), [1, 3, 7]);
+  assert.deepEqual(jobs.map((job) => [job.pr.number, job.hold]), [[1, null], [3, null], [7, null], [8, 'an agent from here is already on it']]);
   assert.deepEqual(Object.fromEntries(left.map((item) => [item.key, item.why])), {
     'acme/web#2': 'draft',
     'acme/web#6': 'this commit was already reviewed by the loop',
-    'acme/web#8': 'an agent from here is already on it',
   });
 });
 
-test('a pass starts no more than the free sessions, takes models in turn, and never repeats a commit', async () => {
-  let busy = 1;
-  const started = [];
+/** A loop over fixed pull requests, with a pool whose busy count the test sets. */
+function pool(prs, extra = {}) {
+  const state = { busy: 0, started: [], active: new Set(), prs };
   const loop = new ReviewLoop(file(), {
-    pullRequests: async () => ({ prs: [pr(1), pr(2), pr(3)], discarded: new Set() }),
-    running: () => ({ keys: new Set(), mine: busy }),
-    start: async (choice) => started.push(choice),
+    pullRequests: async () => ({ prs: state.prs, discarded: new Set() }),
+    lookup: (key) => state.prs.find((item) => item.key === key) || null,
+    running: () => ({ keys: new Set(), mine: state.busy }),
+    activeOn: (item) => (state.active.has(item.number) ? `a session is active in wt-${item.number} (working)` : null),
+    start: async (choice) => {
+      state.started.push(choice);
+      state.busy += 1;
+    },
+    ...extra,
   });
-  loop.configure({ enabled: true, maxSessions: 3, models: ['opus', 'sonnet'] });
-  assert.ok(loop.nextAt <= Date.now(), 'switching on runs a pass now');
+  return { loop, state };
+}
+
+test('the pool runs at most its size and starts the next queued job as soon as a slot frees', async () => {
+  const { loop, state } = pool([pr(1), pr(2), pr(3), pr(4), pr(5)]);
+  loop.configure({ enabled: true, maxSessions: 4, models: ['opus', 'sonnet'] });
   await loop.tick();
-  assert.deepEqual(started.map((item) => [item.key, item.runner.model]), [['acme/web#1', 'opus'], ['acme/web#2', 'sonnet']]);
-  assert.match(loop.passes[0].left[0].why, /no free session/);
+  assert.deepEqual(state.started.map((item) => [item.key, item.runner.model]), [['acme/web#1', 'opus'], ['acme/web#2', 'sonnet'], ['acme/web#3', 'opus'], ['acme/web#4', 'sonnet']]);
+  assert.deepEqual(loop.queue.map((job) => job.key), ['acme/web#5']);
   assert.ok(loop.nextAt > Date.now() + 29 * 60_000, 'the next pass is one interval away');
 
-  busy = 0;
-  loop.runNow();
   await loop.tick();
-  assert.deepEqual(started.slice(2).map((item) => [item.key, item.runner.model]), [['acme/web#3', 'opus']]);
+  assert.equal(state.started.length, 4, 'nothing more while the pool is full');
+  state.busy = 3; // one agent finished
+  await loop.tick();
+  assert.deepEqual(state.started.map((item) => item.key).slice(4), ['acme/web#5'], 'started without waiting for the next pass');
+  assert.equal(loop.queue.length, 0);
 });
 
-test('the deck-wide limit stops a pass without marking the pull request reviewed', async () => {
-  const loop = new ReviewLoop(file(), {
-    pullRequests: async () => ({ prs: [pr(1), pr(2)], discarded: new Set() }),
-    running: () => ({ keys: new Set(), mine: 0 }),
-    start: async () => {
-      throw new Error('6 agents started from here are already at work, and the limit is 6.');
+test('a job waits while a session is active in its worktree, and the ones behind it go first', async () => {
+  const { loop, state } = pool([pr(1), pr(2)]);
+  state.active.add(1);
+  loop.configure({ enabled: true, maxSessions: 4 });
+  await loop.tick();
+  assert.deepEqual(state.started.map((item) => item.key), ['acme/web#2']);
+  assert.deepEqual(loop.status().queue.map((job) => [job.key, job.hold]), [['acme/web#1', 'a session is active in wt-1 (working)']]);
+  state.active.clear();
+  await loop.tick();
+  assert.deepEqual(state.started.map((item) => item.key), ['acme/web#2', 'acme/web#1']);
+});
+
+test('the deck-wide limit keeps the job queued without marking it done', async () => {
+  let refuse = true;
+  const { loop, state } = pool([pr(1)], {
+    start: async (choice) => {
+      if (refuse) throw new Error('6 agents started from here are already at work, and the limit is 6.');
+      state.started.push(choice);
     },
   });
   loop.configure({ enabled: true });
   await loop.tick();
-  assert.equal(loop.seen['acme/web#1'], undefined);
-  assert.match(loop.passes[0].note, /deck-wide limit/);
+  assert.equal(loop.seen['review:acme/web#1'], undefined);
+  assert.match(loop.queue[0].hold, /limit is 6/);
+  refuse = false;
+  await loop.tick();
+  assert.equal(state.started.length, 1);
+});
+
+test('a queued job that no longer applies is dropped, and one you drop is not queued again', async () => {
+  const { loop, state } = pool([pr(1), pr(2)]);
+  state.busy = 2;
+  loop.configure({ enabled: true, maxSessions: 2 });
+  await loop.tick();
+  assert.equal(loop.queue.length, 2);
+  state.prs = [pr(1, { status: 'approved' }), pr(2)];
+  await loop.tick();
+  assert.deepEqual(loop.queue.map((job) => job.key), ['acme/web#2']);
+  loop.drop({ key: 'acme/web#2', kind: 'review' });
+  loop.runNow();
+  await loop.tick();
+  assert.equal(loop.queue.length, 0);
+  assert.match(loop.log[0].left[0].why, /already reviewed/);
 });
 
 test('switching off clears the timer and keeps the choice on disk', () => {
@@ -102,12 +144,12 @@ test('your own pull requests get a fix for only the chosen problems', () => {
   assert.throws(() => cleanSettings({ fixMine: true, fixKinds: [] }), /at least one thing to fix/);
 });
 
-test('nothing starts while a session is active in the pull request worktree', () => {
+test('a job for a pull request whose worktree has an active session is held, not left out', () => {
   const settings = cleanSettings({});
   const activeOn = (item) => (item.number === 1 ? 'a session is active in fix-1 (working)' : null);
   const { jobs, left } = pickJobs([mine(1, { ci: true }), pr(2)], { settings, activeOn });
-  assert.deepEqual(jobs.map((job) => job.pr.number), [2]);
-  assert.deepEqual(left, [{ key: 'acme/web#1', kind: 'fix', why: 'a session is active in fix-1 (working)' }]);
+  assert.deepEqual(jobs.map((job) => [job.kind, job.pr.number, job.hold]), [['fix', 1, 'a session is active in fix-1 (working)'], ['review', 2, null]]);
+  assert.deepEqual(left, []);
 });
 
 test('a fix is not repeated for the same problems, is capped, and skipped on a dry run', () => {
@@ -121,14 +163,9 @@ test('a fix is not repeated for the same problems, is capped, and skipped on a d
 });
 
 test('a pass starts fixes with their problems and counts the tries', async () => {
-  const started = [];
-  const loop = new ReviewLoop(file(), {
-    pullRequests: async () => ({ prs: [mine(1, { ci: true, comments: 1 })], discarded: new Set() }),
-    running: () => ({ keys: new Set(), mine: 0 }),
-    start: async (choice) => started.push(choice),
-  });
+  const { loop, state } = pool([mine(1, { ci: true, comments: 1 })]);
   loop.configure({ enabled: true });
   await loop.tick();
-  assert.deepEqual(started.map((item) => [item.kind, item.key, item.needs]), [['fix', 'acme/web#1', ['comments', 'ci']]]);
+  assert.deepEqual(state.started.map((item) => [item.kind, item.key, item.needs]), [['fix', 'acme/web#1', ['comments', 'ci']]]);
   assert.equal(loop.tries['acme/web#1'], 1);
 });

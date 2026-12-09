@@ -207,23 +207,22 @@ how many of your own threads were addressed (`yours 3/5 addressed`, meaning reso
 
 ### Review loop
 
-Off by default. On a timer it reviews the pull requests waiting on you, and fixes your own pull requests (conflicts, failing CI, unresolved comments).
+A queue and a pool of agents, off by default. It reviews the pull requests waiting on you, and fixes your own pull requests (conflicts, failing CI, unresolved comments).
 The bar above the pull request tabs switches it on: **Set up** (or **Settings**) opens its settings.
 
-- **Sessions at once**: how many review agents the loop runs at the same time (1 to 10). The deck-wide agent limit and the memory guard still apply.
-- **Minutes between passes**: 5 to 1440. Switching the loop on, or changing this, runs a pass right away; **Run now** runs one at any time.
-- **Agent** and **Models**: tick any number of models and the loop takes them in turn, one per session. None ticked means the agent's own default. Model ids that are not listed can be typed in.
-- **Which pull requests**: new ones not reviewed by you, ones changed since your review, or both; drafts only when ticked; optionally only some repositories (`owner/repo`).
-- **Your pull requests**: **Fix them**, and which problems: resolve conflicts, make CI green, address comments. Each starts the same `/fix-pr` agent as the fix button, on the pull request's own branch.
+- **Pass:** every **Minutes between passes** (5 to 1440), the loop reads GitHub and Orca and adds a job to the back of the queue for each pull request that qualifies, the one waiting longest first. Jobs already queued keep their place; jobs that no longer apply leave the queue. Switching the loop on, changing the interval, or **Run pass now** runs a pass right away.
+- **Pool:** **Sessions at once** (1 to 10) is the pool size. The pool runs at most that many of its agents and, every few seconds, starts the next queued job as soon as one of them is done, without waiting for the next pass. With 4, four jobs run and the rest wait their turn. The deck-wide agent limit and the memory guard still apply; a job they hold back keeps its place.
+- **Active sessions:** a job waits in the queue while a session is active in its pull request's worktree (a worktree linked to it or on its branch): an agent there that is working, waiting or blocked. An agent that finished and was left open does not count. Jobs behind it are not held up.
+- **Agent** and **Models**: tick any number of models and the pool takes them in turn, one per session. None ticked means the agent's own default. Model ids that are not listed can be typed in.
+- **Pull requests to review**: new ones not reviewed by you, ones changed since your review, or both; drafts only when ticked; optionally only some repositories (`owner/repo`). Each job starts the same `/review-pr` agent as the Review button.
+- **Your pull requests**: **Fix them**, and which problems: resolve conflicts, make CI green, address comments. Each job starts the same `/fix-pr` agent as the fix button, on the pull request's own branch.
 - **Dry run**: the review agents show their findings in their sessions and post nothing; fixes are skipped, since a fix pushes code.
 
-Each pass reads GitHub, then starts the same `/review-pr` agent as the Review button for each pull request that qualifies, the one waiting longest first.
-Nothing starts on a pull request while a session is active in its worktree (a worktree linked to it or on its branch): an agent there that is working, waiting or blocked. An agent that finished and was left open does not count.
+Before a job starts it is checked again against the pull request as last read, and dropped if it no longer applies.
 A commit the loop has reviewed is not reviewed again until new commits are pushed. A fix is not started again for the same commit, problems and comment count, and the loop fixes one pull request at most 3 times until nothing is left to fix; after that it is left to you.
-A pull request someone is already reviewing or fixing from here is skipped.
-Discarded pull requests are never picked. The bar shows the next pass, the sessions in use, and a log of the last passes with what each one started or left and why.
-Its sessions show on their rows marked `loop` with the model, and close themselves when done (a review once posted, a fix once nothing is left), like any other.
-The settings and the log are kept in `review-loop.json` in the data folder.
+The bar shows the pool's slots, the queue in order with why each job waits, and an activity log (passes, starts, drops, errors). **✕** takes a job out of the queue; it comes back only when its pull request changes.
+The loop's sessions show on their rows marked `loop` with the model, and close themselves when done (a review once posted, a fix once nothing is left), like any other.
+The settings, the queue and the log are kept in `review-loop.json` in the data folder.
 
 ## Fixing your own pull requests
 
@@ -354,7 +353,7 @@ lib/stats.mjs       Tokens, memory and CPU per agent
 lib/jira.mjs        Jira tickets assigned to you
 lib/models.mjs      Model names to suggest for each agent
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
-lib/review-loop.mjs The review loop: which pull requests a pass picks, and its timer
+lib/review-loop.mjs The review loop: the queue, the agent pool and the pass timer
 lib/exec.mjs        Runs a command without a shell
 skills/             Skills the agents use, copied to ~/.claude/skills at start:
   fix-pr/             /fix-pr: conflicts, CI, review comments (kept up to date)

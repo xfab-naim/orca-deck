@@ -506,3 +506,17 @@ dialog label.rl-switch { display: inline-flex; align-items: center; gap: 10px; m
   .rl-grid { grid-template-columns: 1fr; }
   .rl-acts { margin-left: 0; }
 }
+.rl-slots { display: inline-flex; gap: 3px; }
+.rl-slots i { width: 9px; height: 9px; border: 1px solid var(--btn-line); background: none; }
+.rl-slots i.busy { background: var(--working); border-color: var(--working); }
+.rl-queue { flex-basis: 100%; margin: 2px 0 0; padding: 0; list-style: none; border-top: 1px dashed var(--line); }
+.rl-queue li { display: grid; grid-template-columns: 1.5em minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); }
+.rl-queue .btn { padding: 0 6px; }
+.rl-pos { color: var(--dim); }
+.rl-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.rl-kind.rl-review { color: var(--working); } .rl-kind.rl-fix { color: var(--warn); }
+.rl-title { min-width: 0; max-width: 100%; color: var(--text); font-family: var(--sans); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-wait { color: var(--dim); }
+.rl-wait.held { color: var(--attn); }
+.rl-empty { flex-basis: 100%; margin: 0; }
+.rl-log li.bad { color: var(--bad); }

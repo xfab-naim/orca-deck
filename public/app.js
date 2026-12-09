@@ -266,41 +266,57 @@ function renderLoop() {
   const loop = S.loop;
   if (!loop) return setHtml($('#loopBar'), '');
   const set = loop.settings;
-  const last = loop.passes[0];
   if (!set.enabled) {
     return setHtml($('#loopBar'), `<div class="rl-bar off">
       <span class="rl-state"><span class="dot"></span><b>Review loop</b> off</span>
-      <span class="dim">On a timer: reviews pull requests waiting on you, and fixes conflicts, CI and comments on yours.</span>
+      <span class="dim">A queue and a pool of agents: reviews pull requests waiting on you, and fixes conflicts, CI and comments on yours.</span>
       <span class="rl-acts"><button class="btn" data-loop="settings">Set up</button></span>
     </div>`);
   }
   const agent = harnessList().find((item) => item.id === set.agent)?.name || set.agent || 'default agent';
   const models = set.models.length ? set.models.join(', ') : 'default model';
   const facts = [
-    `every <b>${set.intervalMinutes}m</b>`,
-    `sessions <b>${loop.running}/${set.maxSessions}</b>`,
+    `pool <b>${loop.running}/${set.maxSessions}</b> busy`,
+    `queue <b>${loop.queue.length}</b>`,
+    `pass every <b>${set.intervalMinutes}m</b>`,
     `<b>${esc(agent)}</b> · ${esc(models)}`,
     set.fixMine && !set.dryRun ? `fix mine: <b>${esc(set.fixKinds.join(', '))}</b>` : '',
     set.dryRun ? '<b class="warn">dry run</b>' : '',
     set.repos.length ? `${esc(set.repos.join(', '))}` : '',
   ].filter(Boolean);
-  const lastText = last ? `last pass ${ago(last.at)} ago: ${last.started.length ? `started ${plural(last.started.length, 'session')}` : esc(last.note || 'nothing started')}` : 'no pass yet';
-  const passes = loop.passes.length
-    ? `<details class="rl-log" data-keep="loop-log"${S.open.has('loop-log') ? ' open' : ''}><summary>${esc(lastText)}</summary><ol>${loop.passes.map(passLine).join('')}</ol></details>`
-    : `<span class="dim rl-log">${lastText}</span>`;
+  const slots = Array.from({ length: set.maxSessions }, (_, index) => `<i class="${index < loop.running ? 'busy' : ''}"></i>`).join('');
+  const full = loop.running >= set.maxSessions;
+  const queue = loop.queue.length
+    ? `<ol class="rl-queue">${loop.queue
+        .map((job, index) => `<li><span class="rl-pos">${index + 1}</span><div class="rl-job"><div class="rl-line"><span class="rl-kind rl-${job.kind}">${job.kind === 'fix' ? `fix ${esc((job.needs || []).join('+'))}` : 'review'}</span>
+          <a href="${esc(job.url)}" target="_blank" rel="noopener">${esc(job.key)}</a> <span class="rl-title">${esc(job.title)}</span></div>
+          <div class="rl-wait${job.hold ? ' held' : ''}">${job.hold ? `waits: ${esc(job.hold)}` : full ? 'next free slot' : 'starting'} · queued ${ago(job.queuedAt)} ago</div></div>
+          <button class="btn quiet" data-loop-drop="${esc(job.key)}" data-kind="${job.kind}" title="Take it out of the queue. It comes back only when the pull request changes.">✕</button></li>`)
+        .join('')}</ol>`
+    : '<p class="rl-empty dim">Queue empty.</p>';
+  const log = loop.log.length
+    ? `<details class="rl-log" data-keep="loop-log"${S.open.has('loop-log') ? ' open' : ''}><summary>activity · ${esc(logText(loop.log[0]))} ${ago(loop.log[0].at)} ago</summary><ol>${loop.log.map(logLine).join('')}</ol></details>`
+    : '';
   setHtml($('#loopBar'), `<div class="rl-bar on">
-    <span class="rl-state"><span class="dot ${loop.passing ? 'working pulse' : 'good'}"></span><b>Review loop</b> ${loop.passing ? 'reviewing…' : `next pass ${inMinutes(loop.nextAt)}`}</span>
+    <span class="rl-state"><span class="dot ${loop.passing ? 'working pulse' : 'good'}"></span><b>Review loop</b> <span class="rl-slots" title="${loop.running} of ${set.maxSessions} pool agents at work">${slots}</span> ${loop.passing ? 'reading GitHub…' : `next pass ${inMinutes(loop.nextAt)}`}</span>
     <span class="rl-facts">${facts.map((fact) => `<span>${fact}</span>`).join('')}</span>
-    <span class="rl-acts"><button class="btn" data-loop="run"${loop.passing ? ' disabled' : ''}>Run now</button><button class="btn" data-loop="settings">Settings</button></span>
-    ${passes}
+    <span class="rl-acts"><button class="btn" data-loop="run"${loop.passing ? ' disabled' : ''}>Run pass now</button><button class="btn" data-loop="settings">Settings</button></span>
+    ${queue}
+    ${log}
   </div>`);
 }
 
-function passLine(pass) {
-  const what = (item) => (item.kind === 'fix' ? `fix${item.needs ? ` ${item.needs.join('+')}` : ''}` : 'review');
-  const started = pass.started.map((item) => `<li class="good">+ ${what(item)} ${esc(item.key)}${item.model ? ` <span class="dim">(${esc(item.model)})</span>` : ''}</li>`).join('');
-  const left = pass.left.map((item) => `<li class="dim">− ${item.kind ? `${item.kind} ` : ''}${esc(item.key)}: ${esc(item.why)}</li>`).join('');
-  return `<li><span class="dim">${hhmm(pass.at)}</span> ${esc(pass.note || `started ${plural(pass.started.length, 'session')}`)}${started || left ? `<ul>${started}${left}</ul>` : ''}</li>`;
+const jobWhat = (item) => (item.kind === 'fix' ? `fix${item.needs?.length ? ` ${item.needs.join('+')}` : ''}` : item.kind || '');
+const logText = (entry) => (entry.type === 'start' ? `started ${jobWhat(entry)} ${entry.key}` : entry.type === 'drop' ? `dropped ${entry.key}` : entry.text);
+
+function logLine(entry) {
+  const time = `<span class="dim">${hhmm(entry.at)}</span>`;
+  if (entry.type === 'start') return `<li class="good">${time} + ${jobWhat(entry)} ${esc(entry.key)}${entry.model ? ` <span class="dim">(${esc(entry.model)})</span>` : ''} <span class="dim">${esc(entry.text)}</span></li>`;
+  if (entry.type === 'drop') return `<li class="dim">${time} − ${jobWhat(entry)} ${esc(entry.key)}: ${esc(entry.text)}</li>`;
+  if (entry.type === 'error') return `<li class="bad">${time} ✕ ${entry.key ? `${jobWhat(entry)} ${esc(entry.key)}: ` : ''}${esc(entry.text)}</li>`;
+  const added = (entry.added || []).map((item) => `<li class="good">+ queued ${jobWhat(item)} ${esc(item.key)}</li>`).join('');
+  const left = (entry.left || []).map((item) => `<li class="dim">− ${item.kind ? `${item.kind} ` : ''}${esc(item.key)}: ${esc(item.why)}</li>`).join('');
+  return `<li>${time} pass: ${esc(entry.text)}${added || left ? `<ul>${added}${left}</ul>` : ''}</li>`;
 }
 
 /** Model choices for the loop's agent: tick any number; the loop takes them in turn. */
@@ -322,13 +338,13 @@ function openLoop() {
   dialog.className = 'wide';
   dialog.innerHTML = `<form data-form="review-loop" class="rl-form">
     <h2>Review loop</h2>
-    <p class="dim">Every few minutes: a <code>/review-pr</code> agent for each pull request waiting on your review, and a <code>/fix-pr</code> agent for each of yours with conflicts, failing CI or unresolved comments. Nothing starts while a session is active in that pull request's worktree. The same commit is not reviewed twice, and the same problems are not fixed twice. Its sessions show on their pull requests like any other and close themselves when done.</p>
+    <p class="dim">A queue and a pool of agents. Each pass reads GitHub and queues a <code>/review-pr</code> job for each pull request waiting on your review, and a <code>/fix-pr</code> job for each of yours with conflicts, failing CI or unresolved comments. The pool runs at most <b>Sessions at once</b> of them and starts the next queued job as soon as one is done. A job waits while a session is active in its pull request's worktree. The same commit is not reviewed twice, and the same problems are not fixed twice.</p>
     <label class="rl-switch"><input type="checkbox" name="enabled"${set.enabled ? ' checked' : ''}><span></span> Loop on</label>
     <div class="rl-grid">
-      <label>Sessions at once<input type="number" name="maxSessions" min="1" max="10" step="1" value="${set.maxSessions}" required>
+      <label>Sessions at once (pool size)<input type="number" name="maxSessions" min="1" max="10" step="1" value="${set.maxSessions}" required>
         <small>Its own cap. The deck-wide cap of ${loop.maxAgents} agents and the memory guard still apply.</small></label>
-      <label>Minutes between passes<input type="number" name="intervalMinutes" min="5" max="1440" step="1" value="${set.intervalMinutes}" list="loopEvery" required>
-        <small>5 to 1440. Saving a new value runs a pass now.</small></label>
+      <label>Minutes between passes (filling the queue)<input type="number" name="intervalMinutes" min="5" max="1440" step="1" value="${set.intervalMinutes}" list="loopEvery" required>
+        <small>5 to 1440. The pool does not wait for a pass: it starts the next job as soon as a slot frees.</small></label>
       <datalist id="loopEvery">${[10, 15, 30, 60, 120, 240].map((minutes) => `<option value="${minutes}">`).join('')}</datalist>
     </div>
     <label>Agent<select name="loopAgent">${list.map((item) => `<option value="${esc(item.id)}"${item.id === agentId ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
@@ -375,7 +391,7 @@ function loopPlan(form) {
   const set = loopSettingsOf(form);
   const first = set.models[0] ? ` --model ${set.models[0]}` : '';
   $('#loopPlan').innerHTML = set.enabled
-    ? `Every <b>${set.intervalMinutes || '?'} min</b>, up to <b>${set.maxSessions || '?'}</b> at once, when no session is active in the pull request's worktree:<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} … /review-pr &lt;pr url&gt; --repo &lt;owner/repo&gt;${set.dryRun ? ' --dry-run' : ''}</code>${set.fixMine && !set.dryRun && set.fixKinds.length ? `<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} --worktree &lt;your pr's branch&gt; … /fix-pr &lt;pr url&gt; ${set.fixKinds.map((kind) => `--${kind}`).join(' ')}</code>` : ''}`
+    ? `Every <b>${set.intervalMinutes || '?'} min</b> a pass fills the queue; a pool of <b>${set.maxSessions || '?'}</b> works through it, each job once no session is active in its pull request's worktree:<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} … /review-pr &lt;pr url&gt; --repo &lt;owner/repo&gt;${set.dryRun ? ' --dry-run' : ''}</code>${set.fixMine && !set.dryRun && set.fixKinds.length ? `<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} --worktree &lt;your pr's branch&gt; … /fix-pr &lt;pr url&gt; ${set.fixKinds.map((kind) => `--${kind}`).join(' ')}</code>` : ''}`
     : 'The loop is off. Nothing starts on its own; the Review buttons still work.';
 }
 
@@ -1160,6 +1176,7 @@ document.addEventListener('click', (event) => {
   }
   if (button?.dataset.loop === 'settings') return openLoop();
   if (button?.dataset.loop === 'run') return act('reviewLoop.runNow', {}, 'Pass started').then(readLive);
+  if (button?.dataset.loopDrop) return act('reviewLoop.drop', { key: button.dataset.loopDrop, kind: button.dataset.kind }, 'Taken out of the queue').then(readLive);
   if (button?.dataset.tab) {
     S.prTab = button.dataset.tab;
     return render();
