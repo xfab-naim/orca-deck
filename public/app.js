@@ -10,6 +10,7 @@ const S = {
   github: { ok: false, error: null, at: 0, viewer: null, prs: [] },
   workflows: [], // task workflow runs
   reviews: [], // reviews started from this page, with what each agent is doing
+  loop: null, // the review loop: settings, next pass, recent passes
   discarded: new Set(), // keys of pull requests the user discarded
   events: [], // agent state changes, oldest first
   prTab: 'review',
@@ -174,7 +175,7 @@ function reviewBox(pr) {
     .map((child) => `<div class="leaf"><span class="dot ${child.state === 'working' ? 'working' : 'good'}"></span><span class="leaf-name">${esc(child.name)}</span><span class="dim">${child.state === 'working' ? 'working' : 'done'}${child.tool ? ` · ${esc(child.tool)}` : ''}</span></div>`)
     .join('');
   return `<div class="review">
-    <div class="review-head"><span class="dot working pulse"></span><span><b>${review.kind === 'fix' ? esc(review.needs.map((flag) => FIX_WORDS[flag]).join(' + ').replace(/^./, (letter) => letter.toUpperCase())) : review.dryRun ? 'Dry-run review' : 'Review'} in progress</b> <span class="dim">· ${ago(review.startedAt)}${review.tool ? ` · running ${esc(review.tool)}` : review.agentId ? '' : ' · starting'}</span></span>${watch}</div>
+    <div class="review-head"><span class="dot working pulse"></span><span><b>${review.kind === 'fix' ? esc(review.needs.map((flag) => FIX_WORDS[flag]).join(' + ').replace(/^./, (letter) => letter.toUpperCase())) : review.dryRun ? 'Dry-run review' : 'Review'} in progress</b>${review.loop ? ` <span class="tag info" title="Started by the review loop">loop${review.model ? ` · ${esc(review.model)}` : ''}</span>` : ''} <span class="dim">· ${ago(review.startedAt)}${review.tool ? ` · running ${esc(review.tool)}` : review.agentId ? '' : ' · starting'}</span></span>${watch}</div>
     ${review.message ? `<div class="review-say">${esc(review.message)}</div>` : ''}
     ${steps}
   </div>`;
@@ -251,6 +252,123 @@ function renderPrs() {
     html += `<p class="note">Showing open pull requests with activity in the last ${S.github.maxAgeDays ?? 7} days.</p>`;
   }
   setHtml($('#prList'), html);
+}
+
+// ---- review loop -------------------------------------------------------------
+// On a timer the server starts /review-pr agents for pull requests waiting on you.
+// This is its status line above the pull request tabs, and its settings dialog.
+
+const LOOP_KINDS = { needs_review: 'New, not reviewed by you', re_review: 'Changed since your review' };
+const hhmm = (time) => new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const inMinutes = (time) => (time <= Date.now() ? 'now' : `in ${dur(time - Date.now())} <span class="dim">(${hhmm(time)})</span>`);
+
+function renderLoop() {
+  const loop = S.loop;
+  if (!loop) return setHtml($('#loopBar'), '');
+  const set = loop.settings;
+  const last = loop.passes[0];
+  if (!set.enabled) {
+    return setHtml($('#loopBar'), `<div class="rl-bar off">
+      <span class="rl-state"><span class="dot"></span><b>Review loop</b> off</span>
+      <span class="dim">Reviews pull requests waiting on you, on a timer.</span>
+      <span class="rl-acts"><button class="btn" data-loop="settings">Set up</button></span>
+    </div>`);
+  }
+  const agent = harnessList().find((item) => item.id === set.agent)?.name || set.agent || 'default agent';
+  const models = set.models.length ? set.models.join(', ') : 'default model';
+  const facts = [
+    `every <b>${set.intervalMinutes}m</b>`,
+    `sessions <b>${loop.running}/${set.maxSessions}</b>`,
+    `<b>${esc(agent)}</b> · ${esc(models)}`,
+    set.dryRun ? '<b class="warn">dry run</b>' : '',
+    set.repos.length ? `${esc(set.repos.join(', '))}` : '',
+  ].filter(Boolean);
+  const lastText = last ? `last pass ${ago(last.at)} ago: ${last.started.length ? `started ${plural(last.started.length, 'review')}` : esc(last.note || 'nothing started')}` : 'no pass yet';
+  const passes = loop.passes.length
+    ? `<details class="rl-log" data-keep="loop-log"${S.open.has('loop-log') ? ' open' : ''}><summary>${esc(lastText)}</summary><ol>${loop.passes.map(passLine).join('')}</ol></details>`
+    : `<span class="dim rl-log">${lastText}</span>`;
+  setHtml($('#loopBar'), `<div class="rl-bar on">
+    <span class="rl-state"><span class="dot ${loop.passing ? 'working pulse' : 'good'}"></span><b>Review loop</b> ${loop.passing ? 'reviewing…' : `next pass ${inMinutes(loop.nextAt)}`}</span>
+    <span class="rl-facts">${facts.map((fact) => `<span>${fact}</span>`).join('')}</span>
+    <span class="rl-acts"><button class="btn" data-loop="run"${loop.passing ? ' disabled' : ''}>Run now</button><button class="btn" data-loop="settings">Settings</button></span>
+    ${passes}
+  </div>`);
+}
+
+function passLine(pass) {
+  const started = pass.started.map((item) => `<li class="good">+ ${esc(item.key)}${item.model ? ` <span class="dim">(${esc(item.model)})</span>` : ''}</li>`).join('');
+  const left = pass.left.map((item) => `<li class="dim">− ${esc(item.key)}: ${esc(item.why)}</li>`).join('');
+  return `<li><span class="dim">${hhmm(pass.at)}</span> ${esc(pass.note || `started ${plural(pass.started.length, 'review')}`)}${started || left ? `<ul>${started}${left}</ul>` : ''}</li>`;
+}
+
+/** Model choices for the loop's agent: tick any number; the loop takes them in turn. */
+function loopModels(agentId, chosen) {
+  const harness = harnessList().find((item) => item.id === agentId) || harnessList().find((item) => item.default);
+  const known = (harness?.models || []).filter((model) => model.id !== 'auto');
+  const boxes = known.map((model) => `<label class="rl-chip"><input type="checkbox" name="loopModel" value="${esc(model.id)}"${chosen.includes(model.id) ? ' checked' : ''}> ${esc(model.label || model.id)}</label>`).join('');
+  const other = chosen.filter((id) => !known.some((model) => model.id === id));
+  return `<div class="rl-chips">${boxes || '<span class="dim">No model list for this agent; type ids below.</span>'}</div>
+    <input name="loopModelsOther" value="${esc(other.join(', '))}" placeholder="Other model ids, comma separated" autocomplete="off" spellcheck="false">`;
+}
+
+function openLoop() {
+  const loop = S.loop;
+  if (!loop) return toast('The review loop is still loading', true);
+  const set = loop.settings;
+  const list = harnessList();
+  const agentId = set.agent || (list.find((item) => item.default) || list[0]).id;
+  dialog.className = 'wide';
+  dialog.innerHTML = `<form data-form="review-loop" class="rl-form">
+    <h2>Review loop</h2>
+    <p class="dim">Every few minutes, start a <code>/review-pr</code> agent for each pull request waiting on your review. A commit it has reviewed is not reviewed again until new commits arrive. Its reviews show on their pull requests like any other and close themselves once posted.</p>
+    <label class="rl-switch"><input type="checkbox" name="enabled"${set.enabled ? ' checked' : ''}><span></span> Loop on</label>
+    <div class="rl-grid">
+      <label>Sessions at once<input type="number" name="maxSessions" min="1" max="10" step="1" value="${set.maxSessions}" required>
+        <small>Its own cap. The deck-wide cap of ${loop.maxAgents} agents and the memory guard still apply.</small></label>
+      <label>Minutes between passes<input type="number" name="intervalMinutes" min="5" max="1440" step="1" value="${set.intervalMinutes}" list="loopEvery" required>
+        <small>5 to 1440. Saving a new value runs a pass now.</small></label>
+      <datalist id="loopEvery">${[10, 15, 30, 60, 120, 240].map((minutes) => `<option value="${minutes}">`).join('')}</datalist>
+    </div>
+    <label>Agent<select name="loopAgent">${list.map((item) => `<option value="${esc(item.id)}"${item.id === agentId ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
+    <label>Models <span class="dim">· taken in turn, one per review; none ticked means the agent's default</span></label>
+    <div id="loopModels">${loopModels(agentId, set.models)}</div>
+    <label>Which pull requests</label>
+    <div class="rl-chips">${Object.entries(LOOP_KINDS).map(([id, text]) => `<label class="rl-chip"><input type="checkbox" name="loopStatus" value="${id}"${set.statuses.includes(id) ? ' checked' : ''}> ${text}</label>`).join('')}
+      <label class="rl-chip"><input type="checkbox" name="includeDrafts"${set.includeDrafts ? ' checked' : ''}> Drafts too</label></div>
+    <label>Only these repositories <span class="dim">· owner/repo, comma separated; empty means all</span>
+      <input name="repos" value="${esc(set.repos.join(', '))}" placeholder="acme/shop-web, acme/api" autocomplete="off" spellcheck="false"></label>
+    <label class="check"><input type="checkbox" name="dryRun"${set.dryRun ? ' checked' : ''}> Dry run: the agent shows its findings in its session and posts nothing</label>
+    <p class="plan dim" id="loopPlan"></p>
+    <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div>
+  </form>`;
+  dialog.showModal();
+  loopPlan(dialog.querySelector('form'));
+}
+
+/** Reads the settings dialog. */
+function loopSettingsOf(form) {
+  const ticked = (name) => [...form.querySelectorAll(`[name="${name}"]:checked`)].map((box) => box.value);
+  const other = form.loopModelsOther.value.split(/[\s,]+/).map((id) => id.trim()).filter(Boolean);
+  return {
+    enabled: form.enabled.checked,
+    maxSessions: Number(form.maxSessions.value),
+    intervalMinutes: Number(form.intervalMinutes.value),
+    agent: form.loopAgent.value,
+    models: [...ticked('loopModel'), ...other],
+    statuses: ticked('loopStatus'),
+    includeDrafts: form.includeDrafts.checked,
+    repos: form.repos.value,
+    dryRun: form.dryRun.checked,
+  };
+}
+
+/** What a pass would do with the settings in the dialog, as the command each agent runs. */
+function loopPlan(form) {
+  const set = loopSettingsOf(form);
+  const first = set.models[0] ? ` --model ${set.models[0]}` : '';
+  $('#loopPlan').innerHTML = set.enabled
+    ? `Every <b>${set.intervalMinutes || '?'} min</b>, up to <b>${set.maxSessions || '?'}</b> at once:<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} … /review-pr &lt;pr url&gt; --repo &lt;owner/repo&gt;${set.dryRun ? ' --dry-run' : ''}</code>`
+    : 'The loop is off. Nothing starts on its own; the Review buttons still work.';
 }
 
 // ---- agents ----------------------------------------------------------------
@@ -701,6 +819,7 @@ function render() {
   if (!getSelection().isCollapsed) return;
   renderWorkflows();
   renderPrs();
+  renderLoop();
   renderAgents();
   renderJira();
   const prs = S.github.prs.filter(needsMe).length;
@@ -760,14 +879,15 @@ function setUpRefreshControls() {
 /** Reads running reviews and workflow runs. Cheap: the server answers from what it already has. */
 async function readLive() {
   try {
-    const before = JSON.stringify([S.reviews, S.workflows]);
+    const before = JSON.stringify([S.reviews, S.workflows, S.loop]);
     const posted = (list) => list.filter((review) => ['posted', 'fixed', 'unfixed'].includes(review.status)).length;
-    const { reviews, workflows } = await api('/api/live', {});
-    if (JSON.stringify([reviews, workflows]) === before) return;
+    const { reviews, workflows, reviewLoop } = await api('/api/live', {});
+    if (JSON.stringify([reviews, workflows, reviewLoop]) === before) return;
     // A review that was just posted changes the pull request, so read GitHub again.
     if (posted(reviews) > posted(S.reviews)) refresh('prs');
     S.reviews = reviews;
     S.workflows = workflows;
+    S.loop = reviewLoop;
     render();
   } catch {
     /* the next tick tries again */
@@ -1030,6 +1150,8 @@ document.addEventListener('click', (event) => {
     const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
+  if (button?.dataset.loop === 'settings') return openLoop();
+  if (button?.dataset.loop === 'run') return act('reviewLoop.runNow', {}, 'Pass started').then(readLive);
   if (button?.dataset.tab) {
     S.prTab = button.dataset.tab;
     return render();
@@ -1069,6 +1191,11 @@ document.addEventListener('keydown', (event) => {
 });
 
 document.addEventListener('change', (event) => {
+  const loopForm = event.target.closest?.('form[data-form="review-loop"]');
+  if (loopForm) {
+    if (event.target.name === 'loopAgent') $('#loopModels').innerHTML = loopModels(event.target.value, []);
+    return loopPlan(loopForm);
+  }
   if (event.target.name === 'dryRun') return dialog.querySelector('form')?.dataset.key ? showReviewPlan() : undefined;
   if (event.target.name === 'reviewRepo') return reviewAnyChanged(event.target.form);
   if (event.target.dataset.wfCheck) {
@@ -1132,6 +1259,15 @@ document.addEventListener('submit', async (event) => {
     }
     if (ok) await readLive();
     if (flashRun) showRun(flashRun);
+    return;
+  }
+  if (form.dataset.form === 'review-loop') {
+    const settings = loopSettingsOf(form);
+    if (await act('reviewLoop.save', { settings }, settings.enabled ? 'Review loop on' : 'Review loop off')) {
+      dialog.close();
+      readLive();
+    }
+    submit.disabled = false;
     return;
   }
   if (form.dataset.form === 'ticket') {
@@ -1229,4 +1365,6 @@ setInterval(render, 30_000);
 
 document.addEventListener('input', (event) => {
   if (event.target.name === 'reviewNumber') reviewAnyChanged(event.target.form);
+  const loopForm = event.target.closest?.('form[data-form="review-loop"]');
+  if (loopForm) loopPlan(loopForm);
 });

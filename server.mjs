@@ -12,6 +12,7 @@ import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, sna
 import { approve, lookupPullRequest, myLatestReview, pullRequests } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
+import { ReviewLoop } from './lib/review-loop.mjs';
 import { agentStats } from './lib/stats.mjs';
 import { RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
 
@@ -148,6 +149,8 @@ function reviewProgress() {
       needs: review.needs || [],
       status: review.status,
       dryRun: review.dryRun,
+      loop: !!review.loop,
+      model: review.model || null,
       startedAt: review.startedAt,
       endedAt: review.endedAt || null,
       agentId: agent?.id || null,
@@ -268,22 +271,12 @@ const actions = {
     return saveDiscarded();
   },
   /** Starts an Orca agent that runs the /review-pr skill on the pull request. */
-  async 'pr.review'({ key, dryRun, runner }) {
-    need(!reviews.some((review) => review.key === key && review.status === 'running'), 'A review of this pull request is already running');
-    const plan = reviewPlan(await prFor(key), !!dryRun);
-    needRoom();
-    const chosen = runnerFrom(runner, installedAgents);
-    if (!existsSync(join(homedir(), SKILL))) need(chosen.agent.startsWith('claude'), 'Only Claude can use a review-pr skill that lives in a project; restart Orca Deck to install the skill for every agent.');
-    // A terminal agent, so there is a tab that can be closed when the review is done.
-    const startedAt = Date.now();
-    const result = await orca(launchArgs(chosen, plan.worktree.selector, skillPrompt(chosen, 'review-pr', plan.prompt.replace(/^\/review-pr /, ''))));
-    if (result.outcome?.handle) {
-      reviews = reviews.filter((review) => review.key !== key);
-      reviews.push({ key, handle: result.outcome.handle, startedAt, checks: 0, dryRun: !!dryRun, status: 'running' });
-      saveReviews();
-    }
-    return result;
+  'pr.review': ({ key, dryRun, runner }) => startReview({ key, dryRun, runner }),
+  'reviewLoop.save'({ settings = {} }) {
+    if (settings.agent) runnerFrom({ agent: settings.agent }, installedAgents);
+    return reviewLoop.configure(settings);
   },
+  'reviewLoop.runNow': () => reviewLoop.runNow(),
   /** Starts an agent on the pull request's own branch that runs /fix-pr for whatever is wrong with it. */
   async 'pr.fix'({ key, runner }) {
     need(!reviews.some((review) => review.key === key && review.status === 'running'), 'An agent is already working on this pull request');
@@ -307,6 +300,39 @@ const actions = {
 };
 
 const FIX_FLAGS = ['conflicts', 'comments', 'ci']; // the order /fix-pr works in
+
+/** Starts an Orca agent that runs /review-pr on a pull request. `loop` marks one the review loop started. */
+async function startReview({ key, dryRun, runner, loop = false }) {
+  need(!reviews.some((review) => review.key === key && review.status === 'running'), 'A review of this pull request is already running');
+  const plan = reviewPlan(await prFor(key), !!dryRun);
+  needRoom();
+  const chosen = runnerFrom(runner, installedAgents);
+  if (!existsSync(join(homedir(), SKILL))) need(chosen.agent.startsWith('claude'), 'Only Claude can use a review-pr skill that lives in a project; restart Orca Deck to install the skill for every agent.');
+  // A terminal agent, so there is a tab that can be closed when the review is done.
+  const startedAt = Date.now();
+  const result = await orca(launchArgs(chosen, plan.worktree.selector, skillPrompt(chosen, 'review-pr', plan.prompt.replace(/^\/review-pr /, ''))));
+  if (result.outcome?.handle) {
+    reviews = reviews.filter((review) => review.key !== key);
+    reviews.push({ key, handle: result.outcome.handle, startedAt, checks: 0, dryRun: !!dryRun, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
+    saveReviews();
+  }
+  return result;
+}
+
+// The review loop: off until switched on from the page. Its reviews are ordinary reviews,
+// so they show on their pull requests, close themselves, and count toward every limit.
+const reviewLoop = new ReviewLoop(join(HOME, 'review-loop.json'), {
+  async pullRequests() {
+    await refresh('github');
+    if (!slices.github.ok) throw new Error(slices.github.error || 'GitHub could not be read');
+    return { prs: slices.github.prs, discarded };
+  },
+  running() {
+    const busy = reviews.filter((review) => review.status === 'running');
+    return { keys: new Set(busy.map((review) => review.key)), mine: busy.filter((review) => review.loop).length };
+  },
+  start: (choice) => startReview({ ...choice, loop: true }),
+});
 
 /** Copies this project's fix-pr skill into ~/.claude/skills, where Claude Code loads it in any checkout. */
 function installFixSkill() {
@@ -424,7 +450,7 @@ async function api(req, res, url) {
     return send(res, 200, { path: file });
   }
   // Everything that changes by the second: running reviews and workflow runs.
-  if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list() });
+  if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list(), reviewLoop: { ...reviewLoop.status(), maxAgents: maxAgents() } });
   if (url.pathname === '/api/review-plan') {
     // What the Review button would run, shown in its confirmation.
     const pr = await prFor(body.key);
@@ -471,6 +497,7 @@ server.listen(PORT, HOST, () => {
     const began = Date.now();
     await refresh('orca');
     workflows.tick().catch((error) => console.error(`workflow: ${error.message}`));
+    reviewLoop.tick().catch((error) => console.error(`review loop: ${error.message}`));
     // A slow answer means Orca is busy; ask it less often instead of piling on, but never wait
     // more than 30 s: one slow answer once put the next look minutes away and runs sat still.
     setTimeout(loop, Math.min(30_000, Math.max(ORCA_POLL_MS, (Date.now() - began) * 3))).unref();

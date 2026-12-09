@@ -205,6 +205,22 @@ how many of your own threads were addressed (`yours 3/5 addressed`, meaning reso
   The agent starts in a workspace that has the skill (`.claude/skills/review-pr`), preferring a checkout of the pull request's own repository.
 - **See changes** opens GitHub on the changes since the commit you last reviewed.
 
+### Review loop
+
+Off by default. The bar above the pull request tabs switches it on: **Set up** (or **Settings**) opens its settings.
+
+- **Sessions at once**: how many review agents the loop runs at the same time (1 to 10). The deck-wide agent limit and the memory guard still apply.
+- **Minutes between passes**: 5 to 1440. Switching the loop on, or changing this, runs a pass right away; **Run now** runs one at any time.
+- **Agent** and **Models**: tick any number of models and the loop takes them in turn, one per review. None ticked means the agent's own default. Model ids that are not listed can be typed in.
+- **Which pull requests**: new ones not reviewed by you, ones changed since your review, or both; drafts only when ticked; optionally only some repositories (`owner/repo`).
+- **Dry run**: the agents show their findings in their sessions and post nothing.
+
+Each pass reads GitHub, then starts the same `/review-pr` agent as the Review button for each pull request that qualifies, the one waiting longest first.
+A commit the loop has reviewed is not reviewed again until new commits are pushed, and a pull request someone is already reviewing or fixing from here is skipped.
+Discarded pull requests are never picked. The bar shows the next pass, the sessions in use, and a log of the last passes with what each one started or left and why.
+Its reviews show on their rows marked `loop` with the model, and close themselves once posted, like any other.
+The settings and the log are kept in `review-loop.json` in the data folder.
+
 ## Fixing your own pull requests
 
 On **My pull requests**, a button appears when something stands between a pull request and a merge. Its label says what: **Resolve conflicts**, **Make CI green**, **Address comments**, or any of them joined (for example "Resolve conflicts + make CI green").
@@ -334,6 +350,7 @@ lib/stats.mjs       Tokens, memory and CPU per agent
 lib/jira.mjs        Jira tickets assigned to you
 lib/models.mjs      Model names to suggest for each agent
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
+lib/review-loop.mjs The review loop: which pull requests a pass picks, and its timer
 lib/exec.mjs        Runs a command without a shell
 skills/             Skills the agents use, copied to ~/.claude/skills at start:
   fix-pr/             /fix-pr: conflicts, CI, review comments (kept up to date)
