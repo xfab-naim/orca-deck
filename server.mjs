@@ -297,6 +297,7 @@ const actions = {
     return workflows.check(body);
   },
   'workflow.createPr': (body) => (needSlot(), workflows.createPr({ id: body.id })),
+  'workflow.retry': (body) => (needSlot(), workflows.retry(body)),
   'workflow.skipManual': (body) => (needSlot(), workflows.createPr({ id: body.id, skip: true })),
   'workflow.reportProblem': (body) => (needSlot(), workflows.reportProblem(body)),
   'workflow.rewriteTests': (body) => (needSlot(), workflows.rewriteTests(body)),

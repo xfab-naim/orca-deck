@@ -254,3 +254,25 @@ test('manual testing can be skipped, at the start or from the manual step', asyn
   assert.equal(asking.stage, 'pr');
   assert.match(asking.log.at(-1).text, /You skipped manual testing/);
 });
+
+test('a closed bug hunter is replaced after fixes, and a failed run can be tried again', async () => {
+  const runs = engine();
+  const launched = [];
+  runs.launch = async (run, role, _selector, prompt) => { launched.push([role, prompt]); run.agents[role] = `term_new_${role}`; };
+  runs.tell = async () => { throw new Error('terminal_not_writable'); };
+  const run = { id: 'wf-r', title: 't', stage: 'fix', round: 1, options: {}, worktree: { selector: 'path:/x' }, pr: { url: 'https://github.com/acme/shop-web/pull/9' }, agents: { reviewer: 'term_gone', fixer: 'term_f' }, sessions: {}, rounds: [], bugs: [[{ title: 'b' }]], log: [] };
+  runs.runs = [run];
+  await runs.handle(run, { event: 'fixed', summary: 'fixed b' });
+  assert.equal(run.stage, 'review');
+  assert.equal(run.round, 2);
+  assert.equal(launched[0][0], 'reviewer');
+  assert.match(run.log.at(-1).text, /terminal was closed, so a new one started bug hunt round 2/);
+  // A run that failed in a step goes back to it; with no agent open, a new one continues.
+  Object.assign(run, { stage: 'failed', lastStage: 'review', error: 'terminal_not_writable' });
+  await runs.retry({ id: 'wf-r' });
+  assert.equal(run.stage, 'review');
+  assert.equal(run.error, null);
+  assert.equal(launched[1][0], 'reviewer');
+  assert.match(launched[1][1], /lost part-way/);
+  await assert.rejects(runs.retry({ id: 'wf-r' }), /cannot be tried again/);
+});
