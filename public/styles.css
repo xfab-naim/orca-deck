@@ -600,7 +600,10 @@ button.sp-of:hover { text-decoration: underline; }
 .mt-steps li::marker { color: var(--dim); }
 .mt-steps code, .mt-fail code, .mt-head code { color: var(--working); background: none; padding: 0; font: inherit; }
 .mt-steps b { color: var(--text); }
-.mt-cmd { margin: 4px 0 2px; padding: 6px 10px; border-left: 2px solid var(--working); background: color-mix(in srgb, var(--working) 6%, transparent); color: var(--working); font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; cursor: copy; }
+.mt-cmdbox { position: relative; margin: 4px 0 2px; }
+.mt-cmd { margin: 0; padding: 6px 64px 6px 10px; border-left: 2px solid var(--working); background: color-mix(in srgb, var(--working) 6%, transparent); color: var(--working); font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; cursor: copy; }
+.mt-copy { position: absolute; top: 4px; right: 4px; padding: 2px 8px; border: 1px solid var(--line); background: var(--bg); color: var(--dim); font: 12px/1.5 var(--mono); cursor: pointer; }
+.mt-copy:hover { color: var(--text); border-color: var(--dim); }
 .mt-expect .mt-label { color: var(--good); }
 .mt-fail { margin: 4px 0 0 1.8em; padding-left: 4px; font: 12.5px/1.6 var(--mono); color: var(--dim); }
 .mt-fail .mt-label { color: var(--bad); }

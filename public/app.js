@@ -803,7 +803,7 @@ function manualTest(run, item, index) {
   const stepsOf = (list) => (list || []).map((step) => (typeof step === 'string' ? { do: step } : step));
   const reproduce = item.reproduce?.length ? stepsOf(item.reproduce) : item.setup ? [{ do: item.setup }] : [];
   const steps = stepsOf(item.steps);
-  const step = (each) => `<li>${each.do ? `<span>${richText(each.do)}</span>` : ''}${each.commands ? `<pre class="mt-cmd" title="Click to select it all; selected text is copied">${esc(each.commands)}</pre>` : ''}</li>`;
+  const step = (each) => `<li>${each.do ? `<span>${richText(each.do)}</span>` : ''}${each.commands ? `<div class="mt-cmdbox"><pre class="mt-cmd">${esc(each.commands)}</pre><button type="button" class="mt-copy" data-copy-cmd title="Copy these commands">Copy</button></div>` : ''}</li>`;
   const expect = item.expect ? `<li class="mt-expect"><b class="mt-label">Expected:</b> ${richText(item.expect)}</li>` : '';
   return `<div class="mt${item.done ? ' done' : ''}">
     <label class="mt-head">${box}<b>Test ${index + 1}: ${richText(item.text)}</b>${item.done ? '<span class="word good">passed</span>' : ''}</label>
@@ -1689,6 +1689,24 @@ async function copySelection(event) {
     lastCopied = '';
   }
 }
+// The Copy button on a block of commands in a manual test.
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-copy-cmd]');
+  if (!button) return;
+  const block = button.parentElement.querySelector('.mt-cmd');
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(block.textContent);
+    else {
+      // The plain http phone link has no clipboard API: select the block and use the copy command.
+      window.getSelection().selectAllChildren(block);
+      if (!document.execCommand('copy')) throw new Error('copy refused');
+    }
+    button.textContent = 'Copied';
+    setTimeout(() => (button.textContent = 'Copy'), 1500);
+  } catch {
+    toast('Could not copy; select the commands instead', true);
+  }
+});
 document.addEventListener('mouseup', (event) => setTimeout(() => copySelection(event), 0));
 document.addEventListener('keyup', (event) => event.shiftKey && copySelection(event));
 // A click that clears the selection lets the same text be copied again later.
