@@ -277,11 +277,13 @@ The split opens in a pop-up. There you can edit a piece (title, scope, spec, wha
 - **Split into N runs**: the run becomes a parent that builds nothing and lists its pieces. Each piece is a run of its own with its own worktree, branch and pull request. It skips the questions, since they were answered for the whole task, and its builder gets the piece's spec and the overall plan.
 - **Keep as one task**: the first agent writes one spec for the whole task and the run goes on as usual.
 
-A piece marked `free` starts as soon as the limits on agents and memory leave room. A piece marked `after 1` waits until piece 1's pull request is merged on GitHub (asked every two minutes), then starts from the new main. Its card has **Start now from main anyway** when you do not want to wait. A piece whose earlier piece was cancelled or failed stays waiting until you start it or cancel it.
+A piece marked `free` starts from main as soon as the limits on agents and memory leave room. A piece marked `after 1` is **stacked**: it waits until piece 1 is ready for review, then its branch is cut from piece 1's branch and its pull request's base is that branch, so it shows only its own changes. A piece that needs several earlier pieces is stacked on the last of them, and the others' branches are merged into it (the builder resolves any conflict). An earlier piece already merged is in main, so nothing is stacked on it. The waiting piece's card has **Start now anyway**, which stacks it on the earlier branch as it is now. A piece whose earlier piece was cancelled or failed stays waiting until you start it or cancel it.
 
-![A split task's card: 1 of 3 pieces merged, one piece building and one waiting for piece 2](docs/screenshots/split-parent.png)
+**Merge order.** The parent's card lists the pull requests in the order to merge them, each after the ones it needs, with its base branch and whether it is merged, ready, or the one to merge next. When every piece is ready for review it says so, and the history records the order. Merge each only after the one above it: when a pull request is merged and its branch deleted, GitHub moves the next one's base to main by itself. With squash merges, rebase the next branch onto main first so it does not show the earlier commits again.
 
-![A piece waiting for the piece before it to be merged, with Start now from main anyway](docs/screenshots/split-waiting.png)
+![A split task's card: three stacked pieces ready for review, and the merge order with the first merged and the second to merge next](docs/screenshots/split-parent.png)
+
+![A piece waiting for the piece it builds on to be ready for review, with Start now anyway](docs/screenshots/split-waiting.png)
 
 The parent's card shows how many pieces are merged and one row a piece with its step and state; **Show run** jumps to the piece. **Cancel all** cancels every piece that is not finished. When the task came from a Jira ticket, the pop-up offers to create a sub-task under it for each piece; the piece then uses its sub-task's key in the pull request title.
 

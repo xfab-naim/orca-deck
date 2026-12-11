@@ -806,9 +806,9 @@ function wfNow(run) {
   if (run.stage === 'waiting') {
     const waitsForMerge = (run.after || []).length && !run.force;
     return `<div class="wf-box">
-      <b>${waitsForMerge ? 'Waiting for an earlier piece to be merged' : 'Waiting for room to start'}</b>
-      <p class="dim">${esc(run.hold ? `${run.hold[0].toUpperCase()}${run.hold.slice(1)}.` : 'Starting shortly.')}${waitsForMerge ? ' It then starts by itself from the new main.' : ''}</p>
-      ${waitsForMerge ? `<div class="foot"><span class="dim">Starting now means it will not have the earlier piece's code.</span><button class="btn" data-wf="startPiece" data-id="${id}">Start now from main anyway</button></div>` : ''}
+      <b>${waitsForMerge ? 'Waiting for the piece it builds on' : 'Waiting for room to start'}</b>
+      <p class="dim">${esc(run.hold ? `${run.hold[0].toUpperCase()}${run.hold.slice(1)}.` : 'Starting shortly.')}${waitsForMerge ? ' When it is, this piece starts by itself on top of that piece\'s branch, and its pull request is stacked on that one.' : ''}</p>
+      ${waitsForMerge ? `<div class="foot"><span class="dim">Starting now stacks it on that branch as it is now, or on main if it has no pull request yet.</span><button class="btn" data-wf="startPiece" data-id="${id}">Start now anyway</button></div>` : ''}
     </div>`;
   }
   if (run.stage === 'manual') {
@@ -870,7 +870,7 @@ function pieceState(piece) {
   if (piece.stage === 'done') return ['ok', piece.pr?.state === 'CLOSED' ? 'closed, not merged' : 'ready for review'];
   if (piece.stage === 'cancelled') return ['wait', 'cancelled'];
   if (piece.stage === 'failed') return ['bad', 'failed'];
-  if (piece.stage === 'waiting') return ['wait', (piece.after || []).length && !piece.force ? `waits for piece ${piece.after.map((other) => other.split('-p').at(-1)).join(' and ')}` : 'waits for room'];
+  if (piece.stage === 'waiting') return ['wait', (piece.after || []).length && !piece.force ? `waits for piece ${piece.after.map((other) => other.split('-p').at(-1)).join(' and ')} to be ready` : 'waits for room'];
   if (['questions', 'manual'].includes(piece.stage)) return ['you', piece.stage === 'manual' ? 'your manual test' : 'has questions'];
   const node = WF_NODES.find(([, stages]) => stages.includes(piece.stage));
   return ['run', `${(node?.[0] || piece.stage).toLowerCase()}${['review', 'fix'].includes(piece.stage) ? ` · round ${piece.round}` : ''}`];
@@ -883,6 +883,36 @@ function pieceSteps(piece) {
   const at = stage === 'done' ? 8 : node < 0 ? 0 : node - (node >= 7 ? 1 : 0);
   const now = ['questions', 'manual'].includes(piece.stage) ? 'y' : ['waiting', 'cancelled', 'failed'].includes(piece.stage) ? '' : 'n';
   return `<span class="sp-steps" aria-hidden="true">${Array.from({ length: 8 }, (_, index) => `<i class="${index < at ? 'd' : index === at ? now : ''}"></i>`).join('')}</span>`;
+}
+
+/** A pull request's number from its link, for short labels. */
+const prNumber = (url) => `#${String(url).split('/').pop()}`;
+
+/**
+ * The order to merge a split's pull requests in: each after the ones it needs, so after the one it is stacked
+ * on. Shown as soon as any piece has a pull request; it says when every piece is ready.
+ */
+function mergeOrderHtml(pieces) {
+  const order = pieces.filter((piece) => piece.pr?.url && piece.stage !== 'cancelled').sort((a, b) => a.parent.index - b.parent.index);
+  if (!order.length) return '';
+  const live = pieces.filter((piece) => piece.stage !== 'cancelled');
+  const ready = live.filter((piece) => piece.stage === 'done' || piece.pr?.state === 'MERGED').length;
+  const all = ready === live.length;
+  const next = order.find((piece) => piece.pr.state !== 'MERGED' && piece.pr.state !== 'CLOSED');
+  const stacked = order.some((piece) => piece.stackOn);
+  const rows = order.map((piece, at) => {
+    const merged = piece.pr.state === 'MERGED';
+    const state = merged ? ['ok', 'merged'] : piece.pr.state === 'CLOSED' ? ['bad', 'closed'] : piece.stage === 'done' ? [piece === next ? 'you' : 'ok', piece === next ? 'merge next' : 'ready'] : ['run', 'not ready yet'];
+    // Once the piece it is stacked on is merged, GitHub moves its base to main (when that branch is deleted).
+    const under = piece.stackOn && pieces.find((other) => other.id === piece.stackOn.id);
+    const base = !piece.stackOn ? 'base: main' : under?.pr?.state === 'MERGED' ? `base: main, once piece ${piece.stackOn.index} merged` : `base: piece ${piece.stackOn.index}'s branch`;
+    return `<li class="mo-row${merged ? ' merged' : ''}${piece === next && all ? ' next' : ''}"><span class="sp-n">${at + 1}</span><a href="${esc(piece.pr.url)}" target="_blank" rel="noopener">${esc(prNumber(piece.pr.url))}</a><span class="mo-title">${esc(piece.title)}</span><span class="dim mo-base">${esc(base)}</span><span class="sp-state ${state[0]}">${state[1]}</span></li>`;
+  }).join('');
+  return `<div class="mo">
+    <div class="mo-head"><b>Merge order</b><span class="${all ? 'word good' : 'dim'}">${all ? (next ? 'Every piece is ready: merge from the top' : 'All merged') : `${ready} of ${live.length} pieces ready for review`}</span></div>
+    <ol class="mo-list">${rows}</ol>
+    ${stacked ? '<p class="dim mo-note">Merge each one only after the one above it. When a pull request is merged and its branch deleted, GitHub moves the next one\'s base to main by itself. If you squash merge, rebase the next branch onto main first (<code>git rebase --onto origin/main &lt;old base branch&gt; &lt;branch&gt;</code>) so it does not show the earlier commits again.</p>' : ''}
+  </div>`;
 }
 
 /** A run that was split: it builds nothing itself and shows its pieces. */
@@ -900,7 +930,7 @@ function wfParentCard(run) {
     return `<li class="sp-row"><span class="sp-n">${piece.parent.index}</span>
       <div><div class="sp-line"><b>${esc(piece.title)}</b>${piece.pr ? `<a class="tag info" href="${esc(piece.pr.url)}" target="_blank" rel="noopener">pull request</a>` : ''}${piece.ticket && piece.ticket.key !== run.ticket?.key ? `<a class="tag info" href="${esc(piece.ticket.url)}" target="_blank" rel="noopener">${esc(piece.ticket.key)}</a>` : ''}</div>
       ${piece.summary ? `<div class="sp-scope">${esc(piece.summary)}</div>` : ''}
-      <div class="sp-sub">${pieceSteps(piece)}<span class="sp-state ${state}">${esc(words)}</span></div></div>
+      <div class="sp-sub">${pieceSteps(piece)}<span class="sp-state ${state}">${esc(words)}</span>${piece.stackOn ? ` <span class="sp-dep" title="Its branch was cut from piece ${piece.stackOn.index}'s, and its pull request's base is that branch">· stacked on ${piece.stackOn.index}</span>` : piece.worktree ? ' <span class="dim">· on main</span>' : ''}</div></div>
       <span class="sp-acts"><button class="btn quiet" data-show-run="${esc(piece.id)}">Show run</button></span></li>`;
   }).join('');
   return `<div class="wf-head" data-fold="${id}" title="${min ? 'Show this run' : 'Minimize this run'}">
@@ -917,6 +947,7 @@ function wfParentCard(run) {
       <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${merged}" aria-label="Pieces merged"><i style="width:${percent}%"></i></div>
     </div>
     ${min ? '' : `<ol class="sp-list">${rows || '<li class="dim">The pieces were removed.</li>'}</ol>
+    ${mergeOrderHtml(pieces)}
     ${run.split?.plan ? `<details class="wf-log" data-keep="plan:${id}"${S.open.has(`plan:${run.id}`) ? ' open' : ''}><summary>The plan</summary><p class="sp-plan">${esc(run.split.plan)}</p></details>` : ''}
     <details class="wf-log" data-keep="log:${id}"${S.open.has(`log:${run.id}`) ? ' open' : ''}><summary>History (${run.log.length})</summary><ul>${[...run.log].reverse().map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>`}`;
 }
@@ -933,6 +964,7 @@ function wfCard(run) {
       <button class="wf-min" aria-expanded="${!min}" aria-label="${min ? 'Show' : 'Minimize'} ${esc(run.title)}">${min ? '▸' : '▾'}</button>
       <div class="item-title">${esc(run.title)}</div>
       ${run.parent ? `<button class="tag warn sp-of" data-show-run="${esc(run.parent.id)}" title="One piece of a task that was split. Shows the whole task.">piece ${run.parent.index} of ${run.parent.total} · ${esc(run.parent.title)}</button>` : ''}
+      ${run.stackOn ? `<a class="tag warn" href="${esc(run.stackOn.pr)}" target="_blank" rel="noopener" title="This branch was cut from piece ${run.stackOn.index}'s branch ${esc(run.stackOn.branch)}, and its pull request is stacked on that one">stacked on ${esc(prNumber(run.stackOn.pr))}</a>` : ''}
       ${run.project ? `<span class="tag" title="The Orca project this run works in">${esc(run.project.name)}</span>` : ''}
       ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request${run.pr.state === 'MERGED' ? ' · merged' : ''}</a>` : ''}
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
@@ -1192,10 +1224,10 @@ function splitHtml(run) {
     <h2>Split into ${pieces.length} piece${pieces.length === 1 ? '' : 's'}?</h2>
     <p class="dim">${esc(run.title)}</p>
     ${run.split.plan ? `<details><summary>Why split, and the plan</summary><p class="sp-plan">${esc(run.split.plan)}</p></details>` : ''}
-    <p class="sp-note">Each piece becomes a run of its own with its own branch and pull request. A piece marked <span class="sp-free">free</span> starts right away; one marked <span class="sp-dep">after</span> waits until the piece it names is merged, then starts from the new main.</p>
+    <p class="sp-note">Each piece becomes a run of its own with its own branch and pull request. A piece marked <span class="sp-free">free</span> starts right away; one marked <span class="sp-dep">after</span> waits until the piece it names is ready for review, then starts on top of its branch, and its pull request is stacked on that one. When all are ready you get the order to merge them in.</p>
     <ol class="sp-list">${rows}</ol>
     ${run.ticket ? `<label class="check"><input type="checkbox" name="subtasks"${subtasks ? ' checked' : ''}> <span>Create a Jira sub-task under ${esc(run.ticket.key)} for each piece</span></label>` : ''}
-    <div class="sp-foot"><span class="dim">${pieces.length < 2 ? 'One piece is not a split.' : `${free} start${free === 1 ? 's' : ''} now, ${pieces.length - free} wait${pieces.length - free === 1 ? 's' : ''} for a merge.`}</span><button type="button" class="btn" data-close>Later</button><button type="button" class="btn" data-split="whole">Keep as one task</button><button class="btn primary"${pieces.length < 2 || editing != null ? ' disabled' : ''}>Split into ${pieces.length} runs</button></div>
+    <div class="sp-foot"><span class="dim">${pieces.length < 2 ? 'One piece is not a split.' : `${free} start${free === 1 ? 's' : ''} now, ${pieces.length - free} stack${pieces.length - free === 1 ? 's' : ''} on an earlier piece.`}</span><button type="button" class="btn" data-close>Later</button><button type="button" class="btn" data-split="whole">Keep as one task</button><button class="btn primary"${pieces.length < 2 || editing != null ? ' disabled' : ''}>Split into ${pieces.length} runs</button></div>
   </form>`;
 }
 

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cleanPieces, MAX_PIECES, Workflows } from '../lib/workflow.mjs';
+import { cleanPieces, MAX_PIECES, mergeOrder, Workflows } from '../lib/workflow.mjs';
 
 const piece = (title, after = [], more = {}) => ({ title, branch: `feat/${title.toLowerCase().replace(/\W+/g, '-')}`, summary: `${title} summary`, files: ['src/'], after, spec: `${title} spec`, ...more });
 
@@ -51,7 +51,7 @@ test('a proposed split waits for the user, and one piece is no split', async () 
   assert.equal(single.spec, 'Only spec');
 });
 
-test('accepting a split makes a run per piece; free pieces start, dependent ones wait for the merge', async () => {
+test('accepting a split makes a run per piece; a dependent piece waits until the one it needs is ready, then stacks on it', async () => {
   const states = {};
   const runs = engine({ prState: async (url) => states[url] || 'OPEN' });
   const run = proposed(runs, [piece('A'), piece('B', [1]), piece('C')]);
@@ -64,26 +64,52 @@ test('accepting a split makes a run per piece; free pieces start, dependent ones
 
   await runs.advanceSplits();
   assert.deepEqual(runs.started, ['wf-a-p1', 'wf-a-p3']);
+  assert.equal(a.stackOn, null, 'a free piece starts from main');
   assert.equal(b.stage, 'waiting');
-  assert.match(b.hold, /piece 1 has no pull request yet/);
+  assert.match(b.hold, /piece 1 is not ready for review yet/);
 
-  a.pr = { url: 'pr-a' };
+  a.worktree = { branch: 'feat/a' };
+  a.pr = { url: 'https://github.com/acme/shop/pull/1' };
+  a.stage = 'review';
+  await runs.advanceSplits();
+  assert.equal(b.stage, 'waiting', 'a draft still in bug hunting is not built on');
+
   a.stage = 'done';
   await runs.advanceSplits();
-  assert.match(b.hold, /not merged yet/);
-
-  states['pr-a'] = 'MERGED';
-  a.pr.checkedAt = 0;
-  await runs.advanceSplits();
   assert.equal(b.stage, 'build');
+  assert.deepEqual(b.stackOn, { id: 'wf-a-p1', index: 1, branch: 'feat/a', pr: 'https://github.com/acme/shop/pull/1' });
   assert.equal(run.stage, 'parent', 'the parent stays open while pieces are not merged');
 
   for (const [item, url] of [[b, 'pr-b'], [c, 'pr-c']]) {
-    item.pr = { url, state: 'MERGED' };
+    item.pr = { url };
     item.stage = 'done';
   }
   await runs.advanceSplits();
+  assert.match(run.log.at(-1).text, /Merge in this order: 1\. https:\/\/github.com\/acme\/shop\/pull\/1, 2\. pr-b, 3\. pr-c/);
+
+  for (const item of [a, b, c]) item.pr.state = 'MERGED';
+  await runs.advanceSplits();
   assert.equal(run.stage, 'done');
+});
+
+test('a piece whose earlier piece is already merged starts from main; with two open ones it stacks on the last and merges the other', async () => {
+  const runs = engine();
+  const run = proposed(runs, [piece('A'), piece('B'), piece('C', [1, 2])]);
+  await runs.splitApprove({ id: run.id });
+  const [, a, b, c] = runs.runs;
+  Object.assign(a, { stage: 'done', worktree: { branch: 'feat/a' }, pr: { url: 'pr-a', state: 'OPEN', checkedAt: Date.now() } });
+  Object.assign(b, { stage: 'done', worktree: { branch: 'feat/b' }, pr: { url: 'pr-b', state: 'OPEN', checkedAt: Date.now() } });
+  assert.deepEqual(runs.stackOf(c), { stackOn: { id: 'wf-a-p2', index: 2, branch: 'feat/b', pr: 'pr-b' }, mergeIn: ['feat/a'] });
+  a.pr.state = 'MERGED';
+  assert.deepEqual(runs.stackOf(c), { stackOn: { id: 'wf-a-p2', index: 2, branch: 'feat/b', pr: 'pr-b' }, mergeIn: [] });
+  b.pr.state = 'MERGED';
+  assert.deepEqual(runs.stackOf(c), { stackOn: null, mergeIn: [] });
+});
+
+test('the merge order follows the pieces and leaves out cancelled ones and ones without a pull request', () => {
+  const at = (index, more) => ({ parent: { index }, stage: 'done', ...more });
+  const order = mergeOrder([at(3, { pr: { url: 'c' } }), at(1, { pr: { url: 'a' } }), at(2, { stage: 'cancelled', pr: { url: 'b' } }), at(4, {})]);
+  assert.deepEqual(order.map((piece) => piece.pr.url), ['a', 'c']);
 });
 
 test('pieces wait while there is no room, and a waiting piece can be started without its merge', async () => {
@@ -106,7 +132,7 @@ test('a cancelled earlier piece holds the piece after it, and cancelling the par
   await runs.splitApprove({ id: run.id });
   await runs.cancel({ id: 'wf-a-p1' });
   await runs.advanceSplits();
-  assert.match(runs.runs[2].hold, /piece 1 was cancelled/);
+  assert.match(runs.runs[2].hold, /piece 1 was cancelled, so there is nothing to build on/);
   await runs.cancel({ id: run.id });
   assert.deepEqual(runs.runs.map((item) => item.stage), ['cancelled', 'cancelled', 'cancelled']);
 });

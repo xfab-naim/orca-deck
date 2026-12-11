@@ -571,3 +571,16 @@ button.sp-of:hover { text-decoration: underline; }
 .pr-stats-head span:first-child { color: var(--text); font-weight: 600; }
 @media (max-width: 700px) { .pr-stats-head { grid-template-columns: 1fr auto; } }
 @media (max-width: 700px) { .pr-usage { grid-template-columns: 1fr; } }
+/* the order to merge a split's stacked pull requests in */
+.mo { margin: 12px 0 4px; padding: 10px 12px; border: 1px solid var(--btn-line); }
+.mo-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }
+.mo-head b { text-transform: uppercase; letter-spacing: 0.06em; font-size: 12px; }
+.mo-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.mo-row { display: grid; grid-template-columns: 1.6em auto minmax(0, 1fr) auto auto; gap: 4px 12px; align-items: baseline; padding: 5px 0; border-top: 1px dashed var(--line); font-size: 13px; }
+.mo-row a { font-family: var(--mono); }
+.mo-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mo-base { font-family: var(--mono); font-size: 12px; }
+.mo-row.merged .mo-title { color: var(--dim); text-decoration: line-through; }
+.mo-row.next { background: color-mix(in srgb, var(--attn) 8%, transparent); }
+.mo-note { margin: 8px 0 0; font-size: 12px; }
+@media (max-width: 640px) { .mo-row { grid-template-columns: 1.4em auto minmax(0, 1fr); } .mo-base, .mo-row .sp-state { grid-column: 3; } }
