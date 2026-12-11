@@ -9,7 +9,7 @@ import { dirname, extname, join, normalize } from 'node:path';
 import { HOME, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
-import { approve, lookupPullRequest, myLatestReview, pullRequests } from './lib/github.mjs';
+import { approve, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
 import { ReviewLoop } from './lib/review-loop.mjs';
@@ -197,10 +197,25 @@ const READERS = {
     data.stats = await agentStats(data.agents, data.worktrees).catch((error) => (console.error(`stats: ${error.message}`), null));
     return data;
   },
-  github: pullRequests,
+  async github() {
+    const data = await pullRequests();
+    // The review history changes slowly and costs extra calls, so it is read every ten minutes at most.
+    if (Date.now() - reviewHistory.at > 10 * 60_000) {
+      reviewHistory.at = Date.now();
+      // From the earlier of the month's start and 30 days ago: enough for this month and the 30-day average.
+      const monthStart = new Date();
+      monthStart.setDate(1);
+      monthStart.setHours(0, 0, 0, 0);
+      reviewsSince(Math.min(monthStart.getTime(), Date.now() - 30 * 86_400_000))
+        .then((list) => (reviewHistory.list = list))
+        .catch((error) => console.error(`review history: ${error.message}`));
+    }
+    return { ...data, reviewed: reviewHistory.list };
+  },
   jira: () => jiraTickets(jiraRange),
 };
 const inFlight = {};
+const reviewHistory = { at: 0, list: null };
 
 /** Reads one source into its slice. Concurrent callers share one read. */
 function refresh(name) {

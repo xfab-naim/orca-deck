@@ -238,7 +238,31 @@ function prMore(pr) {
   return `${html}</div>`;
 }
 
+/** How many pull requests you reviewed today, this week (from Monday), this month, and a day on average. */
+function renderPrStats() {
+  const list = S.github.reviewed;
+  if (!list) return setHtml($('#prStats'), S.github.at ? '<span class="dim">Reading your review history…</span>' : '');
+  const day = new Date();
+  day.setHours(0, 0, 0, 0);
+  const week = new Date(day);
+  week.setDate(day.getDate() - ((day.getDay() + 6) % 7));
+  const month = new Date(day);
+  month.setDate(1);
+  // A pull request reviewed twice in a period counts once in it.
+  const since = (from) => new Set(list.filter((review) => Date.parse(review.at) >= from).map((review) => review.url)).size;
+  // The average counts each pull request once a day, over the last 30 days.
+  const from = day.getTime() - 29 * 86_400_000;
+  const perDay = new Set(list.filter((review) => Date.parse(review.at) >= from).map((review) => `${new Date(review.at).toDateString()} ${review.url}`)).size;
+  const average = perDay / 30;
+  const stat = (number, label, title) => `<span title="${title}"><b>${number}</b> ${label}</span>`;
+  setHtml(
+    $('#prStats'),
+    `<span class="dim">Reviewed</span>${stat(since(day.getTime()), 'today', 'Pull requests you reviewed since midnight')}${stat(since(week.getTime()), 'this week', 'Since Monday')}${stat(since(month.getTime()), 'this month', 'Since the 1st')}${stat(average.toFixed(average < 10 ? 1 : 0), 'a day on average', 'Over the last 30 days, weekends included. A pull request reviewed on two days counts on both.')}`,
+  );
+}
+
 function renderPrs() {
+  renderPrStats();
   const count = (tab) => S.github.prs.filter((pr) => tabOf(pr) === tab).length;
   setHtml(
     $('#prTabs'),
@@ -344,7 +368,7 @@ function openLoop() {
   dialog.innerHTML = `<form data-form="review-loop" class="rl-form">
     <h2>Review loop</h2>
     <p class="dim">A queue and a pool of agents. Each pass reads GitHub and queues a <code>/review-pr</code> job for each pull request waiting on your review, and a <code>/fix-pr</code> job for each of yours with conflicts, failing CI or unresolved comments. The pool runs at most <b>Sessions at once</b> of them and starts the next queued job as soon as one is done. A job waits while a session is active in its pull request's worktree. The same commit is not reviewed twice, and the same problems are not fixed twice.</p>
-    <label class="rl-switch"><input type="checkbox" name="enabled"${set.enabled ? ' checked' : ''}><span></span> Loop on</label>
+    <label class="rl-switch"><input type="checkbox" name="enabled" role="switch"${set.enabled ? ' checked' : ''}><span class="rl-track" aria-hidden="true"></span><span class="rl-say"><b>Review loop</b><small class="rl-on">On: it fills the queue on a timer and starts agents by itself</small><small class="rl-off">Off: nothing starts by itself; Review and fix start at once</small></span></label>
     <div class="rl-grid">
       <label>Sessions at once (pool size)<input type="number" name="maxSessions" min="1" max="10" step="1" value="${set.maxSessions}" required>
         <small>Its own cap. The deck-wide cap of ${loop.maxAgents} agents and the memory guard still apply.</small></label>
