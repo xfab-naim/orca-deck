@@ -210,6 +210,8 @@ how many of your own threads were addressed (`yours 3/5 addressed`, meaning reso
 A queue and a pool of agents, off by default. It reviews the pull requests waiting on you, and fixes your own pull requests (conflicts, failing CI, unresolved comments).
 The bar above the pull request tabs switches it on: **Set up** (or **Settings**) opens its settings.
 
+<img src="docs/screenshots/review-loop.png" alt="The review loop bar: four pool slots busy, three jobs queued in order, one waiting because a session is active in its worktree" width="640">
+
 - **Pass:** every **Minutes between passes** (5 to 1440), the loop reads GitHub and Orca and adds a job to the back of the queue for each pull request that qualifies, the one waiting longest first. Jobs already queued keep their place; jobs that no longer apply leave the queue. Switching the loop on, changing the interval, or **Run pass now** runs a pass right away, and a pass also runs a minute after Orca Deck starts.
 - **Pool:** **Sessions at once** (1 to 10) is the pool size. The pool runs at most that many of its agents and, every few seconds, starts the next queued job as soon as one of them is done, without waiting for the next pass. With 4, four jobs run and the rest wait their turn. The deck-wide agent limit and the memory guard still apply; a job they hold back keeps its place.
 - **Active sessions:** a job waits in the queue while a session is active in its pull request's worktree (a worktree linked to it or on its branch): an agent there that is working, waiting or blocked. An agent that finished and was left open does not count. Jobs behind it are not held up.
@@ -266,12 +268,18 @@ If an agent stops without one, the run shows **Ask it again**. Runs are kept in 
 
 Some tasks are really several changes. When the first agent finds that a task is better as several pull requests, it proposes a split instead of a spec: a list of pieces in build order, each with a title, what it delivers, the files it will mostly touch, its own spec, and the earlier pieces it needs merged first. Nothing is built until you decide.
 
+<img src="docs/screenshots/split-dialog.png" alt="The split pop-up: four pieces, two free to start and two waiting for piece 1, with Edit, join and drop on each, a Jira sub-task checkbox, and the Keep as one task and Split into 4 runs buttons" width="720">
+
 The split opens in a pop-up. There you can edit a piece (title, scope, spec, what it waits for), join it into the piece above, or drop it. Then choose:
 
 - **Split into N runs**: the run becomes a parent that builds nothing and lists its pieces. Each piece is a run of its own with its own worktree, branch and pull request. It skips the questions, since they were answered for the whole task, and its builder gets the piece's spec and the overall plan.
 - **Keep as one task**: the first agent writes one spec for the whole task and the run goes on as usual.
 
 A piece marked `free` starts as soon as the limits on agents and memory leave room. A piece marked `after 1` waits until piece 1's pull request is merged on GitHub (asked every two minutes), then starts from the new main. Its card has **Start now from main anyway** when you do not want to wait. A piece whose earlier piece was cancelled or failed stays waiting until you start it or cancel it.
+
+![A split task's card: 1 of 3 pieces merged, one piece building and one waiting for piece 2](docs/screenshots/split-parent.png)
+
+![A piece waiting for the piece before it to be merged, with Start now from main anyway](docs/screenshots/split-waiting.png)
 
 The parent's card shows how many pieces are merged and one row a piece with its step and state; **Show run** jumps to the piece. **Cancel all** cancels every piece that is not finished. When the task came from a Jira ticket, the pop-up offers to create a sub-task under it for each piece; the piece then uses its sub-task's key in the pull request title.
 
