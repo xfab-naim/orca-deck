@@ -799,16 +799,23 @@ function manualTest(run, item, index) {
     item = { ...item, text: doing.split(/(?<=\.)\s/)[0].slice(0, 140), steps: [doing], expect: expect ? expect[0].toUpperCase() + expect.slice(1) : '' };
     if (item.steps[0] === item.text) item.steps = [];
   }
-  const row = (kind, label, text) => (text ? `<div class="mt-row ${kind}"><span class="mt-k">${label}</span><p>${esc(text)}</p></div>` : '');
+  // Steps are {do, commands}; older ones are plain text. A setup from older tests comes first.
+  const steps = [...(item.setup ? [{ do: `Before you start: ${item.setup}` }] : []), ...item.steps.map((step) => (typeof step === 'string' ? { do: step } : step))];
+  const step = (each) => `<li>${each.do ? `<span>${richText(each.do)}</span>` : ''}${each.commands ? `<pre class="mt-cmd" title="Click to select it all; selected text is copied">${esc(each.commands)}</pre>` : ''}</li>`;
   return `<div class="mt${item.done ? ' done' : ''}">
-    <label class="mt-head">${box}<span class="mt-n">Test ${index + 1}</span><b>${esc(item.text)}</b>${item.done ? '<span class="word good">passed</span>' : ''}</label>
+    <label class="mt-head">${box}<b>Test ${index + 1}: ${richText(item.text)}</b>${item.done ? '<span class="word good">passed</span>' : ''}</label>
     ${item.done ? '' : `${item.skipIf ? `<div class="mt-skip">Skip this test if ${esc(item.skipIf.replace(/^skip (it |this )?if /i, ''))}</div>` : ''}
-    ${row('', 'Before you start', item.setup)}
-    ${item.steps.length ? `<div class="mt-row"><span class="mt-k">Steps</span><ol class="mt-steps${item.steps.length === 1 ? ' one' : ''}">${item.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol></div>` : ''}
-    ${row('pass', 'Passes if', item.expect)}
-    ${row('fail', 'Fails if', item.fail)}
+    <ol class="mt-steps">${steps.map(step).join('')}${item.expect ? `<li class="mt-expect"><b class="mt-label">Expected:</b> ${richText(item.expect)}</li>` : ''}</ol>
+    ${item.fail ? `<div class="mt-fail"><b class="mt-label">It is broken if:</b> ${richText(item.fail)}</div>` : ''}
     <div class="mt-foot"><button type="button" class="btn quiet" data-mt-fail="${id}" data-index="${index}">It failed: tell the builder</button></div>`}
   </div>`;
+}
+
+/** Text from an agent with its \`code\` and **bold** marks shown, and nothing else taken as markup. */
+function richText(text) {
+  return esc(text)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 }
 
 /** What the run needs right now: an agent's progress, or something for the user to do. */

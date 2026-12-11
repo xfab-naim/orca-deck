@@ -167,13 +167,13 @@ test('a Jira sub-task is made per piece when asked, and a failure does not stop 
 test('manual tests keep their parts, and an old plain line is one test', async () => {
   const { cleanChecklist } = await import('../lib/workflow.mjs');
   const [full, old, bare] = cleanChecklist([
-    { title: 'Export a CSV', setup: 'Sign in as admin', steps: ['Open Customers', 'Click "Export"', ''], expect: 'A file customers.csv downloads', fail: 'Nothing downloads', skipIf: '' },
+    { title: 'Export a CSV', setup: 'Sign in as admin', steps: ['Open Customers', { do: 'Make data:', commands: 'npm run seed' }, 'Click "Export"', ''], expect: 'A file customers.csv downloads', fail: 'Nothing downloads', skipIf: '' },
     'Click Export and see a file',
     { steps: ['Open Settings'] },
     null,
     { title: '' },
   ]);
-  assert.deepEqual(full, { text: 'Export a CSV', setup: 'Sign in as admin', steps: ['Open Customers', 'Click "Export"'], expect: 'A file customers.csv downloads', fail: 'Nothing downloads', skipIf: '', done: false });
+  assert.deepEqual(full, { text: 'Export a CSV', setup: 'Sign in as admin', steps: [{ do: 'Open Customers', commands: '' }, { do: 'Make data:', commands: 'npm run seed' }, { do: 'Click "Export"', commands: '' }], expect: 'A file customers.csv downloads', fail: 'Nothing downloads', skipIf: '', done: false });
   assert.deepEqual(old, { text: 'Click Export and see a file', done: false });
   assert.equal(bare.text, 'Open Settings');
   assert.equal(cleanChecklist('x').length, 0);
@@ -189,5 +189,6 @@ test('asking for step-by-step tests sends the builder back, and the rewritten te
   await runs.handle(run, { event: 'tested', answer: 'Rewritten.', changed: false, checklist: [{ title: 'Open it', steps: ['Click Open'], expect: 'It opens' }, { title: 'Close it', steps: ['Click Close'], expect: 'It closes' }] });
   assert.equal(run.stage, 'manual');
   assert.deepEqual(run.checklist.map((item) => [item.text, item.done]), [['Open it', true], ['Close it', false]]);
+  assert.deepEqual(run.checklist[0].steps, [{ do: 'Click Open', commands: '' }]);
   await assert.rejects(runs.rewriteTests({ id: 'wf-m' }).then(() => runs.rewriteTests({ id: 'wf-m' })), /not in manual testing/);
 });

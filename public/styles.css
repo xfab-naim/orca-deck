@@ -585,32 +585,32 @@ button.sp-of:hover { text-decoration: underline; }
 .mo-note { margin: 8px 0 0; font-size: 12px; }
 @media (max-width: 640px) { .mo-row { grid-template-columns: 1.4em auto minmax(0, 1fr); } .mo-base, .mo-row .sp-state { grid-column: 3; } }
 
-/* ---- manual tests: one block a test, with its steps and what passing and failing look like ---- */
-.mt { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--btn-line); background: var(--bg); }
-.mt.done { padding: 6px 12px; opacity: 0.75; }
-.wf-box label.mt-head { display: flex; align-items: baseline; gap: 10px; margin: 0; cursor: pointer; }
+/* ---- manual tests: one block a test, numbered steps with commands to paste, and what passing looks like ---- */
+.mt { margin: 10px 0; padding: 12px 14px; border: 1px solid var(--btn-line); background: var(--bg); }
+.mt.done { padding: 6px 14px; opacity: 0.75; }
+.wf-box label.mt-head { display: flex; align-items: baseline; gap: 10px; margin: 0; color: var(--text); font-size: 14px; cursor: pointer; }
 .mt-head input { margin: 0; transform: translateY(2px); }
-.mt-n { font-family: var(--mono); font-size: 12px; color: var(--dim); white-space: nowrap; }
-.mt-head b { font-weight: 600; }
+.mt-head b { font-family: var(--mono); font-weight: 700; }
 .mt-head .word { margin-left: auto; font-size: 12px; }
-.mt-skip { margin: 6px 0 0 26px; font-size: 12px; color: var(--warn); }
-.mt-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 2px 12px; margin: 8px 0 0 26px; font-size: 13px; }
-.mt-row p { margin: 0; white-space: pre-wrap; }
-.mt-k { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; padding-top: 1px; }
-.mt-row.pass .mt-k { color: var(--good); }
-.mt-row.fail .mt-k { color: var(--bad); }
-.mt-steps { margin: 0; padding-left: 1.4em; }
-.mt-steps li { margin: 0 0 3px; padding-left: 2px; }
-.mt-steps li::marker { font-family: var(--mono); color: var(--dim); }
+.mt-skip { margin: 6px 0 0; font-size: 12px; color: var(--warn); }
+.mt-steps { margin: 10px 0 0; padding-left: 1.8em; font: 13px/1.6 var(--mono); }
+.mt-steps li { margin: 0 0 6px; padding-left: 4px; overflow-wrap: anywhere; }
+.mt-steps li::marker { color: var(--dim); }
+.mt-steps code, .mt-fail code, .mt-head code { color: var(--working); background: none; padding: 0; font: inherit; }
+.mt-steps b { color: var(--text); }
+.mt-cmd { margin: 4px 0 2px; padding: 6px 10px; border-left: 2px solid var(--working); background: color-mix(in srgb, var(--working) 6%, transparent); color: var(--working); font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; cursor: copy; }
+.mt-expect .mt-label { color: var(--good); }
+.mt-fail { margin: 4px 0 0 1.8em; padding-left: 4px; font: 12.5px/1.6 var(--mono); color: var(--dim); }
+.mt-fail .mt-label { color: var(--bad); }
 .mt-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
-@media (max-width: 640px) { .mt-row { grid-template-columns: 1fr; margin-left: 0; } .mt-skip { margin-left: 0; } }
-.wf-box details.reported summary { cursor: pointer; }
 .mt-open { display: grid; gap: 4px; margin: 10px 0 0; }
 .mt-open code { display: block; padding: 8px 10px; border: 1px solid var(--btn-line); background: var(--bg); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.mt-k { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
 .mt-summary { margin: 8px 0 0; font-size: 13px; }
 .mt-summary summary { cursor: pointer; color: var(--dim); }
 .mt-summary p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); }
 .mt-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 14px 0 4px; font-size: 13px; }
 .mt-count b { font-family: var(--mono); }
 .mt-count .btn { margin-left: auto; }
-.mt-steps.one { list-style: none; padding-left: 0; }
+.wf-box details.reported summary { cursor: pointer; }
+@media (max-width: 640px) { .mt-steps { padding-left: 1.4em; } .mt-fail { margin-left: 0; } }
