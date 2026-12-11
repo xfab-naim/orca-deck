@@ -786,6 +786,27 @@ function wfStepper(run) {
   return `<div class="graph">${each(0, 2)}${link(1)}${back}${link(4)}${node(WF_NODES[5], 5)}${link(5)}${loop}${link(7)}${node(WF_NODES[8], 8)}</div>`;
 }
 
+/**
+ * One manual test: what it checks, what to have ready, each step to do, and what passing and failing look
+ * like. A ticked test folds to its title. Tests from before they had parts show as one line.
+ */
+function manualTest(run, item, index) {
+  const id = esc(run.id);
+  const box = `<input type="checkbox" data-wf-check="${id}" data-index="${index}"${item.done ? ' checked' : ''} aria-label="Test ${index + 1} passed">`;
+  const parts = item.steps?.length || item.setup || item.expect;
+  if (!parts) return `<label class="check">${box} <span>${esc(item.text)}</span></label>`;
+  const row = (kind, label, text) => (text ? `<div class="mt-row ${kind}"><span class="mt-k">${label}</span><p>${esc(text)}</p></div>` : '');
+  return `<div class="mt${item.done ? ' done' : ''}">
+    <label class="mt-head">${box}<span class="mt-n">Test ${index + 1}</span><b>${esc(item.text)}</b>${item.done ? '<span class="word good">passed</span>' : ''}</label>
+    ${item.done ? '' : `${item.skipIf ? `<div class="mt-skip">Skip this test if ${esc(item.skipIf.replace(/^skip (it |this )?if /i, ''))}</div>` : ''}
+    ${row('', 'Before you start', item.setup)}
+    ${item.steps.length ? `<div class="mt-row"><span class="mt-k">Steps</span><ol class="mt-steps">${item.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol></div>` : ''}
+    ${row('pass', 'Passes if', item.expect)}
+    ${row('fail', 'Fails if', item.fail)}
+    <div class="mt-foot"><button type="button" class="btn quiet" data-mt-fail="${id}" data-index="${index}">It failed: tell the builder</button></div>`}
+  </div>`;
+}
+
 /** What the run needs right now: an agent's progress, or something for the user to do. */
 function wfNow(run) {
   const id = esc(run.id);
@@ -818,12 +839,13 @@ function wfNow(run) {
       ${run.reply ? `<div class="reported"><b>The builder answered</b> <span class="dim">${ago(run.reply.at)} ago · ${run.reply.changed ? (run.reply.retested ? 'code changed and tested again' : 'code changed, no new test needed') : 'no code change, so no new test'}</span><p class="dim">You: ${esc(run.reply.asked)}</p><p>${esc(run.reply.text)}</p></div>` : ''}
       ${run.testSummary && run.testSummary !== run.reply?.text ? `<p class="dim">${esc(run.testSummary)}</p>` : ''}
       ${run.howToRun ? `<p><span class="dim">How to open it:</span> ${esc(run.howToRun)}</p>` : ''}
-      ${run.checklist.map((item, index) => `<label class="check"><input type="checkbox" data-wf-check="${id}" data-index="${index}"${item.done ? ' checked' : ''}> <span>${esc(item.text)}</span></label>`).join('')}
+      ${run.checklist.length ? `<div class="mt-count dim">${run.checklist.filter((item) => item.done).length} of ${plural(run.checklist.length, 'test')} passed. Tick a test when it passes; a ticked one folds away.</div>` : ''}
+      ${run.checklist.map((item, index) => manualTest(run, item, index)).join('')}
       <div class="foot">
         <span class="dim">${run.options.askBeforePr ? 'Tick everything, then create the pull request.' : 'The pull request is created when the last item is ticked.'}</span>
         ${run.options.askBeforePr ? `<button class="btn primary" data-wf="createPr" data-id="${id}"${allDone ? '' : ' disabled'}>Create draft pull request</button>` : ''}
       </div>
-      <details><summary>Found a problem, or have a question?</summary>
+      <details data-problem="${id}"><summary>Found a problem, or have a question?</summary>
         <form data-form="wf-problem" data-id="${id}"><textarea name="problem" rows="2" aria-label="What went wrong, or your question" placeholder="What went wrong and what you expected, or a question. Paste or drop pictures here." data-shots="problem:${id}"></textarea>${shotsHtml(`problem:${run.id}`)}
         <div class="foot"><button class="btn">Send back to the builder</button></div></form>
       </details>
@@ -1428,6 +1450,20 @@ document.addEventListener('click', (event) => {
   if (button?.dataset.wf === 'new') {
     $('#wfNew').hidden = !$('#wfNew').hidden;
     if (!$('#wfNew').hidden) $('#wfTask').focus();
+    return;
+  }
+  // "It failed" on a manual test opens the problem form with the test named, ready for what was seen.
+  if (button?.dataset.mtFail) {
+    const card = button.closest('.wf');
+    const run = S.workflows.find((item) => item.id === button.dataset.mtFail);
+    const test = run?.checklist[Number(button.dataset.index)];
+    const details = card?.querySelector('details[data-problem]');
+    const field = details?.querySelector('textarea[name=problem]');
+    if (!test || !field) return;
+    details.open = true;
+    field.value = `Test ${Number(button.dataset.index) + 1} failed: "${test.text}".\nAt step: \nWhat I saw: `;
+    field.focus();
+    field.setSelectionRange(field.value.indexOf('At step: ') + 9, field.value.indexOf('At step: ') + 9);
     return;
   }
   if (event.target.closest('[data-show-run]')) return showRun(event.target.closest('[data-show-run]').dataset.showRun);

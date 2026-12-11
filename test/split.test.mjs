@@ -163,3 +163,18 @@ test('a Jira sub-task is made per piece when asked, and a failure does not stop 
   assert.equal(runs.runs[2].ticket.key, 'SHOP-7');
   assert.match(runs.runs[2].log.at(-1).text, /No Jira sub-task/);
 });
+
+test('manual tests keep their parts, and an old plain line is one test', async () => {
+  const { cleanChecklist } = await import('../lib/workflow.mjs');
+  const [full, old, bare] = cleanChecklist([
+    { title: 'Export a CSV', setup: 'Sign in as admin', steps: ['Open Customers', 'Click "Export"', ''], expect: 'A file customers.csv downloads', fail: 'Nothing downloads', skipIf: '' },
+    'Click Export and see a file',
+    { steps: ['Open Settings'] },
+    null,
+    { title: '' },
+  ]);
+  assert.deepEqual(full, { text: 'Export a CSV', setup: 'Sign in as admin', steps: ['Open Customers', 'Click "Export"'], expect: 'A file customers.csv downloads', fail: 'Nothing downloads', skipIf: '', done: false });
+  assert.deepEqual(old, { text: 'Click Export and see a file', done: false });
+  assert.equal(bare.text, 'Open Settings');
+  assert.equal(cleanChecklist('x').length, 0);
+});

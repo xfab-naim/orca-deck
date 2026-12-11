@@ -252,7 +252,11 @@ The skill lives in `skills/fix-pr/SKILL.md`. The server copies it to `~/.claude/
 2. **Set up.** A new Orca worktree and branch from the latest `origin/main`, and a new Claude session in it.
 3. **Build.** That session implements the spec.
 4. **Self-test.** It runs the app (beta build, dev profile) and tests end to end, in a new Brave window started in debug mode if it needs a browser.
-5. **Manual test.** You get a checklist. Tick every item to go on, or send a problem or a question back to the builder. The builder decides what it needs: an answer alone changes no code and is not tested again, and your ticks stay; a change to how the app behaves is tested again and comes with a new checklist.
+5. **Manual test.** You get a list of tests. Each one says what it checks, what to have ready before you start, the exact steps (the screen, the button as it reads, the values to type), what you see when it passes and when it fails, and when it can be skipped. Tick a test when it passes; it folds away. **It failed: tell the builder** opens the problem form with the test named. Tick every test to go on, or send a problem or a question back to the builder.
+
+   <img src="docs/screenshots/manual-tests.png" alt="Manual tests: one passed and folded, two more each with Before you start, numbered steps, Passes if and Fails if" width="720">
+
+   The builder decides what it needs: an answer alone changes no code and is not tested again, and your ticks stay; a change to how the app behaves is tested again and comes with a new checklist.
 6. **Draft pull request.** With a description, screenshots and what a reviewer should verify. With "Ask me before the pull request is created" on (the default) it waits for your button.
 7. **Bug hunt.** A second agent reviews and tests the pull request. Its bug list goes privately to the builder, who fixes it and gets CI green, then the hunter looks again. Ends when the hunter finds nothing, or after 3 rounds.
 8. **Ready.** A last agent marks the pull request ready for review.
