@@ -225,6 +225,8 @@ Before a job starts it is checked again against the pull request as last read, a
 A commit the loop has reviewed is not reviewed again until new commits are pushed. A fix is not started again for the same commit, problems and comment count, and the loop fixes one pull request at most 3 times until nothing is left to fix; after that it is left to you.
 The bar shows the pool's slots, the queue in order with why each job waits, and an activity log (passes, starts, drops, errors). **✕** takes a job out of the queue; it comes back only when its pull request changes.
 The loop's sessions show on their rows marked `loop` with the model, and close themselves when done (a review once posted, a fix once nothing is left), like any other.
+A review the loop started that stops without posting (an error, the Mac going to sleep mid-answer) has its session closed and is queued again at the next pass, at most twice for the same commit; the activity log keeps the agent's last message. A review asked for by hand that stops this way stays open for a look.
+A review that is on GitHub while its agent still shows as working (a background command that hangs) is closed ten minutes after it was posted.
 The settings, the queue and the log are kept in `review-loop.json` in the data folder.
 
 ## Fixing your own pull requests

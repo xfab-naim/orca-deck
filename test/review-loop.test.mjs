@@ -191,3 +191,21 @@ test('a review you ask for joins the queue ahead of the loop jobs and keeps your
   assert.deepEqual(state.started.map((item) => [item.key, item.runner.model, item.dryRun, item.manual]), [['acme/web#3', 'fable', true, true]]);
   assert.equal(loop.seen['review:acme/web#3'], 'sha3', 'the loop does not review the same commit again');
 });
+
+test('a review that ends without being posted is queued again, a limited number of times', async () => {
+  const { loop, state } = pool([pr(1)]);
+  loop.configure({ enabled: true });
+  await loop.tick();
+  assert.equal(state.started.length, 1);
+  for (let round = 1; round <= 3; round += 1) {
+    state.busy = 0;
+    loop.ended({ key: 'acme/web#1', kind: 'review', status: 'stopped' }, 'API Error: Your computer went to sleep mid-response.');
+    assert.match(loop.log[0].text, round <= 2 ? /queued again/ : /left to you/);
+    assert.match(loop.log[0].text, /went to sleep/);
+    loop.runNow();
+    await loop.tick();
+    assert.equal(state.started.length, round <= 2 ? round + 1 : 3);
+  }
+  loop.ended({ key: 'acme/web#1', kind: 'review', status: 'closed' });
+  assert.equal(loop.retries['review:acme/web#1'], 3, 'a session you closed is not retried');
+});

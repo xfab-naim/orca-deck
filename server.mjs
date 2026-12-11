@@ -84,7 +84,11 @@ async function settleReviews(agents) {
   if (settling || !reviews.length) return;
   settling = true;
   try {
-    const end = (review, status) => Object.assign(review, { status, endedAt: Date.now() });
+    const end = (review, status) => {
+      Object.assign(review, { status, endedAt: Date.now() });
+      reviewLoop.ended(review, agents.find((item) => item.handle === review.handle)?.lastMessage || review.shell || '');
+      return review;
+    };
     for (const review of reviews.filter((item) => item.status === 'running')) {
       const agent = agents.find((item) => item.handle === review.handle);
       if (!agent) {
@@ -100,6 +104,16 @@ async function settleReviews(agents) {
       }
       if (agent.state !== 'done' || agent.wait) {
         review.checks = 0;
+        // A review that is on GitHub while its agent still shows as working (a background command
+        // that hangs keeps it so, once for hours) is closed ten minutes after it was posted.
+        if (review.kind !== 'fix' && !review.dryRun && agent.state === 'working' && Date.now() - review.startedAt > 20 * 60_000 && Date.now() - (review.postCheckAt || 0) > 5 * 60_000) {
+          review.postCheckAt = Date.now();
+          const posted = findPr(review.key)?.myReview || (await myLatestReview(review.key).catch(() => null));
+          if (posted && Date.parse(posted.at) > review.startedAt && Date.now() - Date.parse(posted.at) > 10 * 60_000) {
+            await closeSession(review.handle).catch((error) => console.error(`Could not close ${review.handle}: ${error.message}`));
+            end(review, 'posted');
+          }
+        }
         continue;
       }
       // "Done" must be this run's own, and a fix is given time: GitHub takes a while to see a push.
@@ -129,6 +143,9 @@ async function settleReviews(agents) {
         await closeSession(review.handle).catch((error) => console.error(`Could not close ${review.handle}: ${error.message}`));
         end(review, 'posted');
       } else if (++review.checks >= REVIEW_CHECKS) {
+        // The loop queues a review that stopped without posting again, so its session is closed
+        // here; its last message is kept in the loop's log. One asked for by hand stays open for a look.
+        if (review.loop) await closeSession(review.handle).catch((error) => console.error(`Could not close ${review.handle}: ${error.message}`));
         end(review, 'stopped');
       }
     }
