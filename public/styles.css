@@ -561,8 +561,13 @@ button.sp-of:hover { text-decoration: underline; }
 .wf > .sp-list { margin: 10px 0; }
 @media (max-width: 640px) { .sp-row { grid-template-columns: 1.4em minmax(0, 1fr); } .sp-row > .sp-acts { grid-column: 2; } }
 
-/* ---- your review counts, one row above the pull request tabs ---- */
-.pr-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 0 0 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+/* ---- your review counts, above the pull request tabs: tiles and a bar a day, like the Agents panel ---- */
+.pr-stats { margin: 0 0 4px; }
 .pr-stats:empty { display: none; }
-.pr-stats b { font-family: var(--mono); font-size: 15px; color: var(--text); margin-right: 3px; }
-.pr-stats span:not(.dim) { color: var(--dim); white-space: nowrap; }
+.pr-usage { grid-template-columns: minmax(0, 1fr) 210px; }
+.pr-days { grid-template-columns: repeat(14, 1fr); gap: 3px; }
+.pr-days .weekend i { opacity: 0.55; }
+.pr-stats-head { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 12px; margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
+.pr-stats-head span:first-child { color: var(--text); font-weight: 600; }
+@media (max-width: 700px) { .pr-stats-head { grid-template-columns: 1fr auto; } }
+@media (max-width: 700px) { .pr-usage { grid-template-columns: 1fr; } }

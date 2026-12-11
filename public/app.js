@@ -238,26 +238,54 @@ function prMore(pr) {
   return `${html}</div>`;
 }
 
-/** How many pull requests you reviewed today, this week (from Monday), this month, and a day on average. */
+/**
+ * Your reviews at the top of the pull requests: today, this week (from Monday), this month and a day on
+ * average, as tiles like the Agents panel's, with a bar a day for the last 14 days.
+ */
 function renderPrStats() {
   const list = S.github.reviewed;
   if (!list) return setHtml($('#prStats'), S.github.at ? '<span class="dim">Reading your review history…</span>' : '');
-  const day = new Date();
-  day.setHours(0, 0, 0, 0);
-  const week = new Date(day);
-  week.setDate(day.getDate() - ((day.getDay() + 6) % 7));
-  const month = new Date(day);
+  const DAY = 86_400_000;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const week = new Date(today);
+  week.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  const month = new Date(today);
   month.setDate(1);
   // A pull request reviewed twice in a period counts once in it.
-  const since = (from) => new Set(list.filter((review) => Date.parse(review.at) >= from).map((review) => review.url)).size;
-  // The average counts each pull request once a day, over the last 30 days.
-  const from = day.getTime() - 29 * 86_400_000;
-  const perDay = new Set(list.filter((review) => Date.parse(review.at) >= from).map((review) => `${new Date(review.at).toDateString()} ${review.url}`)).size;
-  const average = perDay / 30;
-  const stat = (number, label, title) => `<span title="${title}"><b>${number}</b> ${label}</span>`;
+  const count = (from, to = Infinity) => new Set(list.filter((review) => Date.parse(review.at) >= from && Date.parse(review.at) < to).map((review) => review.url)).size;
+  // Each local day from midnight; setDate keeps the days right across a change of clock.
+  const dayStart = (back) => {
+    const day = new Date(today);
+    day.setDate(today.getDate() - back);
+    return day;
+  };
+  const days = Array.from({ length: 30 }, (_, back) => count(dayStart(back).getTime(), dayStart(back - 1).getTime()));
+  const average = days.reduce((sum, number) => sum + number, 0) / 30;
+  const shown = (number) => (number < 10 && !Number.isInteger(number) ? number.toFixed(1) : String(Math.round(number)));
+  const todayCount = days[0];
+  const versus = todayCount - average;
+  const weekDays = Math.round((today - week) / DAY) + 1;
+  const monthDays = today.getDate();
+  const monthCount = count(month.getTime());
+  const recent = days.slice(0, 14).reverse();
+  const most = Math.max(...recent, 1);
+  const bars = recent.map((number, index) => {
+    const day = dayStart(13 - index);
+    const name = day.toLocaleDateString(undefined, { weekday: 'short' });
+    return `<div class="day${index === 13 ? ' today' : ''}${[0, 6].includes(day.getDay()) ? ' weekend' : ''}" title="${esc(`${name} ${day.toLocaleDateString()}: ${plural(number, 'pull request')} reviewed`)}"><i style="height:${Math.max(Math.round((number / most) * 100), number ? 4 : 0)}%"></i><small>${esc(name.slice(0, 1))}</small></div>`;
+  }).join('');
   setHtml(
     $('#prStats'),
-    `<span class="dim">Reviewed</span>${stat(since(day.getTime()), 'today', 'Pull requests you reviewed since midnight')}${stat(since(week.getTime()), 'this week', 'Since Monday')}${stat(since(month.getTime()), 'this month', 'Since the 1st')}${stat(average.toFixed(average < 10 ? 1 : 0), 'a day on average', 'Over the last 30 days, weekends included. A pull request reviewed on two days counts on both.')}`,
+    `<div class="pr-stats-head"><span>Your reviews</span><span class="dim">last 14 days</span></div><div class="usage pr-usage" title="Pull requests you reviewed, read from GitHub every ten minutes. A pull request reviewed more than once in a period counts once in it; your own are not counted.">
+      <div class="usage-numbers">
+        ${stat(todayCount, 'today', `${versus >= 0 ? '+' : '−'}${shown(Math.abs(versus))} vs avg`)}
+        ${stat(count(week.getTime()), 'this week', `${shown(count(week.getTime()) / weekDays)} / day`)}
+        ${stat(monthCount, 'this month', `${shown(monthCount / monthDays)} / day`)}
+        ${stat(shown(average), 'avg / day', 'last 30 days')}
+      </div>
+      <div class="usage-days pr-days" aria-hidden="true">${bars}</div>
+    </div>`,
   );
 }
 

@@ -169,7 +169,7 @@ npm test
 
 ![The pull request panel: two new review requests, one with a review agent at work, and one re-review](docs/screenshots/pull-requests.png)
 
-The row at the top counts the pull requests you reviewed today, this week (from Monday) and this month, and how many a day on average over the last 30 days. It is read from GitHub every ten minutes, so reviews you post anywhere count, not only the ones started here. A pull request reviewed more than once in a period counts once in it; your own pull requests are not counted.
+**Your reviews** at the top counts the pull requests you reviewed today (against your average), this week (from Monday) and this month (each with its rate a day), and how many a day on average over the last 30 days, with a bar a day for the last 14 days. It is read from GitHub every ten minutes, so reviews you post anywhere count, not only the ones started here. A pull request reviewed more than once in a period counts once in it; your own pull requests are not counted.
 
 **Review a pull request** (top of the panel) reviews any open pull request, also one you were not asked to
 review: pick the Orca project, type the number, and the dialog shows its title and author before you start. It runs
