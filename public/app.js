@@ -744,6 +744,21 @@ function wfNow(run) {
       <div class="foot"><span class="dim">It builds nothing until you answer.</span><button class="btn primary" data-wf="questions" data-id="${id}">Answer questions</button></div>
     </div>`;
   }
+  if (run.stage === 'split') {
+    const count = run.split.pieces.length;
+    return `<div class="wf-box">
+      <b>The agent suggests splitting this into ${count} pieces</b>
+      <div class="foot"><span class="dim">Nothing is built until you decide: split it, or keep it as one task.</span><button class="btn primary" data-wf="splitOpen" data-id="${id}">Look at the split</button></div>
+    </div>`;
+  }
+  if (run.stage === 'waiting') {
+    const waitsForMerge = (run.after || []).length && !run.force;
+    return `<div class="wf-box">
+      <b>${waitsForMerge ? 'Waiting for an earlier piece to be merged' : 'Waiting for room to start'}</b>
+      <p class="dim">${esc(run.hold ? `${run.hold[0].toUpperCase()}${run.hold.slice(1)}.` : 'Starting shortly.')}${waitsForMerge ? ' It then starts by itself from the new main.' : ''}</p>
+      ${waitsForMerge ? `<div class="foot"><span class="dim">Starting now means it will not have the earlier piece's code.</span><button class="btn" data-wf="startPiece" data-id="${id}">Start now from main anyway</button></div>` : ''}
+    </div>`;
+  }
   if (run.stage === 'manual') {
     const allDone = run.checklist.length > 0 && run.checklist.every((item) => item.done);
     return `<div class="wf-box">
@@ -762,9 +777,9 @@ function wfNow(run) {
       </details>
     </div>`;
   }
-  if (run.stage === 'done') return `<div class="wf-box"><span class="word good">Ready for review.</span> <a href="${esc(run.pr?.url)}" target="_blank" rel="noopener">${esc(run.pr?.url)}</a></div>`;
+  if (run.stage === 'done') return `<div class="wf-box"><span class="word good">${run.pr?.state === 'MERGED' ? 'Merged.' : 'Ready for review.'}</span> <a href="${esc(run.pr?.url)}" target="_blank" rel="noopener">${esc(run.pr?.url)}</a></div>`;
   if (run.stage === 'cancelled') return '<div class="wf-box dim">Cancelled.</div>';
-  if (run.stage === 'failed') return `<div class="wf-box"><div class="error">${esc(run.error)}</div></div>`;
+  if (run.stage === 'failed') return `<div class="wf-box"><div class="error">${esc(run.error)}${run.parent && !run.worktree ? ` <button class="btn" data-wf="startPiece" data-id="${id}">Try again</button>` : ''}</div></div>`;
 
   const live = run.live;
   const watch = live ? `<button class="btn" data-focus="${esc(live.agentId)}">Watch in Orca</button>` : '';
@@ -797,27 +812,89 @@ function foldRun(id, fold = !wfMin.has(id)) {
   renderWorkflows();
 }
 
-function wfCard(run) {
+/** How one piece of a split is doing, for its row on the parent's card: [state class, words]. */
+function pieceState(piece) {
+  if (piece.pr?.state === 'MERGED') return ['ok', 'merged'];
+  if (piece.stage === 'done') return ['ok', piece.pr?.state === 'CLOSED' ? 'closed, not merged' : 'ready for review'];
+  if (piece.stage === 'cancelled') return ['wait', 'cancelled'];
+  if (piece.stage === 'failed') return ['bad', 'failed'];
+  if (piece.stage === 'waiting') return ['wait', (piece.after || []).length && !piece.force ? `waits for piece ${piece.after.map((other) => other.split('-p').at(-1)).join(' and ')}` : 'waits for room'];
+  if (['questions', 'manual'].includes(piece.stage)) return ['you', piece.stage === 'manual' ? 'your manual test' : 'has questions'];
+  const node = WF_NODES.find(([, stages]) => stages.includes(piece.stage));
+  return ['run', `${(node?.[0] || piece.stage).toLowerCase()}${['review', 'fix'].includes(piece.stage) ? ` · round ${piece.round}` : ''}`];
+}
+
+/** The eight steps of a piece as small boxes: done, now, or not yet. */
+function pieceSteps(piece) {
+  const stage = ['cancelled', 'failed'].includes(piece.stage) ? piece.lastStage : piece.stage;
+  const node = WF_NODES.findIndex(([, stages]) => stages.includes(stage));
+  const at = stage === 'done' ? 8 : node < 0 ? 0 : node - (node >= 7 ? 1 : 0);
+  const now = ['questions', 'manual'].includes(piece.stage) ? 'y' : ['waiting', 'cancelled', 'failed'].includes(piece.stage) ? '' : 'n';
+  return `<span class="sp-steps" aria-hidden="true">${Array.from({ length: 8 }, (_, index) => `<i class="${index < at ? 'd' : index === at ? now : ''}"></i>`).join('')}</span>`;
+}
+
+/** A run that was split: it builds nothing itself and shows its pieces. */
+function wfParentCard(run) {
   const id = esc(run.id);
-  const ended = ['done', 'cancelled', 'failed'].includes(run.stage);
   const min = wfMin.has(run.id);
+  const pieces = S.workflows.filter((item) => item.parent?.id === run.id).sort((a, b) => a.parent.index - b.parent.index);
+  const total = run.split?.pieces.length || pieces.length;
+  const merged = pieces.filter((piece) => piece.pr?.state === 'MERGED').length;
+  const ended = ['done', 'cancelled'].includes(run.stage);
+  const percent = total ? Math.round((merged / total) * 100) : 0;
+  const tokens = pieces.reduce((sum, piece) => sum + (piece.tokens || 0), run.tokens || 0);
+  const rows = pieces.map((piece) => {
+    const [state, words] = pieceState(piece);
+    return `<li class="sp-row"><span class="sp-n">${piece.parent.index}</span>
+      <div><div class="sp-line"><b>${esc(piece.title)}</b>${piece.pr ? `<a class="tag info" href="${esc(piece.pr.url)}" target="_blank" rel="noopener">pull request</a>` : ''}${piece.ticket && piece.ticket.key !== run.ticket?.key ? `<a class="tag info" href="${esc(piece.ticket.url)}" target="_blank" rel="noopener">${esc(piece.ticket.key)}</a>` : ''}</div>
+      ${piece.summary ? `<div class="sp-scope">${esc(piece.summary)}</div>` : ''}
+      <div class="sp-sub">${pieceSteps(piece)}<span class="sp-state ${state}">${esc(words)}</span></div></div>
+      <span class="sp-acts"><button class="btn quiet" data-show-run="${esc(piece.id)}">Show run</button></span></li>`;
+  }).join('');
   return `<div class="wf-head" data-fold="${id}" title="${min ? 'Show this run' : 'Minimize this run'}">
       <button class="wf-min" aria-expanded="${!min}" aria-label="${min ? 'Show' : 'Minimize'} ${esc(run.title)}">${min ? '▸' : '▾'}</button>
       <div class="item-title">${esc(run.title)}</div>
+      <span class="tag warn" title="This task was split. Each piece is a run of its own, with its own branch and pull request.">split · ${total} pieces</span>
       ${run.project ? `<span class="tag" title="The Orca project this run works in">${esc(run.project.name)}</span>` : ''}
-      ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request</a>` : ''}
+      ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
+      <span class="spacer"></span>
+      <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}" title="${ended ? 'Removes this card; the pieces stay' : 'Cancels every piece that is not finished'}">${ended ? 'Remove' : 'Cancel all'}</button>
+    </div>
+    <div class="progress ${run.stage === 'done' ? 'done' : run.stage === 'cancelled' ? 'stopped' : 'running'}">
+      <div class="progress-text"><b>${merged} of ${total}</b><span>pieces merged</span><span class="dim">${run.stage === 'done' ? 'Finished' : run.stage === 'cancelled' ? 'Cancelled' : `${pieces.filter((piece) => pieceState(piece)[0] === 'run').length} at work · ${pieces.filter((piece) => piece.stage === 'waiting').length} waiting`}${tokens ? ` · ${short(tokens)} tokens` : ''}</span></div>
+      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${merged}" aria-label="Pieces merged"><i style="width:${percent}%"></i></div>
+    </div>
+    ${min ? '' : `<ol class="sp-list">${rows || '<li class="dim">The pieces were removed.</li>'}</ol>
+    ${run.split?.plan ? `<details class="wf-log" data-keep="plan:${id}"${S.open.has(`plan:${run.id}`) ? ' open' : ''}><summary>The plan</summary><p class="sp-plan">${esc(run.split.plan)}</p></details>` : ''}
+    <details class="wf-log" data-keep="log:${id}"${S.open.has(`log:${run.id}`) ? ' open' : ''}><summary>History (${run.log.length})</summary><ul>${[...run.log].reverse().map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>`}`;
+}
+
+function wfCard(run) {
+  if (run.split && run.stage !== 'split' && S.workflows.some((item) => item.parent?.id === run.id) || run.stage === 'parent') return wfParentCard(run);
+  const id = esc(run.id);
+  const ended = ['done', 'cancelled', 'failed'].includes(run.stage);
+  const min = wfMin.has(run.id);
+  // For the bar and the graph, a split to decide on sits where questions do; a piece that has not started has neither.
+  const view = run.stage === 'split' ? { ...run, stage: 'questions' } : run;
+  const waiting = run.stage === 'waiting';
+  return `<div class="wf-head" data-fold="${id}" title="${min ? 'Show this run' : 'Minimize this run'}">
+      <button class="wf-min" aria-expanded="${!min}" aria-label="${min ? 'Show' : 'Minimize'} ${esc(run.title)}">${min ? '▸' : '▾'}</button>
+      <div class="item-title">${esc(run.title)}</div>
+      ${run.parent ? `<button class="tag warn sp-of" data-show-run="${esc(run.parent.id)}" title="One piece of a task that was split. Shows the whole task.">piece ${run.parent.index} of ${run.parent.total} · ${esc(run.parent.title)}</button>` : ''}
+      ${run.project ? `<span class="tag" title="The Orca project this run works in">${esc(run.project.name)}</span>` : ''}
+      ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request${run.pr.state === 'MERGED' ? ' · merged' : ''}</a>` : ''}
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
       ${run.worktree ? `<span class="tag">${esc(run.worktree.branch)}</span>` : ''}
       ${run.options?.agent ? `<span class="tag" title="The agent and model every step of this run uses">${esc(harnessList().find((item) => item.id === run.options.agent)?.name || run.options.agent)}${run.options.model ? ` · ${esc(modelName(run.options.model))}` : ''}</span>` : ''}
       <span class="spacer"></span>
       <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}">${ended ? 'Remove' : 'Cancel'}</button>
     </div>
-    ${wfProgress(run)}
-    ${min ? '' : wfCardBody(run, id)}`;
+    ${waiting ? `<div class="progress you"><div class="progress-text"><b>0%</b><span>Not started</span><span class="dim">${esc(pieceState(run)[1])}</span></div><div class="bar"><i style="width:0%"></i></div></div>` : wfProgress(view)}
+    ${min ? '' : wfCardBody(run, id, view)}`;
 }
 
-function wfCardBody(run, id) {
-  return `${wfStepper(run)}
+function wfCardBody(run, id, view = run) {
+  return `${run.stage === 'waiting' ? '' : wfStepper(view)}
     ${wfNow(run)}
     <details class="wf-log" data-keep="log:${id}"${S.open.has(`log:${run.id}`) ? ' open' : ''}><summary>History (${run.log.length})</summary><ul>${[...run.log].reverse().map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>`;
 }
@@ -1017,10 +1094,108 @@ function openQuestions(run) {
   dialog.querySelector('textarea')?.focus();
 }
 
+// ---- the split of a task, to edit and decide on ----
+
+let splitEdit = null; // { id, pieces, editing, subtasks }: the split as changed in the open pop-up
+
+/** Drops piece `number` (from 1), or with `into` joins it into the piece above. Later pieces move up, and what waited on it follows. */
+function splitWithout(pieces, number, into = false) {
+  const renumber = (old) => (old < number ? old : old === number ? (into ? number - 1 : null) : old - 1);
+  const result = pieces.filter((_, index) => index + 1 !== number).map((piece) => ({ ...piece }));
+  result.forEach((piece, index) => {
+    piece.after = [...new Set(piece.after.map(renumber))].filter((other) => other && other <= index).sort((a, b) => a - b);
+  });
+  if (into) {
+    const gone = pieces[number - 1];
+    const kept = result[number - 2];
+    kept.summary = [kept.summary, gone.summary].filter(Boolean).join(' ');
+    kept.spec = `${kept.spec}\n\n## Also: ${gone.title}\n\n${gone.spec}`;
+    kept.files = [...new Set([...kept.files, ...gone.files])];
+    kept.after = [...new Set([...kept.after, ...gone.after.map(renumber)])].filter((other) => other && other < number - 1).sort((a, b) => a - b);
+  }
+  return result;
+}
+
+function splitHtml(run) {
+  const { pieces, editing, subtasks } = splitEdit;
+  const rows = pieces.map((piece, index) => {
+    const number = index + 1;
+    const dep = piece.after.length ? `<span class="sp-dep">after ${piece.after.join(', ')}</span>` : '<span class="sp-free">free</span>';
+    if (editing === index) {
+      return `<li class="sp-row"><span class="sp-n">${number}</span><div class="sp-edit">
+        <label for="sp-title">Title</label><input id="sp-title" name="title" value="${esc(piece.title)}" maxlength="80">
+        <label for="sp-summary">What it delivers</label><textarea id="sp-summary" name="summary" rows="2">${esc(piece.summary)}</textarea>
+        ${index ? `<label for="sp-after">Starts after these pieces are merged <span class="dim">(numbers, or empty to start right away)</span></label><input id="sp-after" name="after" value="${piece.after.join(', ')}" inputmode="numeric" placeholder="for example 1">` : ''}
+        <label for="sp-spec">Spec for its builder</label><textarea id="sp-spec" name="spec" rows="8">${esc(piece.spec)}</textarea>
+      </div><span class="sp-acts"><button type="button" class="btn" data-split="done">Done</button></span></li>`;
+    }
+    return `<li class="sp-row"><span class="sp-n">${number}</span>
+      <div><div class="sp-line"><b>${esc(piece.title)}</b>${dep}</div>
+      ${piece.summary ? `<div class="sp-scope">${esc(piece.summary)}</div>` : ''}
+      <div class="sp-sub">${esc([piece.branch, ...piece.files.slice(0, 4)].join(' · '))}${piece.files.length > 4 ? ` · +${piece.files.length - 4} more` : ''}</div></div>
+      <span class="sp-acts"><button type="button" class="btn quiet" data-split="edit" data-index="${index}" title="Change the title, scope or spec">Edit</button>${index ? `<button type="button" class="btn quiet" data-split="join" data-index="${index}" title="Join into the piece above" aria-label="Join piece ${number} into piece ${number - 1}">⇡</button>` : ''}<button type="button" class="btn quiet" data-split="drop" data-index="${index}" title="Drop this piece: it will not be built" aria-label="Drop piece ${number}">✕</button></span></li>`;
+  }).join('');
+  const free = pieces.filter((piece) => !piece.after.length).length;
+  return `<form data-form="wf-split" data-id="${esc(run.id)}">
+    <h2>Split into ${pieces.length} piece${pieces.length === 1 ? '' : 's'}?</h2>
+    <p class="dim">${esc(run.title)}</p>
+    ${run.split.plan ? `<details><summary>Why split, and the plan</summary><p class="sp-plan">${esc(run.split.plan)}</p></details>` : ''}
+    <p class="sp-note">Each piece becomes a run of its own with its own branch and pull request. A piece marked <span class="sp-free">free</span> starts right away; one marked <span class="sp-dep">after</span> waits until the piece it names is merged, then starts from the new main.</p>
+    <ol class="sp-list">${rows}</ol>
+    ${run.ticket ? `<label class="check"><input type="checkbox" name="subtasks"${subtasks ? ' checked' : ''}> <span>Create a Jira sub-task under ${esc(run.ticket.key)} for each piece</span></label>` : ''}
+    <div class="sp-foot"><span class="dim">${pieces.length < 2 ? 'One piece is not a split.' : `${free} start${free === 1 ? 's' : ''} now, ${pieces.length - free} wait${pieces.length - free === 1 ? 's' : ''} for a merge.`}</span><button type="button" class="btn" data-close>Later</button><button type="button" class="btn" data-split="whole">Keep as one task</button><button class="btn primary"${pieces.length < 2 || editing != null ? ' disabled' : ''}>Split into ${pieces.length} runs</button></div>
+  </form>`;
+}
+
+/** A proposed split, in a pop-up: change it, then split or keep the task whole. */
+function openSplit(run) {
+  if (splitEdit?.id !== run.id) splitEdit = { id: run.id, pieces: run.split.pieces.map((piece) => ({ ...piece, after: [...piece.after], files: [...piece.files] })), editing: null, subtasks: !!run.ticket };
+  dialog.className = 'wide';
+  dialog.innerHTML = splitHtml(run);
+  if (!dialog.open) dialog.showModal();
+}
+
+dialog.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-split]');
+  const form = button?.closest('form[data-form="wf-split"]');
+  if (!form || !splitEdit) return;
+  const run = S.workflows.find((item) => item.id === form.dataset.id);
+  if (!run) return;
+  const index = Number(button.dataset.index);
+  splitEdit.subtasks = !!form.querySelector('[name=subtasks]')?.checked;
+  if (button.dataset.split === 'whole') {
+    button.disabled = true;
+    return act('workflow.keepWhole', { id: run.id }, 'Kept as one task; the agent is writing the spec').then((ok) => {
+      button.disabled = false;
+      if (!ok) return;
+      splitEdit = null;
+      dialog.close();
+      readLive();
+    });
+  }
+  if (button.dataset.split === 'edit') splitEdit.editing = index;
+  if (button.dataset.split === 'done') {
+    const piece = splitEdit.pieces[splitEdit.editing];
+    const value = (name) => form.querySelector(`[name=${name}]`)?.value.trim();
+    if (!value('title') || !value('spec')) return toast('A piece needs a title and a spec', true);
+    Object.assign(piece, { title: value('title'), summary: value('summary') || '', spec: value('spec') });
+    if (splitEdit.editing > 0) piece.after = [...new Set((value('after') || '').split(/[^0-9]+/).filter(Boolean).map(Number))].filter((other) => other >= 1 && other <= splitEdit.editing).sort((a, b) => a - b);
+    splitEdit.editing = null;
+  }
+  if (button.dataset.split === 'drop') splitEdit.pieces = splitWithout(splitEdit.pieces, index + 1);
+  if (button.dataset.split === 'join') splitEdit.pieces = splitWithout(splitEdit.pieces, index + 1, true);
+  if (['drop', 'join'].includes(button.dataset.split)) splitEdit.editing = null;
+  openSplit(run);
+});
+
 /** Pops up a new round of questions once, unless another pop-up is open. */
 function askNewQuestions() {
   if (dialog.open) return;
   for (const run of S.workflows) {
+    if (run.stage === 'split' && !wfAsked.has(`${run.id}:split`)) {
+      wfAsked.add(`${run.id}:split`);
+      return openSplit(run);
+    }
     const key = `${run.id}:${run.rounds?.length}`;
     if (run.stage !== 'questions' || wfAsked.has(key)) continue;
     wfAsked.add(key);
@@ -1171,12 +1346,17 @@ document.addEventListener('click', (event) => {
     if (!$('#wfNew').hidden) $('#wfTask').focus();
     return;
   }
+  if (event.target.closest('[data-show-run]')) return showRun(event.target.closest('[data-show-run]').dataset.showRun);
+  if (button?.dataset.wf === 'splitOpen') {
+    const run = S.workflows.find((item) => item.id === button.dataset.id);
+    return run && openSplit(run);
+  }
   if (button?.dataset.wf === 'questions') {
     const run = S.workflows.find((item) => item.id === button.dataset.id);
     return run && openQuestions(run);
   }
   if (button?.dataset.wf) {
-    const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed' }[button.dataset.wf];
+    const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
   if (button?.dataset.loop === 'settings') return openLoop();
@@ -1261,7 +1441,14 @@ document.addEventListener('submit', async (event) => {
   if (form.dataset.form?.startsWith('wf-')) {
     let ok;
     let flashRun = null;
-    if (form.dataset.form === 'wf-start') {
+    if (form.dataset.form === 'wf-split') {
+      ok = await act('workflow.split', { id: form.dataset.id, pieces: splitEdit.pieces, subtasks: !!form.subtasks?.checked }, `Split into ${splitEdit.pieces.length} runs`);
+      if (ok) {
+        flashRun = form.dataset.id;
+        splitEdit = null;
+        dialog.close();
+      }
+    } else if (form.dataset.form === 'wf-start') {
       ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will appear here.');
       if (ok) {
         shots.delete('task');

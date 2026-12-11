@@ -14,7 +14,7 @@ import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
 import { ReviewLoop } from './lib/review-loop.mjs';
 import { agentStats } from './lib/stats.mjs';
-import { RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
+import { createSubtask, RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
 
 const SETTINGS = config();
 const PORT = Number(process.env.PORT || SETTINGS.port || 4517);
@@ -216,7 +216,18 @@ function refresh(name) {
   return inFlight[name];
 }
 
-const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca, () => refresh('orca'));
+const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca, () => refresh('orca'), {
+  // A piece of a split task starts only when the limits leave room for one more agent.
+  room() {
+    try {
+      needRoom();
+      return null;
+    } catch (error) {
+      return error.message;
+    }
+  },
+  subtask: createSubtask,
+});
 
 // ---- actions ---------------------------------------------------------------
 
@@ -277,6 +288,9 @@ const actions = {
   'workflow.resend': (body) => workflows.resend(body),
   'workflow.askStatus': (body) => workflows.askStatus(body),
   'workflow.restart': (body) => workflows.restart(body),
+  'workflow.split': (body) => workflows.splitApprove(body).then((run) => ({ id: run.id })),
+  'workflow.keepWhole': (body) => (needSlot(), workflows.splitDecline(body)),
+  'workflow.startPiece': (body) => workflows.startPiece(body),
   'workflow.cancel': (body) => workflows.cancel(body),
   'workflow.remove': (body) => workflows.remove(body),
   async 'pr.discard'({ key }) {

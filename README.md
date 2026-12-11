@@ -262,6 +262,19 @@ A step past its budget is marked on its block. A working agent with no activity 
 Agents report by ending their turn with a json block; the server reads it from Claude Code's own session file under `~/.claude/projects` (Orca shortens long messages).
 If an agent stops without one, the run shows **Ask it again**. Runs are kept in `.data/workflows.json`. **Cancel** stops the run and closes its agent sessions; the worktree is left as it is.
 
+### Splitting a task
+
+Some tasks are really several changes. When the first agent finds that a task is better as several pull requests, it proposes a split instead of a spec: a list of pieces in build order, each with a title, what it delivers, the files it will mostly touch, its own spec, and the earlier pieces it needs merged first. Nothing is built until you decide.
+
+The split opens in a pop-up. There you can edit a piece (title, scope, spec, what it waits for), join it into the piece above, or drop it. Then choose:
+
+- **Split into N runs**: the run becomes a parent that builds nothing and lists its pieces. Each piece is a run of its own with its own worktree, branch and pull request. It skips the questions, since they were answered for the whole task, and its builder gets the piece's spec and the overall plan.
+- **Keep as one task**: the first agent writes one spec for the whole task and the run goes on as usual.
+
+A piece marked `free` starts as soon as the limits on agents and memory leave room. A piece marked `after 1` waits until piece 1's pull request is merged on GitHub (asked every two minutes), then starts from the new main. Its card has **Start now from main anyway** when you do not want to wait. A piece whose earlier piece was cancelled or failed stays waiting until you start it or cancel it.
+
+The parent's card shows how many pieces are merged and one row a piece with its step and state; **Show run** jumps to the piece. **Cancel all** cancels every piece that is not finished. When the task came from a Jira ticket, the pop-up offers to create a sub-task under it for each piece; the piece then uses its sub-task's key in the pull request title.
+
 ## Project
 
 A workflow runs in one Orca project, chosen in the **Project** list of the New task form and of a Jira ticket's
