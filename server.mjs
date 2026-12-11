@@ -271,9 +271,9 @@ const actions = {
     const pr = need(findPr(key), 'Unknown pull request');
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
-  'workflow.start': ({ task, askBeforePr, skipPermissions, runner, project }) => (needRoom(), workflows.start({ task, askBeforePr, skipPermissions, project, runner: runnerFrom(runner, installedAgents) })),
+  'workflow.start': ({ task, askBeforePr, skipManual, skipPermissions, runner, project }) => (needRoom(), workflows.start({ task, askBeforePr, skipManual, skipPermissions, project, runner: runnerFrom(runner, installedAgents) })),
   /** A workflow run of its own for one Jira ticket: the ticket's text is the task. */
-  'workflow.startFromTicket'({ key, askBeforePr, skipPermissions, runner, project }) {
+  'workflow.startFromTicket'({ key, askBeforePr, skipManual, skipPermissions, runner, project }) {
     const ticket = need(slices.jira.tickets.find((item) => item.key === key), 'Unknown ticket; refresh the Jira list');
     need(!workflows.list().some((run) => run.ticket?.key === key && !['done', 'cancelled', 'failed'].includes(run.stage)), `A workflow for ${key} is already running`);
     needRoom();
@@ -286,7 +286,7 @@ const actions = {
       '',
       `Put the ticket key ${ticket.key} in the pull request title.`,
     ].join('\n');
-    return workflows.start({ task, askBeforePr, skipPermissions, project, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
+    return workflows.start({ task, askBeforePr, skipManual, skipPermissions, project, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
   },
   // These put a waiting run's agent back to work, so they need a free place too.
   'workflow.answer': (body) => (needSlot(), workflows.answer(body)),
@@ -296,7 +296,8 @@ const actions = {
     if (body.done && run?.stage === 'manual' && !run.options?.askBeforePr && run.checklist?.every((item, index) => item.done || index === body.index)) needSlot();
     return workflows.check(body);
   },
-  'workflow.createPr': (body) => (needSlot(), workflows.createPr(body)),
+  'workflow.createPr': (body) => (needSlot(), workflows.createPr({ id: body.id })),
+  'workflow.skipManual': (body) => (needSlot(), workflows.createPr({ id: body.id, skip: true })),
   'workflow.reportProblem': (body) => (needSlot(), workflows.reportProblem(body)),
   'workflow.rewriteTests': (body) => (needSlot(), workflows.rewriteTests(body)),
   'workflow.nudge': (body) => workflows.nudge(body),

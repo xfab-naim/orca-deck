@@ -670,6 +670,7 @@ function openTicketWorkflow(ticket) {
     ${projectField()}
     ${runnerFields('every step of this run')}
     <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
+    <label class="check"><input type="checkbox" name="skipManual"> Skip manual testing: open the pull request after the agent's own test</label>
     <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
     <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Start</button></div>
   </form>`;
@@ -858,6 +859,7 @@ function wfNow(run) {
       ${run.checklist.map((item, index) => manualTest(run, item, index)).join('')}
       <div class="foot">
         <span class="dim">${run.options.askBeforePr ? 'Tick everything, then create the pull request.' : 'The pull request is created when the last item is ticked.'}</span>
+        ${allDone ? '' : `<button class="btn quiet" data-wf="skipManual" data-id="${id}" title="Open the draft pull request now, without the tests above being ticked">Skip manual testing</button>`}
         ${run.options.askBeforePr ? `<button class="btn primary" data-wf="createPr" data-id="${id}"${allDone ? '' : ' disabled'}>Create draft pull request</button>` : ''}
       </div>
       <details data-problem="${id}"><summary>Found a problem, or have a question?</summary>
@@ -1490,8 +1492,9 @@ document.addEventListener('click', (event) => {
     const run = S.workflows.find((item) => item.id === button.dataset.id);
     return run && openQuestions(run);
   }
+  if (button?.dataset.wf === 'skipManual' && !confirm('Skip manual testing and open the draft pull request now?')) return;
   if (button?.dataset.wf) {
-    const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room', rewriteTests: 'The builder is rewriting the tests step by step' }[button.dataset.wf];
+    const done = { skipManual: 'Manual testing skipped. The builder is opening the pull request', resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room', rewriteTests: 'The builder is rewriting the tests step by step' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
   if (button?.dataset.loop === 'settings') return openLoop();
@@ -1584,7 +1587,7 @@ document.addEventListener('submit', async (event) => {
         dialog.close();
       }
     } else if (form.dataset.form === 'wf-start') {
-      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will appear here.');
+      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will appear here.');
       if (ok) {
         shots.delete('task');
         drawShots('task');
@@ -1623,7 +1626,7 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (form.dataset.form === 'ticket') {
-    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will pop up here.')) {
+    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will pop up here.')) {
       dialog.close();
       readLive();
       scrollTo({ top: 0, behavior: 'smooth' });

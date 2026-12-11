@@ -234,3 +234,23 @@ test('runs waiting on old one-line tests have them rewritten once, one run at a 
   await runs.upgradeTests();
   assert.equal(b.stage, 'manual');
 });
+
+test('manual testing can be skipped, at the start or from the manual step', async () => {
+  const runs = engine();
+  const make = (id, options = {}) => ({ id, title: id, stage: 'selftest', options, agents: { builder: 'term_' + id }, sessions: {}, rounds: [], log: [] });
+  const skipping = make('wf-s', { skipManual: true });
+  const asking = make('wf-k');
+  runs.runs = [skipping, asking];
+  const thin = { event: 'tested', summary: 'ok', howToRun: 'npm start', checklist: [{ title: 'Open it', steps: ['Click Open'] }] };
+  await runs.handle(skipping, thin);
+  assert.equal(skipping.stage, 'pr');
+  assert.equal(skipping.manualSkipped, true);
+  assert.match(runs.said, /The user skipped manual testing\..*not tested by hand/s);
+  asking.testsSentBack = true;
+  await runs.handle(asking, thin);
+  assert.equal(asking.stage, 'manual');
+  await assert.rejects(runs.createPr({ id: 'wf-k' }), /Tick every checklist item/);
+  await runs.createPr({ id: 'wf-k', skip: true });
+  assert.equal(asking.stage, 'pr');
+  assert.match(asking.log.at(-1).text, /You skipped manual testing/);
+});
