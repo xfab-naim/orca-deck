@@ -212,3 +212,25 @@ test('tests without steps to reproduce or steps to test go back once to be writt
   await runs.handle(run, { event: 'tested', summary: 'ok', checklist: [{ title: 'Thin', steps: ['x'] }] });
   assert.equal(run.stage, 'manual');
 });
+
+test('runs waiting on old one-line tests have them rewritten once, one run at a time, ticks kept', async () => {
+  const runs = engine();
+  const old = (id, checklist) => ({ id, title: id, stage: 'manual', options: {}, agents: { builder: 'term_' + id }, sessions: {}, rounds: [], log: [], checklist });
+  const a = old('wf-a', [{ text: 'Open it. Expected: it opens', done: true }, { text: 'Close it', done: false }]);
+  const b = old('wf-b', [{ text: 'Open it', done: false }]);
+  const ticked = old('wf-c', [{ text: 'Open it', done: true }]);
+  runs.runs = [ticked, a, b];
+  await runs.upgradeTests();
+  assert.equal(ticked.stage, 'manual');
+  assert.equal(a.stage, 'build');
+  assert.equal(b.stage, 'manual');
+  assert.match(runs.said, /steps to reproduce and steps to test/);
+  await runs.handle(a, { event: 'tested', answer: 'Rewritten.', checklist: [{ title: 'Open it', reproduce: ['Start it'], steps: ['Click Open'], expect: 'It opens' }, { title: 'Close it', reproduce: ['Start it'], steps: ['Click Close'], expect: 'It closes' }] });
+  assert.equal(a.stage, 'manual');
+  assert.deepEqual(a.checklist.map((item) => item.done), [true, false]);
+  await runs.upgradeTests();
+  assert.equal(b.stage, 'build');
+  b.stage = 'manual';
+  await runs.upgradeTests();
+  assert.equal(b.stage, 'manual');
+});
