@@ -178,3 +178,16 @@ test('manual tests keep their parts, and an old plain line is one test', async (
   assert.equal(bare.text, 'Open Settings');
   assert.equal(cleanChecklist('x').length, 0);
 });
+
+test('asking for step-by-step tests sends the builder back, and the rewritten tests keep their ticks', async () => {
+  const runs = engine();
+  const run = { id: 'wf-m', title: 't', stage: 'manual', options: {}, agents: { builder: 'term_b' }, sessions: {}, rounds: [], log: [], checklist: [{ text: 'Open it. Expected: it opens', done: true }, { text: 'Close it', done: false }] };
+  runs.runs = [run];
+  await runs.rewriteTests({ id: 'wf-m' });
+  assert.equal(run.stage, 'build');
+  assert.match(runs.said, /same tests again, in the same order/);
+  await runs.handle(run, { event: 'tested', answer: 'Rewritten.', changed: false, checklist: [{ title: 'Open it', steps: ['Click Open'], expect: 'It opens' }, { title: 'Close it', steps: ['Click Close'], expect: 'It closes' }] });
+  assert.equal(run.stage, 'manual');
+  assert.deepEqual(run.checklist.map((item) => [item.text, item.done]), [['Open it', true], ['Close it', false]]);
+  await assert.rejects(runs.rewriteTests({ id: 'wf-m' }).then(() => runs.rewriteTests({ id: 'wf-m' })), /not in manual testing/);
+});

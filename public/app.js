@@ -793,14 +793,18 @@ function wfStepper(run) {
 function manualTest(run, item, index) {
   const id = esc(run.id);
   const box = `<input type="checkbox" data-wf-check="${id}" data-index="${index}"${item.done ? ' checked' : ''} aria-label="Test ${index + 1} passed">`;
-  const parts = item.steps?.length || item.setup || item.expect;
-  if (!parts) return `<label class="check">${box} <span>${esc(item.text)}</span></label>`;
+  // A test from before tests had parts is one sentence; its "Expected:" part is shown as what passing looks like.
+  if (!(item.steps?.length || item.setup || item.expect)) {
+    const [doing, expect] = String(item.text).split(/\s*Expected:\s*/i);
+    item = { ...item, text: doing.split(/(?<=\.)\s/)[0].slice(0, 140), steps: [doing], expect: expect ? expect[0].toUpperCase() + expect.slice(1) : '' };
+    if (item.steps[0] === item.text) item.steps = [];
+  }
   const row = (kind, label, text) => (text ? `<div class="mt-row ${kind}"><span class="mt-k">${label}</span><p>${esc(text)}</p></div>` : '');
   return `<div class="mt${item.done ? ' done' : ''}">
     <label class="mt-head">${box}<span class="mt-n">Test ${index + 1}</span><b>${esc(item.text)}</b>${item.done ? '<span class="word good">passed</span>' : ''}</label>
     ${item.done ? '' : `${item.skipIf ? `<div class="mt-skip">Skip this test if ${esc(item.skipIf.replace(/^skip (it |this )?if /i, ''))}</div>` : ''}
     ${row('', 'Before you start', item.setup)}
-    ${item.steps.length ? `<div class="mt-row"><span class="mt-k">Steps</span><ol class="mt-steps">${item.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol></div>` : ''}
+    ${item.steps.length ? `<div class="mt-row"><span class="mt-k">Steps</span><ol class="mt-steps${item.steps.length === 1 ? ' one' : ''}">${item.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol></div>` : ''}
     ${row('pass', 'Passes if', item.expect)}
     ${row('fail', 'Fails if', item.fail)}
     <div class="mt-foot"><button type="button" class="btn quiet" data-mt-fail="${id}" data-index="${index}">It failed: tell the builder</button></div>`}
@@ -836,10 +840,10 @@ function wfNow(run) {
     const allDone = run.checklist.length > 0 && run.checklist.every((item) => item.done);
     return `<div class="wf-box">
       <b>Your turn: test it by hand${run.problems ? ' again' : ''}</b>
-      ${run.reply ? `<div class="reported"><b>The builder answered</b> <span class="dim">${ago(run.reply.at)} ago · ${run.reply.changed ? (run.reply.retested ? 'code changed and tested again' : 'code changed, no new test needed') : 'no code change, so no new test'}</span><p class="dim">You: ${esc(run.reply.asked)}</p><p>${esc(run.reply.text)}</p></div>` : ''}
-      ${run.testSummary && run.testSummary !== run.reply?.text ? `<p class="dim">${esc(run.testSummary)}</p>` : ''}
-      ${run.howToRun ? `<p><span class="dim">How to open it:</span> ${esc(run.howToRun)}</p>` : ''}
-      ${run.checklist.length ? `<div class="mt-count dim">${run.checklist.filter((item) => item.done).length} of ${plural(run.checklist.length, 'test')} passed. Tick a test when it passes; a ticked one folds away.</div>` : ''}
+      ${run.reply ? `<details class="reported" data-keep="reply:${id}"${S.open.has(`reply:${run.id}`) ? ' open' : ''}><summary><b>The builder answered</b> <span class="dim">${ago(run.reply.at)} ago · ${run.reply.changed ? (run.reply.retested ? 'code changed and tested again' : 'code changed, no new test needed') : 'no code change, so no new test'}</span></summary><p class="dim">You: ${esc(run.reply.asked)}</p><p>${esc(run.reply.text)}</p></details>` : ''}
+      ${run.howToRun ? `<div class="mt-open"><span class="mt-k">How to open the app</span><code>${esc(run.howToRun)}</code></div>` : ''}
+      ${run.testSummary && run.testSummary !== run.reply?.text ? `<details class="mt-summary" data-keep="tested:${id}"${S.open.has(`tested:${run.id}`) ? ' open' : ''}><summary>What the builder already tested</summary><p>${esc(run.testSummary)}</p></details>` : ''}
+      ${run.checklist.length ? `<div class="mt-count"><span><b>${run.checklist.filter((item) => item.done).length}</b> of ${plural(run.checklist.length, 'test')} passed</span><span class="dim">Tick a test when it passes; it folds away.</span>${run.checklist.some((item) => !item.steps?.length) ? `<span class="dim">These tests are one line each.</span><button type="button" class="btn" data-wf="rewriteTests" data-id="${id}" title="The builder writes the same tests again, each with what to have ready, exact steps, and what passing and failing look like. No code changes.">Ask for step-by-step tests</button>` : ''}</div>` : ''}
       ${run.checklist.map((item, index) => manualTest(run, item, index)).join('')}
       <div class="foot">
         <span class="dim">${run.options.askBeforePr ? 'Tick everything, then create the pull request.' : 'The pull request is created when the last item is ticked.'}</span>
@@ -1476,7 +1480,7 @@ document.addEventListener('click', (event) => {
     return run && openQuestions(run);
   }
   if (button?.dataset.wf) {
-    const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room' }[button.dataset.wf];
+    const done = { resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room', rewriteTests: 'The builder is rewriting the tests step by step' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
   if (button?.dataset.loop === 'settings') return openLoop();
