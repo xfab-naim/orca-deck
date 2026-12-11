@@ -173,7 +173,7 @@ test('manual tests keep their parts, and an old plain line is one test', async (
     null,
     { title: '' },
   ]);
-  assert.deepEqual(full, { text: 'Export a CSV', setup: 'Sign in as admin', steps: [{ do: 'Open Customers', commands: '' }, { do: 'Make data:', commands: 'npm run seed' }, { do: 'Click "Export"', commands: '' }], expect: 'A file customers.csv downloads', fail: 'Nothing downloads', skipIf: '', done: false });
+  assert.deepEqual(full, { text: 'Export a CSV', reproduce: [{ do: 'Sign in as admin', commands: '' }], steps: [{ do: 'Open Customers', commands: '' }, { do: 'Make data:', commands: 'npm run seed' }, { do: 'Click "Export"', commands: '' }], expect: 'A file customers.csv downloads', fail: 'Nothing downloads', skipIf: '', done: false });
   assert.deepEqual(old, { text: 'Click Export and see a file', done: false });
   assert.equal(bare.text, 'Open Settings');
   assert.equal(cleanChecklist('x').length, 0);
@@ -186,9 +186,29 @@ test('asking for step-by-step tests sends the builder back, and the rewritten te
   await runs.rewriteTests({ id: 'wf-m' });
   assert.equal(run.stage, 'build');
   assert.match(runs.said, /same tests again, in the same order/);
-  await runs.handle(run, { event: 'tested', answer: 'Rewritten.', changed: false, checklist: [{ title: 'Open it', steps: ['Click Open'], expect: 'It opens' }, { title: 'Close it', steps: ['Click Close'], expect: 'It closes' }] });
+  await runs.handle(run, { event: 'tested', answer: 'Rewritten.', changed: false, checklist: [{ title: 'Open it', reproduce: ['Start the app'], steps: ['Click Open'], expect: 'It opens' }, { title: 'Close it', reproduce: ['Start the app'], steps: ['Click Close'], expect: 'It closes' }] });
   assert.equal(run.stage, 'manual');
   assert.deepEqual(run.checklist.map((item) => [item.text, item.done]), [['Open it', true], ['Close it', false]]);
   assert.deepEqual(run.checklist[0].steps, [{ do: 'Click Open', commands: '' }]);
   await assert.rejects(runs.rewriteTests({ id: 'wf-m' }).then(() => runs.rewriteTests({ id: 'wf-m' })), /not in manual testing/);
+});
+
+test('tests without steps to reproduce or steps to test go back once to be written out', async () => {
+  const runs = engine();
+  const run = { id: 'wf-t', title: 't', stage: 'selftest', options: {}, agents: { builder: 'term_b' }, sessions: {}, rounds: [], log: [] };
+  runs.runs = [run];
+  await runs.handle(run, { event: 'tested', summary: 'All good', howToRun: 'npm start', checklist: [{ title: 'Open it', steps: ['Click Open'], expect: 'It opens' }] });
+  assert.equal(run.stage, 'build');
+  assert.match(runs.said, /no steps to reproduce or no steps to test: "Open it"/);
+  assert.equal(run.howToRun, 'npm start');
+  await runs.handle(run, { event: 'tested', answer: 'Rewritten.', checklist: [{ title: 'Open it', reproduce: [{ do: 'Start it:', commands: 'npm start' }], steps: ['Click **Open**'], expect: 'It opens' }] });
+  assert.equal(run.stage, 'manual');
+  assert.equal(run.reply, undefined);
+  assert.deepEqual(run.checklist[0].reproduce, [{ do: 'Start it:', commands: 'npm start' }]);
+  assert.equal(run.howToRun, 'npm start');
+  // Only once: a second thin list is shown as it is rather than sent back again.
+  run.stage = 'selftest';
+  run.testsSentBack = true;
+  await runs.handle(run, { event: 'tested', summary: 'ok', checklist: [{ title: 'Thin', steps: ['x'] }] });
+  assert.equal(run.stage, 'manual');
 });

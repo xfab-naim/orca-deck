@@ -787,8 +787,8 @@ function wfStepper(run) {
 }
 
 /**
- * One manual test: what it checks, what to have ready, each step to do, and what passing and failing look
- * like. A ticked test folds to its title. Tests from before they had parts show as one line.
+ * One manual test: what it checks, the steps to reproduce the situation, the steps to test it, and what
+ * passing and failing look like. A ticked test folds to its title. Tests from before they had parts show as one line.
  */
 function manualTest(run, item, index) {
   const id = esc(run.id);
@@ -799,13 +799,17 @@ function manualTest(run, item, index) {
     item = { ...item, text: doing.split(/(?<=\.)\s/)[0].slice(0, 140), steps: [doing], expect: expect ? expect[0].toUpperCase() + expect.slice(1) : '' };
     if (item.steps[0] === item.text) item.steps = [];
   }
-  // Steps are {do, commands}; older ones are plain text. A setup from older tests comes first.
-  const steps = [...(item.setup ? [{ do: `Before you start: ${item.setup}` }] : []), ...item.steps.map((step) => (typeof step === 'string' ? { do: step } : step))];
+  // Steps are {do, commands}; older ones are plain text. Older tests had one line of setup instead of steps to reproduce.
+  const stepsOf = (list) => (list || []).map((step) => (typeof step === 'string' ? { do: step } : step));
+  const reproduce = item.reproduce?.length ? stepsOf(item.reproduce) : item.setup ? [{ do: item.setup }] : [];
+  const steps = stepsOf(item.steps);
   const step = (each) => `<li>${each.do ? `<span>${richText(each.do)}</span>` : ''}${each.commands ? `<pre class="mt-cmd" title="Click to select it all; selected text is copied">${esc(each.commands)}</pre>` : ''}</li>`;
+  const expect = item.expect ? `<li class="mt-expect"><b class="mt-label">Expected:</b> ${richText(item.expect)}</li>` : '';
   return `<div class="mt${item.done ? ' done' : ''}">
     <label class="mt-head">${box}<b>Test ${index + 1}: ${richText(item.text)}</b>${item.done ? '<span class="word good">passed</span>' : ''}</label>
     ${item.done ? '' : `${item.skipIf ? `<div class="mt-skip">Skip this test if ${esc(item.skipIf.replace(/^skip (it |this )?if /i, ''))}</div>` : ''}
-    <ol class="mt-steps">${steps.map(step).join('')}${item.expect ? `<li class="mt-expect"><b class="mt-label">Expected:</b> ${richText(item.expect)}</li>` : ''}</ol>
+    ${reproduce.length ? `<div class="mt-part">Steps to reproduce</div><ol class="mt-steps">${reproduce.map(step).join('')}</ol><div class="mt-part">Steps to test</div>` : ''}
+    <ol class="mt-steps">${steps.map(step).join('')}${expect}</ol>
     ${item.fail ? `<div class="mt-fail"><b class="mt-label">It is broken if:</b> ${richText(item.fail)}</div>` : ''}
     <div class="mt-foot"><button type="button" class="btn quiet" data-mt-fail="${id}" data-index="${index}">It failed: tell the builder</button></div>`}
   </div>`;
@@ -850,7 +854,7 @@ function wfNow(run) {
       ${run.reply ? `<details class="reported" data-keep="reply:${id}"${S.open.has(`reply:${run.id}`) ? ' open' : ''}><summary><b>The builder answered</b> <span class="dim">${ago(run.reply.at)} ago · ${run.reply.changed ? (run.reply.retested ? 'code changed and tested again' : 'code changed, no new test needed') : 'no code change, so no new test'}</span></summary><p class="dim">You: ${esc(run.reply.asked)}</p><p>${esc(run.reply.text)}</p></details>` : ''}
       ${run.howToRun ? `<div class="mt-open"><span class="mt-k">How to open the app</span><code>${esc(run.howToRun)}</code></div>` : ''}
       ${run.testSummary && run.testSummary !== run.reply?.text ? `<details class="mt-summary" data-keep="tested:${id}"${S.open.has(`tested:${run.id}`) ? ' open' : ''}><summary>What the builder already tested</summary><p>${esc(run.testSummary)}</p></details>` : ''}
-      ${run.checklist.length ? `<div class="mt-count"><span><b>${run.checklist.filter((item) => item.done).length}</b> of ${plural(run.checklist.length, 'test')} passed</span><span class="dim">Tick a test when it passes; it folds away.</span>${run.checklist.some((item) => !item.steps?.length) ? `<span class="dim">These tests are one line each.</span><button type="button" class="btn" data-wf="rewriteTests" data-id="${id}" title="The builder writes the same tests again, each with what to have ready, exact steps, and what passing and failing look like. No code changes.">Ask for step-by-step tests</button>` : ''}</div>` : ''}
+      ${run.checklist.length ? `<div class="mt-count"><span><b>${run.checklist.filter((item) => item.done).length}</b> of ${plural(run.checklist.length, 'test')} passed</span><span class="dim">Tick a test when it passes; it folds away.</span>${run.checklist.some((item) => !item.steps?.length || !(item.reproduce?.length || item.setup)) ? `<span class="dim">Some tests have no steps to reproduce or no steps to test.</span><button type="button" class="btn" data-wf="rewriteTests" data-id="${id}" title="The builder writes the same tests again, each with steps to reproduce, steps to test, and what passing and failing look like. No code changes.">Ask for step-by-step tests</button>` : ''}</div>` : ''}
       ${run.checklist.map((item, index) => manualTest(run, item, index)).join('')}
       <div class="foot">
         <span class="dim">${run.options.askBeforePr ? 'Tick everything, then create the pull request.' : 'The pull request is created when the last item is ticked.'}</span>

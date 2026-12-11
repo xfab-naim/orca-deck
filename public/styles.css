@@ -594,6 +594,8 @@ button.sp-of:hover { text-decoration: underline; }
 .mt-head .word { margin-left: auto; font-size: 12px; }
 .mt-skip { margin: 6px 0 0; font-size: 12px; color: var(--warn); }
 .mt-steps { margin: 10px 0 0; padding-left: 1.8em; font: 13px/1.6 var(--mono); }
+.mt-part { margin: 12px 0 0; color: var(--dim); font: 600 11px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+.mt-part + .mt-steps { margin-top: 6px; }
 .mt-steps li { margin: 0 0 6px; padding-left: 4px; overflow-wrap: anywhere; }
 .mt-steps li::marker { color: var(--dim); }
 .mt-steps code, .mt-fail code, .mt-head code { color: var(--working); background: none; padding: 0; font: inherit; }
