@@ -1,0 +1,39 @@
+# Changelog
+
+What changed in each release of Orca Deck. Versions follow [semantic versioning](https://semver.org):
+the last number goes up for fixes, the middle one for new features, the first one for changes that need
+you to do something when you update.
+
+Between releases, `orca-deck update` installs the newest commit of `main`; `orca-deck version` shows the
+version and the commit you have. Changes on `main` that are not released yet are listed under
+**Unreleased** below.
+
+## Unreleased
+
+## 0.1.0 - 2026-12-12
+
+The first release: everything built so far.
+
+### Dashboard
+
+- Orca agents, open pull requests and Jira tickets on one page, refreshed on their own.
+- Token use and the price of AI use: today, the last 7 days, the daily average and this month.
+- Your reviews at the top of the pull requests: today, this week, this month and the daily average, with a bar a day for the last 14 days.
+- System, Light and Dark looks, and selected text copied to the clipboard.
+- Phone access through Tailscale (`orca-deck phone`), the dashboard as its own Mac app (`orca-deck app`), and autostart at login (`orca-deck autostart on`).
+
+### Task workflows
+
+- A task, or a Jira ticket, goes through understand, questions, build, self-test, manual test, a draft pull request, bug hunt and fix rounds, and ready for review.
+- Choose the project, the agent (Claude Code, Codex, opencode) and the model for each run.
+- The first agent can propose splitting a task into pieces. Each piece is a run of its own, with a Jira sub-task. Pieces that depend on others are stacked on their pull requests and start when those are ready, and the dashboard gives the order to merge them.
+- The self-test runs in a subagent and goes through the app's UI as a user would.
+- Manual tests come as separate tests, each with steps to reproduce, steps to test, the commands to paste (with a Copy button) and what passing and failing look like. Tests without both parts go back to the builder to be written out. Manual testing can be skipped, at the start of a run or from the manual step.
+- Problems and questions from manual testing go back to the builder, which decides whether to change code and test again.
+- Each step has a time budget; a stopped agent can be given more time, sent its instructions again, or replaced by a new agent that continues from the worktree. A failed run can be tried again from the step it failed in.
+
+### Pull request review loop
+
+- Off by default. When on, it reviews pull requests waiting on you and fixes your own, through a queue worked by a pool of agents.
+- Review a pull request by hand, by project and number.
+- At most six agents at work at once (`orca-deck config max-agents`), and nothing new starts when memory is low.

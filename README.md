@@ -102,7 +102,7 @@ With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
 | `orca-deck config` | Shows the settings. `orca-deck config max-agents 6` sets how many agents may work at once, `orca-deck config max-memory 75` the memory use above which none is started. Both take effect at once |
 | `orca-deck autostart on`, `off`, `status` | macOS: launchd starts the server at login and again whenever it stops. `start`, `stop`, `restart` and `update` work through launchd while it is on; `stop` lasts until the next login. launchd runs the server through the Mac app (built if missing, no window), so macOS can let it read repositories in Documents, Desktop or Downloads: allow it once when asked |
 | `orca-deck update [--force]` | Installs the latest `main` and restarts the dashboard if it runs. `--force` installs again even when already on the newest commit |
-| `orca-deck version` | Shows which commit is installed (also `-v`, `--version`) |
+| `orca-deck version` | Shows the installed version and the commit it was built from (also `-v`, `--version`) |
 | `orca-deck help` | Lists the commands (also `-h`, `--help`) |
 | `orca-deck phone` | Sets up private phone access through Tailscale |
 | `orca-deck phone status`, `phone off` | Shows or switches off phone access |
@@ -164,6 +164,22 @@ npm start          # runs in the foreground and opens the page
 npm run dev        # restarts when server files change
 npm test
 ```
+
+## Versions and releases
+
+Releases are numbered `major.minor.patch` and listed on the [releases page](https://github.com/xfab-naim/orca-deck/releases); [CHANGELOG.md](CHANGELOG.md) says what changed in each. The dashboard shows its version next to its name, and `orca-deck version` shows it with the commit.
+
+`orca-deck update` installs the newest commit of `main`, so between releases you can be ahead of the last version number. Changes that are on `main` but not released yet are listed under **Unreleased** in the changelog.
+
+To make a release, add what changed under **Unreleased**, then from a clean, pushed `main`:
+
+```sh
+npm run release -- patch    # fixes only: 0.1.0 -> 0.1.1
+npm run release -- minor    # new features: 0.1.0 -> 0.2.0
+npm run release -- major    # changes that need something done when updating: 0.1.0 -> 1.0.0
+```
+
+It runs the tests, raises the version in `package.json`, moves the notes under the new version, commits, tags `vX.Y.Z`, pushes, and makes the GitHub release with those notes.
 
 ## Pull requests
 

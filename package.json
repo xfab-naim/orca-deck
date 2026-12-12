@@ -1,6 +1,6 @@
 {
   "name": "orca-deck",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Local dashboard for Orca agents and the pull requests waiting on you",
   "type": "module",
@@ -11,7 +11,8 @@
     "start": "node bin/orca-deck.mjs serve --open",
     "dev": "node --watch server.mjs",
     "test": "node --test",
-    "build:binary": "node scripts/build-binary.mjs"
+    "build:binary": "node scripts/build-binary.mjs",
+    "release": "node scripts/release.mjs"
   },
   "bin": {
     "orca-deck": "bin/orca-deck.mjs"
@@ -23,7 +24,8 @@
     "app",
     "skills",
     "server.mjs",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "repository": "github:xfab-naim/orca-deck"
 }

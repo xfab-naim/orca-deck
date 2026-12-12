@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
-import { HOME, config, shipped } from './lib/home.mjs';
+import { HOME, VERSION, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
 import { approve, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
@@ -571,7 +571,7 @@ const server = createServer(async (req, res) => {
     const relative = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^[/\\]+/, '');
     if (relative.startsWith('..')) return send(res, 403, 'Forbidden', 'text/plain');
     let body = shipped(`public/${relative.replaceAll('\\', '/')}`);
-    if (relative === 'index.html') body = body.toString().replace('__DECK_TOKEN__', TOKEN);
+    if (relative === 'index.html') body = body.toString().replace('__DECK_TOKEN__', TOKEN).replace('__DECK_VERSION__', VERSION);
     send(res, 200, body, MIME[extname(relative)] || 'application/octet-stream');
   } catch (error) {
     if (error.code === 'ENOENT' || error.code === 'EISDIR') return send(res, 404, 'Not found', 'text/plain');

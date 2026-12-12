@@ -46,6 +46,8 @@ h1, h2, h3, p { margin: 0; }
 
 .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 18px 24px 4px; max-width: 1560px; margin: 0 auto; }
 .top h1 { font-size: 18px; }
+.top h1 .version { margin-left: 6px; color: var(--dim); font: 400 12px var(--mono); text-decoration: none; vertical-align: middle; }
+.top h1 .version:hover { color: var(--text); }
 .top p { color: var(--dim); }
 
 .cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; padding: 12px 24px 48px; max-width: 1560px; margin: 0 auto; align-items: start; }

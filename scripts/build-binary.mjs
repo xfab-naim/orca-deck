@@ -15,7 +15,7 @@ sh(process.env.ESBUILD || 'npx', [...(process.env.ESBUILD ? [] : ['--yes', 'esbu
 
 // 2. The files the server reads at run time travel inside the executable.
 const files = (folder) => readdirSync(join(ROOT, folder)).flatMap((name) => (statSync(join(ROOT, folder, name)).isDirectory() ? files(join(folder, name)) : [join(folder, name)]));
-const assets = Object.fromEntries([...files('public'), ...files('skills'), ...files('app')].map((path) => [relative(ROOT, join(ROOT, path)).replaceAll('\\', '/'), path]));
+const assets = Object.fromEntries([...files('public'), ...files('skills'), ...files('app'), 'package.json'].map((path) => [relative(ROOT, join(ROOT, path)).replaceAll('\\', '/'), path]));
 const output = join('dist', process.platform === 'win32' ? 'orca-deck.exe' : 'orca-deck');
 writeFileSync(join(DIST, 'sea-config.json'), JSON.stringify({ main: 'dist/orca-deck.cjs', output, disableExperimentalSEAWarning: true, assets }, null, 2));
 

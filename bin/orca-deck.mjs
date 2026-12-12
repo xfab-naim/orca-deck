@@ -7,7 +7,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, write
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../lib/exec.mjs';
-import { HOME, IS_BINARY, ROOT, config, saveConfig, shipped } from '../lib/home.mjs';
+import { HOME, IS_BINARY, ROOT, VERSION, config, saveConfig, shipped } from '../lib/home.mjs';
 
 const REPO = process.env.ORCA_DECK_REPO || 'xfab-naim/orca-deck';
 const PID_FILE = join(HOME, 'server.pid');
@@ -48,7 +48,7 @@ Usage: orca-deck <command>
   config max-memory PERCENT   Start no agent above this memory use (75 unless set)
   autostart on | off | status Let macOS start it at login and again whenever it stops
   update                      Install the latest main and restart
-  version                     Show which commit is installed
+  version                     Show the installed version and the commit it was built from
 
 Data lives in ${HOME}
 Jira needs JIRA_API_TOKEN in the environment of the shell that runs "start".`;
@@ -325,8 +325,9 @@ open the link again. To avoid the browser, make a key at https://login.tailscale
 }
 
 // ---- version and update ---------------------------------------------------------
-// There are no version numbers: what is installed is a commit of main, and
-// "update" installs the newest one.
+// Releases have version numbers (package.json, CHANGELOG.md, a vX.Y.Z tag and a GitHub
+// release). "update" installs the newest commit of main, so between releases a copy
+// is ahead of its version number; the commit says exactly what it is.
 
 const isCheckout = () => !IS_BINARY && existsSync(join(ROOT, '.git'));
 const git = (args) => run('git', ['-C', ROOT, ...args], { timeout: 120_000 });
@@ -335,10 +336,10 @@ const git = (args) => run('git', ['-C', ROOT, ...args], { timeout: 120_000 });
 async function installed() {
   if (isCheckout()) {
     const head = await git(['log', '-1', '--format=%h %cs %s']);
-    return `${head.stdout.trim() || 'unknown commit'}  (checkout at ${ROOT})`;
+    return `${VERSION}  ${head.stdout.trim() || 'unknown commit'}  (checkout at ${ROOT})`;
   }
   const commit = config().commit;
-  return commit ? `${commit.sha.slice(0, 7)} ${commit.date}  (${IS_BINARY ? 'executable' : 'installed with npm'})` : `unknown commit; "orca-deck update" records it  (${IS_BINARY ? 'executable' : 'installed with npm'})`;
+  return commit ? `${VERSION}  ${commit.sha.slice(0, 7)} ${commit.date}  (${IS_BINARY ? 'executable' : 'installed with npm'})` : `${VERSION}  unknown commit; "orca-deck update" records it  (${IS_BINARY ? 'executable' : 'installed with npm'})`;
 }
 
 async function update() {
