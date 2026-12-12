@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const sh = (cmd, args, options = {}) => execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', ...options }).trim();
+const sh = (cmd, args, options = {}) => String(execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', ...options }) ?? '').trim();
 const fail = (message) => {
   console.error(message);
   process.exit(1);
