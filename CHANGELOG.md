@@ -10,6 +10,10 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ## Unreleased
 
+### Changed
+
+- A cleaner look: panels are rounded cards with their titles inside, tags are soft pills, buttons no longer sit in brackets, the progress bar is one smooth line, and folded sections open with an arrow. Nothing moved and nothing was removed.
+
 ### Fixed
 
 - A run's total time no longer counts the time a piece waited for an earlier piece, and stops at done instead of growing while the dashboard checks the pull request.
