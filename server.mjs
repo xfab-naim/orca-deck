@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { HOME, VERSION, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
+import { Projects } from './lib/projects.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
 import { approve, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
@@ -231,7 +232,9 @@ function refresh(name) {
   return inFlight[name];
 }
 
+const projects = new Projects(join(HOME, 'projects.json'));
 const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca, () => refresh('orca'), {
+  projects,
   // A piece of a split task starts only when the limits leave room for one more agent.
   room() {
     try {
@@ -272,6 +275,17 @@ const actions = {
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
   'workflow.start': ({ task, askBeforePr, skipManual, skipPermissions, runner, project }) => (needRoom(), workflows.start({ task, askBeforePr, skipManual, skipPermissions, project, runner: runnerFrom(runner, installedAgents) })),
+  /** Saves what the user set for a project (by its GitHub remote); the workflow's agents read it at every step. */
+  'project.save'({ remote, settings }) {
+    need(workflows.projects(slices.orca).some((item) => item.remote === remote), 'Orca has no project with that remote');
+    const saved = projects.set(remote, settings);
+    slices.orca.projects = workflows.projects(slices.orca);
+    return saved;
+  },
+  'project.forget'({ remote }) {
+    projects.remove(remote);
+    slices.orca.projects = workflows.projects(slices.orca);
+  },
   /** A workflow run of its own for one Jira ticket: the ticket's text is the task. */
   'workflow.startFromTicket'({ key, askBeforePr, skipManual, skipPermissions, runner, project }) {
     const ticket = need(slices.jira.tickets.find((item) => item.key === key), 'Unknown ticket; refresh the Jira list');

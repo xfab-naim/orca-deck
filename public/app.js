@@ -630,14 +630,102 @@ function runnerOf(form) {
 // ---- which Orca project a workflow runs in ------------------------------------
 // Only the task workflow uses this; pull requests, agents and Jira show everything.
 
-function projectField() {
+/** True when the user saved settings for this project. */
+const isSetUp = (project) => Object.keys(project?.settings || {}).some((key) => key !== 'updatedAt');
+
+/** The project picker. A ticket's project is the one that lists its Jira key, when one does. */
+function projectField(ticketKey = '') {
   const list = S.orca.projects || [];
   if (!list.length) return '<p class="error">Orca has no project a workflow can run in: it needs a git repository with a GitHub remote and a main checkout.</p>';
   const saved = localStorage.getItem('deck-project');
-  const chosen = list.find((item) => item.id === saved) || list.find((item) => item.default) || list[0];
-  return `<div class="runner"><label>Project<select name="project">${list.map((item) => `<option value="${esc(item.id)}"${item.id === chosen.id ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label>
-    <span class="dim">The Orca project this run works in: its worktree, branch and pull request.</span></div>`;
+  const prefix = ticketKey.split('-')[0];
+  const chosen = (prefix && list.find((item) => item.settings?.jiraKeys?.includes(prefix))) || list.find((item) => item.id === saved) || list.find((item) => item.default) || list[0];
+  return `<div class="runner"><label>Project<select name="project">${list.map((item) => `<option value="${esc(item.id)}"${item.id === chosen.id ? ' selected' : ''}>${esc(item.name)}${isSetUp(item) ? '' : ' (not set up)'}</option>`).join('')}</select></label>
+    <button type="button" class="btn quiet" data-project-edit-chosen title="How to start the app, how to test, how the agents check their work">Project settings</button>
+    <span class="dim">The Orca project this run works in: its worktree, branch and pull request. The agents get what its settings say.</span></div>`;
 }
+
+/** A project's own defaults for the run options, put into the form when the project is chosen. */
+function applyProjectDefaults(form) {
+  const project = (S.orca.projects || []).find((item) => item.id === form?.project?.value);
+  if (!project || !isSetUp(project)) return;
+  if (form.askBeforePr) form.askBeforePr.checked = !!project.settings.askBeforePr;
+  if (form.skipManual) form.skipManual.checked = !!project.settings.skipManual;
+}
+document.addEventListener('change', (event) => {
+  if (event.target.name === 'project') applyProjectDefaults(event.target.form);
+});
+
+// ---- project settings ----------------------------------------------------------
+// What the workflow's agents are told about a project. Empty fields mean the agents work it out.
+
+const CHECK_WORDS = { ui: 'Through the UI, the way a user would', terminal: 'In the terminal, by running the commands', api: 'By calling the API or service' };
+const SHOT_WORDS = { both: 'Screenshots in light and dark mode', light: 'Screenshots', none: 'No screenshots' };
+
+function openProjects() {
+  const list = S.orca.projects || [];
+  dialog.innerHTML = `<div class="pj">
+    <h2>Projects</h2>
+    <p class="dim">Each Orca project with a GitHub remote can run workflows. Its settings tell every agent of its runs how to start the app, how to test, and how to check the work. A project with no settings still works: the agents work these out from the repository.</p>
+    <ul class="pj-list">${list.map((item) => `<li>
+      <div><b>${esc(item.name)}</b>${item.default ? ' <span class="tag info">default</span>' : ''}${isSetUp(item) ? '' : ' <span class="tag warn">not set up</span>'}
+        <div class="dim pj-sub">${esc(item.remote)}${item.settings?.jiraKeys?.length ? ` · Jira ${esc(item.settings.jiraKeys.join(', '))}` : ''} · ${plural(S.workflows.filter((run) => run.project?.remote === item.remote && !run.parent).length, 'workflow')}</div></div>
+      <button type="button" class="btn${isSetUp(item) ? '' : ' primary'}" data-project-edit="${esc(item.remote)}">${isSetUp(item) ? 'Edit' : 'Set up'}</button></li>`).join('') || '<li class="dim">Orca has no project with a GitHub remote and a main checkout.</li>'}</ul>
+    <div class="foot"><button type="button" class="btn" data-close>Close</button></div>
+  </div>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+function openProjectSettings(remote) {
+  const project = (S.orca.projects || []).find((item) => item.remote === remote);
+  if (!project) return toast('Orca has no such project', true);
+  const set = project.settings || {};
+  const text = (name, label, hint, placeholder, rows = 3) => `<label for="pj-${name}">${label}</label>${hint ? `<p class="dim pj-hint">${hint}</p>` : ''}<textarea id="pj-${name}" name="${name}" rows="${rows}" placeholder="${esc(placeholder)}">${esc(set[name] || '')}</textarea>`;
+  dialog.innerHTML = `<form data-form="project" data-remote="${esc(remote)}">
+    <h2>${esc(project.name)}</h2>
+    <p class="dim">${esc(remote)}. Every agent of this project's workflows gets these, at every step. Leave a field empty and the agents work it out from the repository.</p>
+    <label class="check"><input type="checkbox" name="default"${set.default ? ' checked' : ''}> The default project for new tasks</label>
+    ${text('about', 'About the project', 'What it is, how it is organised, rules for working in it that AGENTS.md / CLAUDE.md does not already say.', 'A desktop app (Electron + Python backend). Backend code is in backend/, the UI in app/.', 4)}
+    ${text('run', 'How to start the app for testing', 'The command, and which profile or data folder to use.', 'make dev PROFILE=beta. Use the beta dev profile, never the everyday one.')}
+    ${text('tests', 'Tests', 'How to run the tests for a change, and what never to run locally.', 'Run only the tests for what changed (pytest path/to/test.py). Never the full suite: no full make check.')}
+    <div class="runner">
+      <label>How agents check their work<select name="check">${Object.entries(CHECK_WORDS).map(([key, words]) => `<option value="${key}"${(set.check || 'ui') === key ? ' selected' : ''}>${words}</option>`).join('')}</select></label>
+      <label>Pictures in the pull request<select name="screenshots">${Object.entries(SHOT_WORDS).map(([key, words]) => `<option value="${key}"${(set.screenshots || 'light') === key ? ' selected' : ''}>${words}</option>`).join('')}</select></label>
+    </div>
+    ${text('browser', 'Browser', 'Which browser the agents may drive, and how.', 'Open a new window with its own temporary profile; never touch my windows.', 2)}
+    ${text('skills', 'Skills and tools', 'Skills, scripts or tools the agents should use in this project.', 'For a change to the checkout, use the checkout-e2e skill.', 2)}
+    ${text('review', 'What the bug hunter looks at', 'Things a review of this project must check.', 'Event-loop stalls, migrations, both light and dark mode.', 2)}
+    <div class="runner">
+      <label>Branch prefix<input name="branchPrefix" value="${esc(set.branchPrefix || '')}" placeholder="naim/" autocomplete="off"></label>
+      <label>Jira project keys<input name="jiraKeys" value="${esc((set.jiraKeys || []).join(', '))}" placeholder="SHOP, WEB" autocomplete="off"></label>
+      <span class="dim">A ticket whose key starts with one of these starts in this project.</span>
+    </div>
+    <label class="check"><input type="checkbox" name="askBeforePr"${set.askBeforePr ? ' checked' : ''}> New tasks ask before the pull request is created</label>
+    <label class="check"><input type="checkbox" name="skipManual"${set.skipManual ? ' checked' : ''}> New tasks skip manual testing</label>
+    <div class="foot"><button type="button" class="btn" data-projects>Back</button><button class="btn primary">Save</button></div>
+  </form>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+/** What a project settings form holds, as project.save takes it. */
+function projectSettingsOf(form) {
+  const settings = {};
+  for (const name of ['about', 'run', 'tests', 'browser', 'skills', 'review', 'branchPrefix', 'jiraKeys', 'check', 'screenshots']) settings[name] = form[name].value;
+  for (const name of ['default', 'askBeforePr', 'skipManual']) settings[name] = form[name].checked;
+  return settings;
+}
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-projects], [data-project-edit], [data-project-edit-chosen]');
+  if (!button) return;
+  if (button.dataset.projectEdit) return openProjectSettings(button.dataset.projectEdit);
+  if (button.hasAttribute('data-project-edit-chosen')) {
+    const id = button.closest('form')?.project?.value;
+    const project = (S.orca.projects || []).find((item) => item.id === id);
+    return project && openProjectSettings(project.remote);
+  }
+  openProjects();
+});
 
 /** Reads the chosen project from a form and remembers it for next time. */
 function projectOf(form) {
@@ -667,7 +755,7 @@ function openTicketWorkflow(ticket) {
     <h2>Start a workflow for ${esc(ticket.key)}?</h2>
     <p>${esc(ticket.title)}</p>
     <div class="plan">A new run of its own, with its own worktree, branch and agents. The ticket's title and description are the task; the first agent asks you questions before anything is built.</div>
-    ${projectField()}
+    ${projectField(ticket.key)}
     ${runnerFields('every step of this run')}
     <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
     <label class="check"><input type="checkbox" name="skipManual"> Skip manual testing: open the pull request after the agent's own test</label>
@@ -675,6 +763,7 @@ function openTicketWorkflow(ticket) {
     <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Start</button></div>
   </form>`;
   dialog.showModal();
+  applyProjectDefaults(dialog.querySelector('form'));
 }
 
 // ---- task workflow ----------------------------------------------------------
@@ -1042,6 +1131,15 @@ const wfGroupOf = (run) => (run.stage === 'done' ? 'finished' : run.stage === 'c
 let wfGroups = {};
 try { wfGroups = JSON.parse(localStorage.getItem('deck-wf-groups')) || {}; } catch {}
 const saveWfGroups = () => { try { localStorage.setItem('deck-wf-groups', JSON.stringify(wfGroups)); } catch {} };
+let wfProject = '';
+try { wfProject = localStorage.getItem('deck-wf-project') || ''; } catch {}
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-wf-project]');
+  if (!button) return;
+  wfProject = button.dataset.wfProject;
+  try { localStorage.setItem('deck-wf-project', wfProject); } catch {}
+  renderWorkflows();
+});
 const groupOpen = (group) => wfGroups[group.key]?.open ?? group.open;
 
 function wfGroupBox(list, group) {
@@ -1066,7 +1164,21 @@ function renderWorkflows() {
   // A split task's pieces stay right under it, in its group, whatever state each piece is in.
   const ids = new Set(S.workflows.map((run) => run.id));
   const piecesOf = (run) => S.workflows.filter((item) => item.parent?.id === run.id).sort((a, b) => a.parent.index - b.parent.index);
-  const tops = S.workflows.filter((run) => !ids.has(run.parent?.id));
+  const allTops = S.workflows.filter((run) => !ids.has(run.parent?.id));
+  // One project's workflows, or all of them; the choice shows once runs span more than one project.
+  const counts = new Map();
+  for (const run of allTops) if (run.project?.remote) counts.set(run.project.remote, { name: run.project.name, count: (counts.get(run.project.remote)?.count || 0) + 1 });
+  if (wfProject && !counts.has(wfProject)) wfProject = '';
+  let filter = list.querySelector(':scope > .wf-filter');
+  if (!filter) {
+    filter = document.createElement('div');
+    filter.className = 'seg wf-filter';
+    filter.setAttribute('role', 'tablist');
+    list.prepend(filter);
+  }
+  filter.hidden = counts.size < 2;
+  setHtml(filter, [['', 'All projects', allTops.length], ...[...counts].map(([remote, item]) => [remote, item.name, item.count])].map(([remote, name, count]) => `<button type="button" role="tab" data-wf-project="${esc(remote)}" aria-selected="${remote === wfProject}">${esc(name)} ${count}</button>`).join(''));
+  const tops = allTops.filter((run) => !wfProject || run.project?.remote === wfProject);
   for (const group of WF_GROUPS) {
     let runs = tops.filter((run) => wfGroupOf(run) === group.key);
     if (group.key !== 'ongoing') runs = runs.sort(newest);
@@ -1539,7 +1651,10 @@ document.addEventListener('click', (event) => {
   const button = target.closest('button');
   if (button?.dataset.wf === 'new') {
     $('#wfNew').hidden = !$('#wfNew').hidden;
-    if (!$('#wfNew').hidden) $('#wfTask').focus();
+    if (!$('#wfNew').hidden) {
+      applyProjectDefaults($('#wfNew'));
+      $('#wfTask').focus();
+    }
     return;
   }
   // "It failed" on a manual test opens the problem form with the test named, ready for what was seen.
@@ -1696,6 +1811,14 @@ document.addEventListener('submit', async (event) => {
     }
     if (ok) await readLive();
     if (flashRun) showRun(flashRun);
+    return;
+  }
+  if (form.dataset.form === 'project') {
+    if (await act('project.save', { remote: form.dataset.remote, settings: projectSettingsOf(form) }, 'Project settings saved')) {
+      await refresh('agents');
+      openProjects();
+    }
+    submit.disabled = false;
     return;
   }
   if (form.dataset.form === 'review-loop') {

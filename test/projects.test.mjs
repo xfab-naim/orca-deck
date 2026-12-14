@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkRule, GENERIC, projectBrief, Projects } from '../lib/projects.mjs';
+import { PROMPTS, Workflows } from '../lib/workflow.mjs';
+
+const file = () => join(mkdtempSync(join(tmpdir(), 'deck-')), 'projects.json');
+
+test('project settings are cleaned, kept on disk, and one project is the default', () => {
+  const path = file();
+  const projects = new Projects(path);
+  projects.set('github.com/acme/shop', { about: '  A shop.  ', check: 'nonsense', screenshots: 'both', branchPrefix: 'dana', jiraKeys: 'shop, web x-1', default: true, junk: 'no' });
+  projects.set('github.com/acme/api', { tests: 'pytest only', default: true });
+  const again = new Projects(path);
+  const shop = again.get('github.com/acme/shop');
+  assert.equal(shop.about, 'A shop.');
+  assert.equal(shop.check, undefined, 'an unknown check is dropped');
+  assert.equal(shop.screenshots, 'both');
+  assert.equal(shop.branchPrefix, 'dana/');
+  assert.deepEqual(shop.jiraKeys, ['SHOP', 'WEB']);
+  assert.equal(shop.junk, undefined);
+  assert.equal(shop.default, undefined, 'the newer default unmarks the old one');
+  assert.equal(again.defaultRemote(), 'github.com/acme/api');
+  assert.equal(again.forTicket('web-12'), 'github.com/acme/shop');
+  assert.equal(again.forTicket('NOPE-1'), null);
+  assert.throws(() => again.set('gitlab.com/x/y', {}), /GitHub remote/);
+});
+
+test('the agents get the project settings, and the generic rule where a field is empty', () => {
+  const brief = projectBrief({ about: 'A shop.', run: 'npm run dev' }, 'shop');
+  assert.match(brief, /A shop\./);
+  assert.match(brief, /npm run dev/);
+  assert.ok(brief.includes(GENERIC.tests.slice(0, 40)), 'tests fall back to the generic rule');
+  assert.match(checkRule({ check: 'terminal' }), /in the terminal/);
+  assert.match(checkRule({ screenshots: 'both' }), /light and in dark/);
+  assert.doesNotMatch(checkRule({ screenshots: 'none' }), /screenshot/);
+});
+
+test("a run's prompts carry its project's settings, and its branches get the project's prefix", async () => {
+  const projects = new Projects(file());
+  projects.set('github.com/acme/shop', { run: 'make dev PROFILE=beta', branchPrefix: 'dana/' });
+  const runs = new Workflows(join(mkdtempSync(join(tmpdir(), 'deck-')), 'runs.json'), () => ({ agents: [], worktrees: [] }), async () => {}, { projects });
+  const run = { id: 'wf-a', title: 'task', task: 'the task', stage: 'understand', project: { id: 'r1', name: 'shop', remote: 'github.com/acme/shop' }, options: {}, agents: {}, sessions: {}, rounds: [], log: [] };
+  runs.runs = [run];
+  runs.setUp = async () => {};
+  runs.handle(run, { event: 'understood', title: 'Export', branch: 'feat/export', spec: 'spec' });
+  assert.equal(run.branchWanted, 'dana/feat/export');
+  assert.equal(runs.prefixed(run, 'dana/x'), 'dana/x', 'a prefix is not added twice');
+  run.worktree = { branch: run.branchWanted };
+  run.spec = 'spec';
+  const build = PROMPTS.build(run);
+  assert.match(build, /About this project \(shop\)/);
+  assert.match(build, /make dev PROFILE=beta/);
+  assert.doesNotMatch(build, /beta build dev profile|make check|pytest|Brave/, 'nothing left from one particular project');
+  const other = { ...run, project: { name: 'api', remote: 'github.com/acme/api' } };
+  assert.ok(PROMPTS.build(other).includes(GENERIC.run.slice(0, 40)), 'a project with no settings gets the generic rule');
+});

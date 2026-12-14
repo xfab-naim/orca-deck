@@ -307,13 +307,35 @@ A piece marked `free` starts from main as soon as the limits on agents and memor
 
 The parent's card shows how many pieces are merged and one row a piece with its step and state; **Show run** jumps to the piece. **Cancel all** cancels every piece that is not finished. When the task came from a Jira ticket, the pop-up offers to create a sub-task under it for each piece; the piece then uses its sub-task's key in the pull request title.
 
-## Project
+## Projects
 
 A workflow runs in one Orca project, chosen in the **Project** list of the New task form and of a Jira ticket's
 "Start workflow" pop-up. The list has every Orca project that is a git repository with a GitHub remote and a main
 checkout; the last choice is remembered, and a run's header shows its project. The new worktree is created from that
-repository's default branch. The choice exists only in the task workflow: pull requests, agents and Jira are not
-filtered by project. `WORKFLOW_REPO` names the project offered first.
+repository's default branch. When runs span more than one project, the task list gets a row of project buttons to
+show one project's workflows or all of them.
+
+**Projects** next to New task lists those projects. **Set up** (or **Edit**) holds what the agents should know about
+one project. Every field is optional; one left empty means the agents work it out from the repository:
+
+| Setting | What the agents do with it |
+|---|---|
+| Default project | Offered first in the Project list |
+| About the project | Read by every agent at every step, next to AGENTS.md / CLAUDE.md |
+| How to start the app for testing | The self-test and the bug hunter start the app this way (the command, the profile or data folder) |
+| Tests | How to run the tests for a change and what never to run locally |
+| How agents check their work | Through the UI like a user, in the terminal, or by calling the API |
+| Pictures in the pull request | Screenshots, screenshots in light and dark, or none |
+| Browser | Which browser the agents may drive and how |
+| Skills and tools | Skills, scripts or tools to use in this project |
+| What the bug hunter looks at | Extra things every review of this project checks |
+| Branch prefix | Put in front of every branch a run makes, like `dana/` |
+| Jira project keys | A ticket whose key starts with one of these starts in this project |
+| Ask before the pull request, skip manual testing | Ticked or not in the New task form when this project is chosen |
+
+The settings are read at every step, so a change applies to running workflows from their next step. They are kept in
+`projects.json` in the data folder. A project with no settings gets general rules: start the app with a development
+profile, run only the tests for the change, open a new browser window with its own temporary profile.
 
 ## Agent and model
 
@@ -403,6 +425,7 @@ lib/stats.mjs       Tokens, memory and CPU per agent
 lib/jira.mjs        Jira tickets assigned to you
 lib/models.mjs      Model names to suggest for each agent
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
+lib/projects.mjs    Project settings, and what the agents are told about a project
 lib/review-loop.mjs The review loop: the queue, the agent pool and the pass timer
 lib/exec.mjs        Runs a command without a shell
 skills/             Skills the agents use, copied to ~/.claude/skills at start:
@@ -412,7 +435,7 @@ skills/             Skills the agents use, copied to ~/.claude/skills at start:
 public/             The page: index.html, app.js, styles.css
 ```
 
-Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (the project offered first when none was picked before, as `github.com/owner/name`), `MAX_AGENTS` (6) and `MAX_MEMORY_PERCENT` (75) when `orca-deck config` has not set them, `ORCA_BIN`, `GH_BIN`, `ORCA_DECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).
+Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (the project offered first when no project is marked as the default, as `github.com/owner/name`), `MAX_AGENTS` (6) and `MAX_MEMORY_PERCENT` (75) when `orca-deck config` has not set them, `ORCA_BIN`, `GH_BIN`, `ORCA_DECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).
 
 ## Security
 

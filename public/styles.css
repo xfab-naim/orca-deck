@@ -624,3 +624,19 @@ button.sp-of:hover { text-decoration: underline; }
 /* A split task's pieces sit under it, indented. */
 .wf.wf-piece { margin-top: 10px; margin-left: 28px; }
 @media (max-width: 700px) { .wf.wf-piece { margin-left: 12px; } }
+
+/* Workflows of one project, or all. */
+.wf-filter { margin: 14px 0 0; }
+.wf-filter[hidden] { display: none; }
+
+/* Projects and their settings. */
+dialog:has(.pj), dialog:has(form[data-form='project']) { width: min(680px, 94vw); }
+.pj-list { list-style: none; margin: 14px 0 0; padding: 0; }
+.pj-list li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.pj-list li > div { flex: 1; min-width: 0; }
+.pj-sub { font-size: 12px; overflow-wrap: anywhere; }
+form[data-form='project'] input:not([type]) { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: 13px var(--mono); }
+form[data-form='project'] textarea { font-size: 13px; }
+.pj-hint { margin: -2px 0 4px; font-size: 12px; }
+form[data-form='project'] .runner select { width: auto; max-width: 100%; font-family: var(--sans); }
+form[data-form='project'] .runner label:has(input) { flex: 1 1 180px; }
