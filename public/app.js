@@ -732,7 +732,13 @@ function wfProgress(run) {
   const word = idle ? 'Stopped: the agent is not working' : lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
   // The run's time is the agents' time: the hours it sits waiting for the user's manual test are shown apart.
   const manual = wfSpent(run, ['manual']);
-  const took = Math.max((['done', 'cancelled', 'failed'].includes(run.stage) ? run.updatedAt : Date.now()) - run.createdAt - manual, 0);
+  // From when work started (a piece waiting for an earlier one has not started) to when it reached done, not later
+  // updates such as the pull request's state.
+  const timeline = run.timeline || [];
+  const began = timeline.find((entry) => entry.stage !== 'waiting')?.at ?? run.createdAt;
+  const finished = timeline.findLast((entry) => entry.stage === 'done')?.at;
+  const end = ['done', 'cancelled', 'failed'].includes(run.stage) ? (run.stage === 'done' && finished) || run.updatedAt : Date.now();
+  const took = Math.max(end - began - manual, 0);
   return `<div class="progress ${state}">
     <div class="progress-text"><b>${percent}%</b><span>${esc(label)}</span><span class="dim">${word} · <span title="Time from start, without the time spent in manual testing">${clock(took)} in total</span>${manual ? ` · <span title="Time this run has waited in manual testing; not part of the total">+ ${dur(manual)} manual test</span>` : ''}${run.tokens ? ` · <span title="Tokens used by this run's agents and their subagents so far: input, cache writes and output. Cache reads are not counted.">${short(run.tokens)} tokens</span>` : ''}</span></div>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="Workflow progress"><i style="width:${percent}%"></i></div>

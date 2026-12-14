@@ -10,6 +10,10 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ## Unreleased
 
+### Fixed
+
+- A run's total time no longer counts the time a piece waited for an earlier piece, and stops at done instead of growing while the dashboard checks the pull request.
+
 ## 0.1.0 - 2026-12-12
 
 The first release: everything built so far.
