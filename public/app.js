@@ -1578,6 +1578,8 @@ function openReviewAny() {
   dialog.innerHTML = `<form data-form="review" data-key="">
     <h2>Review a pull request</h2>
     <p class="dim">Any open pull request, also one you were not asked to review.</p>
+    <label class="pr-link">Link<input name="reviewLink" type="url" placeholder="https://github.com/owner/repo/pull/1234" autocomplete="off"></label>
+    <p class="dim pr-or">Paste the link, or pick the project and type the number.</p>
     <div class="runner"><label>Project<select name="reviewRepo">${projects.map((item) => `<option value="${esc(item.remote.replace('github.com/', ''))}"${item === chosen ? ' selected' : ''}>${esc(item.name)} <span>(${esc(item.remote.replace('github.com/', ''))})</span></option>`).join('')}</select></label>
       <label>Pull request #<input name="reviewNumber" inputmode="numeric" pattern="[0-9]*" placeholder="1234" autocomplete="off" required></label></div>
     <p class="plan dim" id="reviewPlan">Type the pull request number.</p>
@@ -1586,13 +1588,50 @@ function openReviewAny() {
     ${queueNote()}<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" disabled>${loopOn() ? 'Add to queue' : 'Start review'}</button></div>
   </form>`;
   dialog.showModal();
-  dialog.querySelector('[name="reviewNumber"]').focus();
+  dialog.querySelector('[name="reviewLink"]').focus();
+}
+
+/** "https://github.com/o/r/pull/12", "github.com/o/r/pull/12/files" or "o/r#12" as { repo, number }. */
+function parsePrLink(text) {
+  const value = String(text || '').trim();
+  const url = value.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d{1,7})(?:[/?#].*)?$/i);
+  const short = value.match(/^([\w.-]+\/[\w.-]+)#(\d{1,7})$/);
+  const hit = url || short;
+  return hit ? { repo: hit[1], number: hit[2] } : null;
+}
+
+/** A pasted link fills in the project and the number. */
+function reviewLinkChanged(form) {
+  const text = form.reviewLink.value.trim();
+  if (!text) return;
+  const pr = parsePrLink(text);
+  const place = $('#reviewPlan');
+  if (!pr) {
+    form.dataset.key = '';
+    form.querySelector('.primary').disabled = true;
+    place.className = 'plan dim';
+    place.textContent = 'That is not a pull request link. It looks like https://github.com/owner/repo/pull/1234.';
+    return;
+  }
+  const option = [...form.reviewRepo.options].find((item) => item.value.toLowerCase() === pr.repo.toLowerCase());
+  if (!option) {
+    form.dataset.key = '';
+    form.querySelector('.primary').disabled = true;
+    place.className = 'error';
+    place.textContent = `${pr.repo} is not an Orca project. Add it to Orca first.`;
+    return;
+  }
+  form.reviewRepo.value = option.value;
+  form.reviewNumber.value = pr.number;
+  reviewAnyChanged(form);
 }
 
 let reviewAnyTimer = null;
 /** Looks the typed pull request up shortly after typing stops. */
 function reviewAnyChanged(form) {
   const number = form.reviewNumber.value.trim().replace(/^#/, '');
+  const linked = parsePrLink(form.reviewLink?.value);
+  if (linked && (linked.repo.toLowerCase() !== form.reviewRepo.value.toLowerCase() || linked.number !== number)) form.reviewLink.value = '';
   form.querySelector('.primary').disabled = true;
   clearTimeout(reviewAnyTimer);
   if (!/^\d{1,7}$/.test(number)) {
@@ -1948,6 +1987,7 @@ setInterval(tick, 1000);
 setInterval(render, 30_000);
 
 document.addEventListener('input', (event) => {
+  if (event.target.name === 'reviewLink') reviewLinkChanged(event.target.form);
   if (event.target.name === 'reviewNumber') reviewAnyChanged(event.target.form);
   const loopForm = event.target.closest?.('form[data-form="review-loop"]');
   if (loopForm) loopPlan(loopForm);

@@ -12,6 +12,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ### Added
 
+- "Review a pull request" takes a link: paste a GitHub pull request link and the project and number fill in. You can still pick the project and type the number yourself.
 - Projects: a **Projects** button lists the Orca projects, and each one can be set up with what its agents should know: how to start the app, how to run tests, how to check the work (UI, terminal or API), screenshots, browser, skills, what the bug hunter looks at, a branch prefix, its Jira keys and default options. When workflows span several projects, the list can show one project's workflows at a time.
 - Task runs are grouped into Ongoing, Finished and Cancelled. Each group folds and remembers whether it was open; Finished and Cancelled start folded. A group with more than six tasks shows the first six until you press Show more. Ongoing says how many runs need you.
 - A split task gets a worktree of its own, and each piece's worktree is made under it in Orca, so the pieces sit together there and you can give instructions about the whole task from its worktree. On the dashboard, the pieces' cards sit indented under the task's card.

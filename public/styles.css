@@ -674,3 +674,7 @@ form[data-form='project'] .runner label:has(input) { flex: 1 1 180px; }
   .seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
   .seg button { text-align: left; }
 }
+/* Review a pull request: the link on its own row, above project and number. */
+form[data-form='review'] .pr-link { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+form[data-form='review'] .pr-link input { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: 13px var(--mono); }
+form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
