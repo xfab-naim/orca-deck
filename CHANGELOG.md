@@ -10,6 +10,8 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-14
+
 ### Added
 
 - "Review a pull request" takes a link: paste a GitHub pull request link and the project and number fill in. You can still pick the project and type the number yourself.
