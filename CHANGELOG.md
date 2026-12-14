@@ -10,6 +10,11 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ## Unreleased
 
+### Added
+
+- Task runs are grouped into Ongoing, Finished and Cancelled. Each group folds and remembers whether it was open; Finished and Cancelled start folded. A group with more than six tasks shows the first six until you press Show more. Ongoing says how many runs need you.
+- A split task gets a worktree of its own, and each piece's worktree is made under it in Orca, so the pieces sit together there and you can give instructions about the whole task from its worktree. On the dashboard, the pieces' cards sit indented under the task's card.
+
 ### Changed
 
 - A cleaner look: panels are rounded cards with their titles inside, tags are soft pills, buttons no longer sit in brackets, the progress bar is one smooth line, and folded sections open with an arrow. Nothing moved and nothing was removed.

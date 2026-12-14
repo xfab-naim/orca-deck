@@ -610,3 +610,17 @@ button.sp-of:hover { text-decoration: underline; }
 .mt-count .btn { margin-left: auto; }
 .wf-box details.reported summary { cursor: pointer; }
 @media (max-width: 640px) { .mt-steps { padding-left: 1.4em; } .mt-fail { margin-left: 0; } }
+
+/* Runs grouped into Ongoing, Finished and Cancelled; each group folds. */
+.wf-group { margin-top: 18px; }
+.wf-group > summary { display: flex; align-items: center; gap: 8px; padding: 6px 2px; cursor: pointer; color: var(--dim); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; user-select: none; }
+.wf-group > summary:hover { color: var(--text); }
+.wf-group > summary .tag { text-transform: none; letter-spacing: 0; }
+.wf-group-count { min-width: 20px; padding: 0 7px; border-radius: 999px; background: var(--chip); color: var(--text); font-size: 11px; text-align: center; letter-spacing: 0; }
+.wf-group-list > .wf:first-child { margin-top: 8px; }
+.wf-group:not([open]) + .wf-group { margin-top: 6px; }
+.wf-more { margin-top: 10px; }
+.wf-group[data-group='cancelled'] .wf { opacity: 0.8; }
+/* A split task's pieces sit under it, indented. */
+.wf.wf-piece { margin-top: 10px; margin-left: 28px; }
+@media (max-width: 700px) { .wf.wf-piece { margin-left: 12px; } }

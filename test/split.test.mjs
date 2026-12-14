@@ -276,3 +276,30 @@ test('a closed bug hunter is replaced after fixes, and a failed run can be tried
   assert.match(launched[1][1], /lost part-way/);
   await assert.rejects(runs.retry({ id: 'wf-r' }), /cannot be tried again/);
 });
+
+test('an accepted split gets a worktree for the whole task before any piece starts', async () => {
+  const runs = engine();
+  const order = [];
+  runs.makeHome = async (run) => {
+    order.push(`home:${runs.runs.length}`);
+    run.home = { name: 'task-wf-a', path: '/wt/task', selector: 'path:/wt/task', branch: 'feat/task' };
+    return run.home;
+  };
+  const run = proposed(runs, [piece('A'), piece('B', [1])]);
+  await runs.splitApprove({ id: run.id });
+  assert.deepEqual(order, ['home:1'], 'made while the pieces did not exist yet');
+  assert.equal(run.home.path, '/wt/task');
+  assert.match(run.log.at(-2).text, /Worktree "task-wf-a" made for the whole task/);
+});
+
+test('a split still goes ahead when the whole task cannot get a worktree', async () => {
+  const runs = engine();
+  runs.makeHome = async () => { throw new Error('Orca is not running'); };
+  const run = proposed(runs, [piece('A'), piece('B')]);
+  await runs.splitApprove({ id: run.id });
+  assert.equal(run.stage, 'parent');
+  assert.equal(run.home, undefined);
+  assert.ok(run.log.some((entry) => /No worktree for the whole task \(Orca is not running\)/.test(entry.text)));
+  await runs.tick();
+  assert.deepEqual(runs.started, ['wf-a-p1', 'wf-a-p2']);
+});

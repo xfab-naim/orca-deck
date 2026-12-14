@@ -983,6 +983,7 @@ function wfParentCard(run) {
       <div class="item-title">${esc(run.title)}</div>
       <span class="tag warn" title="This task was split. Each piece is a run of its own, with its own branch and pull request.">split · ${total} pieces</span>
       ${run.project ? `<span class="tag" title="The Orca project this run works in">${esc(run.project.name)}</span>` : ''}
+      ${run.home ? `<span class="tag" title="The whole task's worktree in Orca, on branch ${esc(run.home.branch || '')}. Each piece's worktree sits under it there; open it in Orca to give instructions about the whole task.">${esc(run.home.name)}</span>` : ''}
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
       <span class="spacer"></span>
       <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}" title="${ended ? 'Removes this card; the pieces stay' : 'Cancels every piece that is not finished'}">${ended ? 'Remove' : 'Cancel all'}</button>
@@ -1029,23 +1030,89 @@ function wfCardBody(run, id, view = run) {
 }
 
 /** Each run keeps its own element, so typing in one run's form survives updates to the others. */
+// Runs are grouped: ongoing first, then finished, then cancelled. Each group folds, and a long one
+// shows its first few runs until the user asks for the rest. Kept across reloads.
+const WF_GROUPS = [
+  { key: 'ongoing', title: 'Ongoing', open: true },
+  { key: 'finished', title: 'Finished', open: false },
+  { key: 'cancelled', title: 'Cancelled', open: false },
+];
+const WF_SHOWN = 6;
+const wfGroupOf = (run) => (run.stage === 'done' ? 'finished' : run.stage === 'cancelled' ? 'cancelled' : 'ongoing');
+let wfGroups = {};
+try { wfGroups = JSON.parse(localStorage.getItem('deck-wf-groups')) || {}; } catch {}
+const saveWfGroups = () => { try { localStorage.setItem('deck-wf-groups', JSON.stringify(wfGroups)); } catch {} };
+const groupOpen = (group) => wfGroups[group.key]?.open ?? group.open;
+
+function wfGroupBox(list, group) {
+  let box = list.querySelector(`:scope > [data-group="${group.key}"]`);
+  if (!box) {
+    box = document.createElement('details');
+    box.className = 'wf-group';
+    box.dataset.group = group.key;
+    box.open = groupOpen(group);
+    box.innerHTML = '<summary></summary><div class="wf-group-list"></div><button type="button" class="btn quiet wf-more" data-wf-more hidden></button>';
+    list.append(box);
+  }
+  return box;
+}
+
 function renderWorkflows() {
   drawRunners();
   const list = $('#wfList');
   const wanted = new Set(S.workflows.map((run) => run.id));
-  for (const element of [...list.children]) if (!wanted.has(element.dataset.run)) element.remove();
-  S.workflows.forEach((run, index) => {
-    let element = list.querySelector(`[data-run="${run.id}"]`);
-    if (!element) {
-      element = document.createElement('div');
-      element.className = 'wf';
-      element.dataset.run = run.id;
-    }
-    if (list.children[index] !== element) list.insertBefore(element, list.children[index] || null);
-    setHtml(element, wfCard(run));
-  });
+  for (const element of [...list.querySelectorAll('.wf[data-run]')]) if (!wanted.has(element.dataset.run)) element.remove();
+  const newest = (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0);
+  // A split task's pieces stay right under it, in its group, whatever state each piece is in.
+  const ids = new Set(S.workflows.map((run) => run.id));
+  const piecesOf = (run) => S.workflows.filter((item) => item.parent?.id === run.id).sort((a, b) => a.parent.index - b.parent.index);
+  const tops = S.workflows.filter((run) => !ids.has(run.parent?.id));
+  for (const group of WF_GROUPS) {
+    let runs = tops.filter((run) => wfGroupOf(run) === group.key);
+    if (group.key !== 'ongoing') runs = runs.sort(newest);
+    const box = wfGroupBox(list, group);
+    box.hidden = !runs.length;
+    const all = wfGroups[group.key]?.all;
+    const shown = (all ? runs : runs.slice(0, WF_SHOWN)).flatMap((run) => [run, ...piecesOf(run)]);
+    const needYou = runs.flatMap((run) => [run, ...piecesOf(run)]).filter((run) => ['questions', 'manual', 'failed'].includes(run.stage)).length;
+    setHtml(box.querySelector('summary'), `<span class="wf-group-title">${group.title}</span> <span class="wf-group-count">${runs.length}</span>${group.key === 'ongoing' && needYou ? ` <span class="tag warn">${needYou} need${needYou === 1 ? 's' : ''} you</span>` : ''}`);
+    const inner = box.querySelector('.wf-group-list');
+    const keep = new Set(shown.map((run) => run.id));
+    for (const element of [...inner.children]) if (!keep.has(element.dataset.run)) element.remove();
+    shown.forEach((run, index) => {
+      let element = list.querySelector(`.wf[data-run="${CSS.escape(run.id)}"]`);
+      if (!element) {
+        element = document.createElement('div');
+        element.className = 'wf';
+        element.dataset.run = run.id;
+      }
+      element.classList.toggle('wf-piece', ids.has(run.parent?.id));
+      if (inner.children[index] !== element) inner.insertBefore(element, inner.children[index] || null);
+      setHtml(element, wfCard(run));
+    });
+    const more = box.querySelector('[data-wf-more]');
+    more.hidden = runs.length <= WF_SHOWN;
+    more.textContent = all ? 'Show fewer' : `Show ${runs.length - WF_SHOWN} more`;
+  }
+  list.hidden = !S.workflows.length;
   askNewQuestions();
 }
+
+document.addEventListener('toggle', (event) => {
+  const box = event.target.closest?.('.wf-group');
+  if (event.target !== box) return;
+  wfGroups[box.dataset.group] = { ...wfGroups[box.dataset.group], open: box.open };
+  saveWfGroups();
+}, true);
+
+document.addEventListener('click', (event) => {
+  const more = event.target.closest('[data-wf-more]');
+  if (!more) return;
+  const key = more.closest('.wf-group').dataset.group;
+  wfGroups[key] = { ...wfGroups[key], all: !wfGroups[key]?.all };
+  saveWfGroups();
+  renderWorkflows();
+});
 
 // ---- refresh ---------------------------------------------------------------
 
@@ -1568,6 +1635,15 @@ document.addEventListener('change', (event) => {
 
 function showRun(id) {
   if (wfMin.has(id)) foldRun(id, false);
+  // The run may sit in a folded group, or past the first few of a long one.
+  const run = S.workflows.find((item) => item.id === id);
+  if (run) {
+    const key = wfGroupOf(S.workflows.find((item) => item.id === run.parent?.id) || run);
+    wfGroups[key] = { ...wfGroups[key], open: true, all: true };
+    const box = document.querySelector(`#wfList [data-group="${key}"]`);
+    if (box) box.open = true;
+    renderWorkflows();
+  }
   const card = document.querySelector(`#wfList [data-run="${CSS.escape(id)}"]`);
   if (!card) return false;
   card.scrollIntoView({ behavior: 'smooth', block: 'start' });
