@@ -389,7 +389,7 @@ const actions = {
   async 'pr.explainer'({ key }) {
     const explainer = need(readExplainer(HOME, key), 'This pull request has no explainer yet');
     const pr = findPr(key) || (await lookupPullRequest(key));
-    return { ...explainer, stale: explainer.head !== pr.head };
+    return { ...explainer, title: pr.title, stale: explainer.head !== pr.head };
   },
   'pr.explainPost': ({ key, confirm }) => postExplainer({ key, confirm, home: HOME, gh: (args) => run(GH, args) }),
 };

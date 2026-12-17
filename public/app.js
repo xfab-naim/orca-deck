@@ -183,6 +183,8 @@ function reviewBox(pr) {
   </div>`;
 }
 const reviewRunning = (pr) => S.reviews.some((review) => review.key === pr.key && review.status === 'running');
+/** True while an explain runs on the pull request: Review and Fix are then disabled but keep their labels. */
+const explainRunning = (pr) => S.reviews.some((review) => review.key === pr.key && review.status === 'running' && review.kind === 'explain');
 /** Its place in the review loop's queue, from 1, or 0. */
 const queuedAt = (pr, kind) => (S.loop?.queue || []).findIndex((job) => job.key === pr.key && job.kind === kind) + 1;
 const loopOn = () => !!S.loop?.settings.enabled;
@@ -195,7 +197,7 @@ const explainerStale = (pr) => !!explainerOf(pr) && explainerOf(pr).head !== pr.
 
 /** Explain, or Re-explain when the explainer is out of date. */
 function explainButton(pr) {
-  const explaining = S.reviews.some((review) => review.key === pr.key && review.status === 'running' && review.kind === 'explain');
+  const explaining = explainRunning(pr);
   const queued = queuedAt(pr, 'explain');
   const label = explaining ? 'Explaining…' : queued ? `Queued #${queued}` : explainerStale(pr) ? 'Re-explain' : 'Explain';
   return `<button class="btn" data-explain="${esc(pr.key)}"${reviewRunning(pr) || queued ? ' disabled' : ''}>${label}</button>`;
@@ -217,12 +219,12 @@ function prItem(pr) {
     ? `<button class="btn quiet" data-discard="${esc(pr.key)}" title="Hide this pull request. You can restore it from the Discarded tab.">Discard</button>
        ${pr.myReview ? `<a class="btn" href="${esc(pr.sinceUrl)}" target="_blank" rel="noopener">See changes</a>` : ''}
        ${explainButton(pr)}
-       <button class="btn" data-review="${esc(pr.key)}"${reviewRunning(pr) || queuedAt(pr, 'review') ? ' disabled' : ''}>${reviewRunning(pr) ? 'Reviewing…' : queuedAt(pr, 'review') ? `Queued #${queuedAt(pr, 'review')}` : pr.myReview ? 'Re-review' : 'Review'}</button>
+       <button class="btn" data-review="${esc(pr.key)}"${reviewRunning(pr) || queuedAt(pr, 'review') ? ' disabled' : ''}>${reviewRunning(pr) && !explainRunning(pr) ? 'Reviewing…' : queuedAt(pr, 'review') ? `Queued #${queuedAt(pr, 'review')}` : pr.myReview ? 'Re-review' : 'Review'}</button>
        ${pr.approvedByMe ? '' : `<button class="btn primary" data-approve="${esc(pr.key)}">Approve</button>`}`
     : `<button class="btn quiet" data-discard="${esc(pr.key)}" title="Hide this pull request. You can restore it from the Discarded tab.">Discard</button>
        <a class="btn" href="${esc(pr.url)}" target="_blank" rel="noopener">Open</a>
        ${explainButton(pr)}
-       ${fixLabel(pr) ? `<button class="btn primary" data-fix="${esc(pr.key)}"${reviewRunning(pr) || queuedAt(pr, 'fix') ? ' disabled' : ''}>${reviewRunning(pr) ? 'Fixing…' : queuedAt(pr, 'fix') ? `Queued #${queuedAt(pr, 'fix')}` : esc(fixLabel(pr))}</button>` : ''}`;
+       ${fixLabel(pr) ? `<button class="btn primary" data-fix="${esc(pr.key)}"${reviewRunning(pr) || queuedAt(pr, 'fix') ? ' disabled' : ''}>${reviewRunning(pr) && !explainRunning(pr) ? 'Fixing…' : queuedAt(pr, 'fix') ? `Queued #${queuedAt(pr, 'fix')}` : esc(fixLabel(pr))}</button>` : ''}`;
   return `<div class="item">
     <div class="item-row" data-toggle="${esc(key)}" tabindex="0" role="button" aria-expanded="${S.open.has(key)}">
       <span class="dot ${PR_DOT[pr.status] || ''}"></span>
@@ -1619,9 +1621,9 @@ function openReviewAny() {
 // One agent writes a short Markdown explainer of a pull request; it is read here and may be posted.
 
 /** "owner/repo#123" as the little a dialog needs, for a pull request that is not on the lists. */
-const prFromKey = (key) => {
+const prFromKey = (key, title) => {
   const [repo, number] = key.split('#');
-  return { key, repo, number: Number(number), title: `${repo}#${number}` };
+  return { key, repo, number: Number(number), title: title || `${repo}#${number}` };
 };
 
 /** Confirms starting the agent that writes the explainer, with the agent and model picker. */
@@ -1641,15 +1643,15 @@ const posted = new Map(); // key -> when this page last posted its explainer
 
 /** Shows the explainer of a pull request, rendered, with Post to PR and Re-explain. */
 async function openExplainer(key) {
-  const pr = prByKey(key) || prFromKey(key);
   const explainer = await act('pr.explainer', { key });
   if (!explainer) return;
+  const pr = prByKey(key) || prFromKey(key, explainer.title);
   dialog.className = 'wide';
   dialog.innerHTML = `<div class="explainer" data-key="${esc(key)}">
     <h2>${esc(pr.title)} <span class="dim">#${pr.number}</span>${explainer.stale ? ` ${tag('warn', 'out of date', 'New commits since the explainer was written')}` : ''}</h2>
     <p class="dim">Written ${ago(explainer.at)} ago${posted.has(key) ? ` · Posted ${when(posted.get(key))}` : ''}</p>
     <div class="md">${renderMarkdown(explainer.markdown)}</div>
-    <div class="foot"><button type="button" class="btn" data-close>Close</button><button type="button" class="btn" data-explain="${esc(key)}"${S.reviews.some((review) => review.key === key && review.status === 'running') ? ' disabled' : ''}>Re-explain</button><button type="button" class="btn primary" data-explain-post="${esc(key)}">Post to PR</button></div>
+    <div class="foot"><button type="button" class="btn" data-close>Close</button><button type="button" class="btn" data-explain="${esc(key)}" data-title="${esc(pr.title)}"${S.reviews.some((review) => review.key === key && review.status === 'running') ? ' disabled' : ''}>Re-explain</button><button type="button" class="btn primary" data-explain-post="${esc(key)}">Post to PR</button></div>
   </div>`;
   if (!dialog.open) dialog.showModal();
   drawMermaid(dialog.querySelector('.md'));
@@ -1839,6 +1841,7 @@ function reviewAnyChanged(form) {
     return;
   }
   form.dataset.key = `${form.reviewRepo.value}#${number}`;
+  form.dataset.title = '';
   try { localStorage.setItem('deck-review-project', `github.com/${form.reviewRepo.value}`); } catch {}
   $('#reviewPlan').className = 'plan dim';
   $('#reviewPlan').textContent = 'Looking it up on GitHub…';
@@ -1855,6 +1858,7 @@ async function showReviewPlan() {
     const plan = await api('/api/review-plan', { key, dryRun });
     // Typing moved on while this was asked: a newer lookup will answer.
     if (form.dataset.key !== key) return;
+    form.dataset.title = plan.title || '';
     place.className = 'plan';
     const which = form.reviewNumber ? `<b>${esc(plan.title)}</b>${plan.isDraft ? ' <span class="dim">(draft)</span>' : ''} <span class="dim">by ${esc(plan.author)}</span><br>` : '';
     place.innerHTML = `${which}An agent in <b>${esc(plan.workspace)}</b> runs<br><code>${esc(plan.prompt)}</code><br>
@@ -1955,12 +1959,15 @@ document.addEventListener('click', (event) => {
   if (button?.dataset.review) return openReview(prByKey(button.dataset.review));
   if (button?.hasAttribute('data-review-any')) return openReviewAny();
   if (button?.dataset.fix) return openFix(prByKey(button.dataset.fix));
-  if (button?.dataset.explain) return openExplain(prByKey(button.dataset.explain) || prFromKey(button.dataset.explain));
+  if (button?.dataset.explain) return openExplain(prByKey(button.dataset.explain) || prFromKey(button.dataset.explain, button.dataset.title));
   if (button?.dataset.explainer) return openExplainer(button.dataset.explainer);
   if (button?.dataset.explainPost) return openExplainPost(button.dataset.explainPost);
   if (button?.hasAttribute('data-explain-any')) {
-    const key = button.closest('form').dataset.key;
-    return key ? openExplain(prByKey(key) || prFromKey(key)) : toast('Pick a pull request first', true);
+    const form = button.closest('form');
+    const key = form.dataset.key;
+    if (!key) return toast('Pick a pull request first', true);
+    runnerOf(form); // remembers the agent and model picked here, so the Explain dialog starts with them
+    return openExplain(prByKey(key) || prFromKey(key, form.dataset.title));
   }
   if (button?.dataset.shotRemove) {
     const key = button.dataset.shotRemove;
