@@ -137,6 +137,20 @@ test('parseEvent reads the last json block, fenced or bare', async () => {
   assert.equal(parseEvent('nothing here'), null);
 });
 
+test('parseEvent is not thrown by code fences in the message or inside the spec', async () => {
+  const { parseEvent } = await import('../lib/workflow.mjs');
+  const fence = '`'.repeat(3);
+  // A fence mentioned in the prose pairs with the json fence; the real block must still be read.
+  const prose = `The last copy failed because a "${fence}mermaid" closed the block early.\n\n${fence}json\n{"event":"understood","spec":"s"}\n${fence}`;
+  assert.equal(parseEvent(prose)?.event, 'understood');
+  // Fences and braces inside the spec's text.
+  const inside = `${fence}json\n${JSON.stringify({ event: 'understood', spec: `Draw it:\n${fence}mermaid\ngraph TD; A-->B {x}\n${fence}\nDone.` })}\n${fence}`;
+  assert.match(parseEvent(inside)?.spec, /graph TD/);
+  // An example event quoted in the spec is not taken for the result.
+  const quoted = JSON.stringify({ event: 'understood', spec: 'The agent ends with {"event":"built","summary":"x"}.' });
+  assert.equal(parseEvent(`${fence}json\n${quoted}\n${fence}`)?.event, 'understood');
+});
+
 test('model names are read from a CLI listing and from the catalogue', async () => {
   const { idsFromCli, idsFromCatalogue, claudeVersions } = await import('../lib/models.mjs');
   const anthropic = { models: { a: { family: 'claude-opus', name: 'Claude Opus 5', release_date: '2026-01-01' }, b: { family: 'claude-opus', name: 'Claude Opus 5.5', release_date: '2026-08-01' }, c: { family: 'claude-haiku', name: 'Claude Haiku 9', status: 'deprecated', release_date: '2027-01-01' } } };

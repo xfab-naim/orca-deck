@@ -10,6 +10,10 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ## Unreleased
 
+### Fixed
+
+- An agent's result is no longer missed when its message mentions a code fence, for example a spec with a Mermaid diagram. Before, the dashboard said "The agent stopped without a result the dashboard can read".
+
 ## 0.2.0 - 2026-12-14
 
 ### Added
