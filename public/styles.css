@@ -685,6 +685,7 @@ form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
 .linkish { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; }
 .linkish:hover { text-decoration: underline; }
 .explainer h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stale-note { display: flex; align-items: center; gap: 12px; justify-content: space-between; margin: 10px 0; padding: 10px 12px; border-radius: 8px; border-left: 3px solid var(--warn); background: var(--bg); }
 .md { margin: 12px 0; max-height: 65vh; overflow: auto; line-height: 1.55; overflow-wrap: anywhere; }
 .md h1, .md h2, .md h3, .md h4 { margin: 16px 0 6px; font-size: 15px; }
 .md h1 { font-size: 17px; }

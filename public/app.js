@@ -195,12 +195,18 @@ const queueNote = () => (loopOn() ? `<p class="plan dim">The review loop is on, 
 const explainerOf = (pr) => S.github.explainers?.[pr.key] || null;
 const explainerStale = (pr) => !!explainerOf(pr) && explainerOf(pr).head !== pr.head;
 
-/** Explain; Read explainer when an up-to-date one exists (Re-explain is in its dialog); Re-explain when it is out of date. */
+/**
+ * Explain, or Read explainer once one is written, even when new commits have come since:
+ * the explainer then offers to update itself. It stays readable while an update runs or waits in the queue.
+ */
 function explainButton(pr) {
   const explaining = explainRunning(pr);
   const queued = queuedAt(pr, 'explain');
-  if (!explaining && !queued && explainerOf(pr) && !explainerStale(pr)) return `<button class="btn" data-explainer="${esc(pr.key)}">Read explainer</button>`;
-  const label = explaining ? 'Explaining…' : queued ? `Queued #${queued}` : explainerStale(pr) ? 'Re-explain' : 'Explain';
+  if (explainerOf(pr)) {
+    const title = explaining ? 'Being updated: this opens the previous one' : queued ? `Update queued #${queued}: this opens the previous one` : explainerStale(pr) ? 'New commits since it was written: open it to read it or update it' : 'Open the explainer';
+    return `<button class="btn" data-explainer="${esc(pr.key)}" title="${title}">Read explainer</button>`;
+  }
+  const label = explaining ? 'Explaining…' : queued ? `Queued #${queued}` : 'Explain';
   return `<button class="btn" data-explain="${esc(pr.key)}"${reviewRunning(pr) || queued ? ' disabled' : ''}>${label}</button>`;
 }
 
@@ -1658,20 +1664,29 @@ const prFromKey = (key, title) => {
 
 /** Confirms starting the agent that writes the explainer, with the agent and model picker. */
 function openExplain(pr) {
+  const update = !!explainerOf(pr);
   dialog.className = '';
   dialog.innerHTML = `<form data-form="explain" data-key="${esc(pr.key)}">
-    <h2>Explain with an agent?</h2>
+    <h2>${update ? 'Update the explainer?' : 'Explain with an agent?'}</h2>
     <p>${esc(pr.title)} <span class="dim">· ${esc(pr.repo.split('/')[1])} #${pr.number}</span></p>
-    <div class="plan">An agent in the pull request's worktree (created if there is none) reads the change and writes one short Markdown explainer: a summary, a reading order, diagrams, the tricky parts and how to try it. It changes no code and posts nothing. The session closes itself when the file is written.</div>
+    <div class="plan">An agent in the pull request's worktree (created if there is none) reads the change and writes one short Markdown explainer: a summary, a reading order, diagrams, the tricky parts and how to try it. It changes no code and posts nothing. The session closes itself when the file is written.${update ? ' The previous explainer stays readable until the new one replaces it.' : ''}</div>
     ${runnerFields('this explainer')}
-    ${queueNote()}<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${loopOn() ? 'Add to queue' : 'Explain'}</button></div>
+    ${queueNote()}<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${loopOn() ? 'Add to queue' : update ? 'Update' : 'Explain'}</button></div>
   </form>`;
   if (!dialog.open) dialog.showModal();
 }
 
 const posted = new Map(); // key -> when this page last posted its explainer
 
-/** Shows the explainer of a pull request, rendered, with Post to PR and Re-explain. */
+/** The button in the explainer that writes it again; disabled while an agent already works on the pull request. */
+function updateButton(key, title, cls, label) {
+  const busy = S.reviews.find((review) => review.key === key && review.status === 'running');
+  const queued = (S.loop?.queue || []).some((job) => job.key === key && job.kind === 'explain');
+  if (busy?.kind === 'explain' || queued) return `<button type="button" class="${cls}" disabled>${queued ? 'Update queued' : 'Updating…'}</button>`;
+  return `<button type="button" class="${cls}" data-explain="${esc(key)}" data-title="${esc(title)}"${busy ? ' disabled title="An agent is already working on this pull request"' : ''}>${label}</button>`;
+}
+
+/** Shows the explainer of a pull request, rendered, with Post to PR and Re-explain; an out-of-date one offers Update explainer at the top. */
 async function openExplainer(key) {
   const explainer = await act('pr.explainer', { key });
   if (!explainer) return;
@@ -1680,8 +1695,9 @@ async function openExplainer(key) {
   dialog.innerHTML = `<div class="explainer" data-key="${esc(key)}">
     <h2>${esc(pr.title)} <span class="dim">#${pr.number}</span>${explainer.stale ? ` ${tag('warn', 'out of date', 'New commits since the explainer was written')}` : ''}</h2>
     <p class="dim">Written ${ago(explainer.at)} ago${posted.has(key) ? ` · Posted ${when(posted.get(key))}` : ''}</p>
+    ${explainer.stale ? `<div class="stale-note"><span>The pull request has new commits since this explainer was written. This is the previous one.</span>${updateButton(key, pr.title, 'btn primary', 'Update explainer')}</div>` : ''}
     <div class="md">${renderMarkdown(explainer.markdown)}</div>
-    <div class="foot"><button type="button" class="btn" data-close>Close</button><button type="button" class="btn" data-explain="${esc(key)}" data-title="${esc(pr.title)}"${S.reviews.some((review) => review.key === key && review.status === 'running') ? ' disabled' : ''}>Re-explain</button><button type="button" class="btn primary" data-explain-post="${esc(key)}">Post to PR</button></div>
+    <div class="foot"><button type="button" class="btn" data-close>Close</button>${explainer.stale ? '' : updateButton(key, pr.title, 'btn', 'Re-explain')}<button type="button" class="btn${explainer.stale ? '' : ' primary'}" data-explain-post="${esc(key)}">Post to PR</button></div>
   </div>`;
   if (!dialog.open) dialog.showModal();
   drawMermaid(dialog.querySelector('.md'));
