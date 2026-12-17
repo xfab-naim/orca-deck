@@ -171,8 +171,7 @@ function reviewBox(pr) {
   if (review.status !== 'running') {
     const [cls, text] = REVIEW_ENDED[review.status];
     const shell = review.shell ? `<pre class="shell">${esc(review.shell)}</pre>` : '';
-    const read = review.status === 'explained' ? `<button type="button" class="btn" data-explainer="${esc(pr.key)}">Read explainer</button>` : '';
-    return `<div class="review"><div class="review-head"><span class="dot ${cls}"></span><span>${text} <span class="dim">${ago(review.endedAt)} ago, took ${dur(review.endedAt - review.startedAt)}</span></span>${read}${watch}</div>${shell}</div>`;
+    return `<div class="review"><div class="review-head"><span class="dot ${cls}"></span><span>${text} <span class="dim">${ago(review.endedAt)} ago, took ${dur(review.endedAt - review.startedAt)}</span></span>${watch}</div>${shell}</div>`;
   }
   const steps = review.children
     .map((child) => `<div class="leaf"><span class="dot ${child.state === 'working' ? 'working' : 'good'}"></span><span class="leaf-name">${esc(child.name)}</span><span class="dim">${child.state === 'working' ? 'working' : 'done'}${child.tool ? ` · ${esc(child.tool)}` : ''}</span></div>`)
@@ -196,10 +195,11 @@ const queueNote = () => (loopOn() ? `<p class="plan dim">The review loop is on, 
 const explainerOf = (pr) => S.github.explainers?.[pr.key] || null;
 const explainerStale = (pr) => !!explainerOf(pr) && explainerOf(pr).head !== pr.head;
 
-/** Explain, or Re-explain when the explainer is out of date. */
+/** Explain; Read explainer when an up-to-date one exists (Re-explain is in its dialog); Re-explain when it is out of date. */
 function explainButton(pr) {
   const explaining = explainRunning(pr);
   const queued = queuedAt(pr, 'explain');
+  if (!explaining && !queued && explainerOf(pr) && !explainerStale(pr)) return `<button class="btn" data-explainer="${esc(pr.key)}">Read explainer</button>`;
   const label = explaining ? 'Explaining…' : queued ? `Queued #${queued}` : explainerStale(pr) ? 'Re-explain' : 'Explain';
   return `<button class="btn" data-explain="${esc(pr.key)}"${reviewRunning(pr) || queued ? ' disabled' : ''}>${label}</button>`;
 }

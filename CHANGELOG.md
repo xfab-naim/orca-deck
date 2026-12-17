@@ -12,7 +12,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ### Added
 
-- **Explain** on a pull request: an agent writes a short Markdown explainer with diagrams, shown in a dialog and posted to the pull request as one comment only after you confirm. Open it from the "Explained" tag or the "Read explainer" button on the finished run.
+- **Explain** on a pull request: an agent writes a short Markdown explainer with diagrams, shown in a dialog and posted to the pull request as one comment only after you confirm. Once written, the pull request's Explain button becomes "Read explainer" (Re-explain is in the dialog), and it shows "Re-explain" again when new commits arrive.
 
 ### Changed
 
