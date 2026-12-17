@@ -159,6 +159,8 @@ const REVIEW_ENDED = {
   stopped: ['attn', 'The agent stopped without posting a review. Its session is still open.'],
   closed: ['', 'The session was closed before the review finished.'],
   nostart: ['attn', 'The agent never started: its terminal did not run the command. The terminal shows:'],
+  explained: ['good', 'Explainer written. Session closed.'],
+  failed: ['attn', 'The agent stopped without writing the explainer. Its session is still open.'],
 };
 
 /** The progress of a review started from this page, shown inside its pull request row. */
@@ -175,7 +177,7 @@ function reviewBox(pr) {
     .map((child) => `<div class="leaf"><span class="dot ${child.state === 'working' ? 'working' : 'good'}"></span><span class="leaf-name">${esc(child.name)}</span><span class="dim">${child.state === 'working' ? 'working' : 'done'}${child.tool ? ` · ${esc(child.tool)}` : ''}</span></div>`)
     .join('');
   return `<div class="review">
-    <div class="review-head"><span class="dot working pulse"></span><span><b>${review.kind === 'fix' ? esc(review.needs.map((flag) => FIX_WORDS[flag]).join(' + ').replace(/^./, (letter) => letter.toUpperCase())) : review.dryRun ? 'Dry-run review' : 'Review'} in progress</b>${review.loop ? ` <span class="tag info" title="Started by the review loop">loop${review.model ? ` · ${esc(review.model)}` : ''}</span>` : ''} <span class="dim">· ${ago(review.startedAt)}${review.tool ? ` · running ${esc(review.tool)}` : review.agentId ? '' : ' · starting'}</span></span>${watch}</div>
+    <div class="review-head"><span class="dot working pulse"></span><span><b>${review.kind === 'explain' ? 'Explain' : review.kind === 'fix' ? esc(review.needs.map((flag) => FIX_WORDS[flag]).join(' + ').replace(/^./, (letter) => letter.toUpperCase())) : review.dryRun ? 'Dry-run review' : 'Review'} in progress</b>${review.loop ? ` <span class="tag info" title="Started by the review loop">loop${review.model ? ` · ${esc(review.model)}` : ''}</span>` : ''} <span class="dim">· ${ago(review.startedAt)}${review.tool ? ` · running ${esc(review.tool)}` : review.agentId ? '' : ' · starting'}</span></span>${watch}</div>
     ${review.message ? `<div class="review-say">${esc(review.message)}</div>` : ''}
     ${steps}
   </div>`;
@@ -187,6 +189,25 @@ const loopOn = () => !!S.loop?.settings.enabled;
 /** In a review or fix dialog while the loop is on: this joins the queue instead of starting at once. */
 const queueNote = () => (loopOn() ? `<p class="plan dim">The review loop is on, so this joins its queue ahead of the loop's own jobs (behind ${plural(S.loop.queue.filter((job) => job.manual).length, 'other job')} you asked for). The pool has ${S.loop.running} of ${S.loop.settings.maxSessions} slots busy and starts it as soon as one is free and no session is active in the pull request's worktree.</p>` : '');
 
+/** The explainer of a listed pull request, { head, at }, or null. */
+const explainerOf = (pr) => S.github.explainers?.[pr.key] || null;
+const explainerStale = (pr) => !!explainerOf(pr) && explainerOf(pr).head !== pr.head;
+
+/** Explain, or Re-explain when the explainer is out of date. */
+function explainButton(pr) {
+  const explaining = S.reviews.some((review) => review.key === pr.key && review.status === 'running' && review.kind === 'explain');
+  const queued = queuedAt(pr, 'explain');
+  const label = explaining ? 'Explaining…' : queued ? `Queued #${queued}` : explainerStale(pr) ? 'Re-explain' : 'Explain';
+  return `<button class="btn" data-explain="${esc(pr.key)}"${reviewRunning(pr) || queued ? ' disabled' : ''}>${label}</button>`;
+}
+
+/** Explained, and out of date when the pull request has moved on since. Each opens the explainer. */
+function explainTags(pr) {
+  if (!explainerOf(pr)) return '';
+  const open = (cls, text, title) => `<button type="button" class="tag ${cls} tag-btn" data-explainer="${esc(pr.key)}" title="${esc(title)}">${esc(text)}</button>`;
+  return open('info', 'Explained', `Explainer written ${ago(explainerOf(pr).at)} ago. Click to read it.`) + (explainerStale(pr) ? open('warn', 'out of date', 'New commits since the explainer was written') : '');
+}
+
 function prItem(pr) {
   const key = `pr:${pr.key}`;
   const reviewer = pr.role === 'reviewer';
@@ -195,10 +216,12 @@ function prItem(pr) {
     : reviewer
     ? `<button class="btn quiet" data-discard="${esc(pr.key)}" title="Hide this pull request. You can restore it from the Discarded tab.">Discard</button>
        ${pr.myReview ? `<a class="btn" href="${esc(pr.sinceUrl)}" target="_blank" rel="noopener">See changes</a>` : ''}
+       ${explainButton(pr)}
        <button class="btn" data-review="${esc(pr.key)}"${reviewRunning(pr) || queuedAt(pr, 'review') ? ' disabled' : ''}>${reviewRunning(pr) ? 'Reviewing…' : queuedAt(pr, 'review') ? `Queued #${queuedAt(pr, 'review')}` : pr.myReview ? 'Re-review' : 'Review'}</button>
        ${pr.approvedByMe ? '' : `<button class="btn primary" data-approve="${esc(pr.key)}">Approve</button>`}`
     : `<button class="btn quiet" data-discard="${esc(pr.key)}" title="Hide this pull request. You can restore it from the Discarded tab.">Discard</button>
        <a class="btn" href="${esc(pr.url)}" target="_blank" rel="noopener">Open</a>
+       ${explainButton(pr)}
        ${fixLabel(pr) ? `<button class="btn primary" data-fix="${esc(pr.key)}"${reviewRunning(pr) || queuedAt(pr, 'fix') ? ' disabled' : ''}>${reviewRunning(pr) ? 'Fixing…' : queuedAt(pr, 'fix') ? `Queued #${queuedAt(pr, 'fix')}` : esc(fixLabel(pr))}</button>` : ''}`;
   return `<div class="item">
     <div class="item-row" data-toggle="${esc(key)}" tabindex="0" role="button" aria-expanded="${S.open.has(key)}">
@@ -206,7 +229,7 @@ function prItem(pr) {
       <div class="item-text">
         <div class="item-title">${esc(pr.title)}</div>
         <div class="item-sub">${esc(pr.repo.split('/')[1])} #${pr.number} · ${esc(pr.author)} · updated ${ago(pr.updatedAt)} ago</div>
-        <div class="tags">${prTags(pr)}</div>
+        <div class="tags">${prTags(pr)}${S.discarded.has(pr.key) ? '' : explainTags(pr)}</div>
       </div>
       <div class="item-acts under">${buttons}</div>
     </div>
@@ -1583,12 +1606,187 @@ function openReviewAny() {
     <div class="runner"><label>Project<select name="reviewRepo">${projects.map((item) => `<option value="${esc(item.remote.replace('github.com/', ''))}"${item === chosen ? ' selected' : ''}>${esc(item.name)} <span>(${esc(item.remote.replace('github.com/', ''))})</span></option>`).join('')}</select></label>
       <label>Pull request #<input name="reviewNumber" inputmode="numeric" pattern="[0-9]*" placeholder="1234" autocomplete="off" required></label></div>
     <p class="plan dim" id="reviewPlan">Type the pull request number.</p>
+    <p id="explainerLink" hidden><button type="button" class="linkish" data-explainer="">Open explainer</button></p>
     ${runnerFields('this review')}
     <label class="check"><input type="checkbox" name="dryRun"> Dry run: show the findings, post nothing</label>
-    ${queueNote()}<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" disabled>${loopOn() ? 'Add to queue' : 'Start review'}</button></div>
+    ${queueNote()}<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" data-explain-any title="Write a short explainer of this pull request with the agent above">Explain</button><button class="btn primary" disabled>${loopOn() ? 'Add to queue' : 'Start review'}</button></div>
   </form>`;
   dialog.showModal();
   dialog.querySelector('[name="reviewLink"]').focus();
+}
+
+// ---- PR explainer ------------------------------------------------------------
+// One agent writes a short Markdown explainer of a pull request; it is read here and may be posted.
+
+/** "owner/repo#123" as the little a dialog needs, for a pull request that is not on the lists. */
+const prFromKey = (key) => {
+  const [repo, number] = key.split('#');
+  return { key, repo, number: Number(number), title: `${repo}#${number}` };
+};
+
+/** Confirms starting the agent that writes the explainer, with the agent and model picker. */
+function openExplain(pr) {
+  dialog.className = '';
+  dialog.innerHTML = `<form data-form="explain" data-key="${esc(pr.key)}">
+    <h2>Explain with an agent?</h2>
+    <p>${esc(pr.title)} <span class="dim">· ${esc(pr.repo.split('/')[1])} #${pr.number}</span></p>
+    <div class="plan">An agent in the pull request's worktree (created if there is none) reads the change and writes one short Markdown explainer: a summary, a reading order, diagrams, the tricky parts and how to try it. It changes no code and posts nothing. The session closes itself when the file is written.</div>
+    ${runnerFields('this explainer')}
+    ${queueNote()}<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${loopOn() ? 'Add to queue' : 'Explain'}</button></div>
+  </form>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+const posted = new Map(); // key -> when this page last posted its explainer
+
+/** Shows the explainer of a pull request, rendered, with Post to PR and Re-explain. */
+async function openExplainer(key) {
+  const pr = prByKey(key) || prFromKey(key);
+  const explainer = await act('pr.explainer', { key });
+  if (!explainer) return;
+  dialog.className = 'wide';
+  dialog.innerHTML = `<div class="explainer" data-key="${esc(key)}">
+    <h2>${esc(pr.title)} <span class="dim">#${pr.number}</span>${explainer.stale ? ` ${tag('warn', 'out of date', 'New commits since the explainer was written')}` : ''}</h2>
+    <p class="dim">Written ${ago(explainer.at)} ago${posted.has(key) ? ` · Posted ${when(posted.get(key))}` : ''}</p>
+    <div class="md">${renderMarkdown(explainer.markdown)}</div>
+    <div class="foot"><button type="button" class="btn" data-close>Close</button><button type="button" class="btn" data-explain="${esc(key)}"${S.reviews.some((review) => review.key === key && review.status === 'running') ? ' disabled' : ''}>Re-explain</button><button type="button" class="btn primary" data-explain-post="${esc(key)}">Post to PR</button></div>
+  </div>`;
+  if (!dialog.open) dialog.showModal();
+  drawMermaid(dialog.querySelector('.md'));
+}
+
+/** Asks before posting: only Confirm posts, and each confirm posts one new comment. */
+function openExplainPost(key) {
+  const [repo, number] = key.split('#');
+  dialog.className = '';
+  dialog.innerHTML = `<form data-form="explain-post" data-key="${esc(key)}">
+    <h2>Post to PR?</h2>
+    <p>Post this explainer as a comment on ${esc(repo)}#${esc(number)}? Everyone on the pull request will see it.</p>
+    <div class="foot"><button type="button" class="btn" data-explainer="${esc(key)}">Cancel</button><button class="btn primary">Confirm</button></div>
+  </form>`;
+}
+
+/**
+ * A small Markdown renderer: headings, lists (one level of nesting), paragraphs, links (http and
+ * https only), bold, italic, inline code, fenced code and pipe tables. All text goes through esc(),
+ * so no HTML from the file reaches the page. HTML comments, such as the head marker, are dropped.
+ */
+function renderMarkdown(markdown) {
+  const lines = String(markdown).replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '').split('\n');
+  const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+  const TABLE_SEP = /^\s*\|?(\s*:?-+:?\s*\|)+\s*(:?-+:?)?\s*$/;
+  const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+  let html = '';
+  const para = [];
+  const flush = () => {
+    if (para.length) html += `<p>${mdInline(para.join(' '))}</p>`;
+    para.length = 0;
+  };
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i];
+    let match;
+    if ((match = /^\s*(`{3,}|~{3,})\s*([\w-]*)/.exec(line))) {
+      flush();
+      const body = [];
+      for (i += 1; i < lines.length && !lines[i].trim().startsWith(match[1]); i += 1) body.push(lines[i]);
+      i += 1;
+      const code = esc(body.join('\n'));
+      html += match[2].toLowerCase() === 'mermaid' ? `<div class="mermaid-block"><pre><code>${code}</code></pre></div>` : `<pre><code>${code}</code></pre>`;
+    } else if ((match = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) {
+      flush();
+      html += `<h${match[1].length}>${mdInline(match[2])}</h${match[1].length}>`;
+      i += 1;
+    } else if (LIST.test(line)) {
+      flush();
+      const items = [];
+      for (; i < lines.length && (LIST.test(lines[i]) || (items.length && /^\s{2,}\S/.test(lines[i]))); i += 1) {
+        const item = LIST.exec(lines[i]);
+        if (item) items.push({ indent: item[1].length, ordered: /\d/.test(item[2]), text: item[3] });
+        else items[items.length - 1].text += ` ${lines[i].trim()}`;
+      }
+      html += mdList(items);
+    } else if (line.includes('|') && TABLE_SEP.test(lines[i + 1] || '')) {
+      flush();
+      const head = cells(line);
+      const rows = [];
+      for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i += 1) rows.push(cells(lines[i]));
+      html += `<div class="md-table"><table><thead><tr>${head.map((cell) => `<th>${mdInline(cell)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${mdInline(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    } else if (!line.trim()) {
+      flush();
+      i += 1;
+    } else {
+      para.push(line.trim());
+      i += 1;
+    }
+  }
+  flush();
+  return html;
+}
+
+/** A list with one level of nesting: an item indented past the first one belongs to the item above. */
+function mdList(items) {
+  const base = items[0].indent;
+  const top = [];
+  for (const item of items) {
+    if (item.indent >= base + 2 && top.length) (top[top.length - 1].kids ||= []).push(item);
+    else top.push(item);
+  }
+  const draw = (list) => {
+    const name = list[0].ordered ? 'ol' : 'ul';
+    return `<${name}>${list.map((item) => `<li>${mdInline(item.text)}${item.kids ? draw(item.kids) : ''}</li>`).join('')}</${name}>`;
+  };
+  return draw(top);
+}
+
+/** Inline Markdown on one escaped line: code, links, bold and italic. */
+function mdInline(text) {
+  return String(text)
+    .split(/(`[^`]+`)/)
+    .map((part) => {
+      if (/^`[^`]+`$/.test(part)) return `<code>${esc(part.slice(1, -1))}</code>`;
+      const links = [];
+      let html = esc(part).replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+        links.push(`<a href="${url}" target="_blank" rel="noopener">${label}</a>`);
+        return `\u0000${links.length - 1}\u0000`;
+      });
+      html = html
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, '$1<em>$2</em>')
+        .replace(/(^|[^\w])_([^_\s][^_]*?)_(?!\w)/g, '$1<em>$2</em>');
+      return html.replace(/\u0000(\d+)\u0000/g, (_, index) => links[Number(index)]);
+    })
+    .join('');
+}
+
+// Mermaid is loaded from a CDN only when an explainer has a diagram, and only once per page.
+const MERMAID_URL = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+let mermaidLoad = null;
+let mermaidRuns = 0;
+
+/** Draws each ```mermaid block; one that cannot be drawn stays as its source with a note. */
+async function drawMermaid(root) {
+  const blocks = [...(root?.querySelectorAll('.mermaid-block') || [])];
+  if (!blocks.length) return;
+  const failed = (block) => block.querySelector('.md-note') || block.insertAdjacentHTML('beforeend', '<p class="md-note dim">diagram could not be drawn</p>');
+  const chosen = document.documentElement.dataset.theme;
+  const dark = chosen ? chosen === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  let mermaid;
+  try {
+    mermaidLoad ||= import(MERMAID_URL).then((module) => module.default);
+    mermaid = await mermaidLoad;
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default' });
+  } catch {
+    return blocks.forEach(failed);
+  }
+  for (const block of blocks) {
+    try {
+      const { svg } = await mermaid.render(`deck-mermaid-${(mermaidRuns += 1)}`, block.querySelector('code').textContent);
+      block.innerHTML = svg;
+      block.classList.add('drawn');
+    } catch {
+      failed(block);
+    }
+  }
 }
 
 /** "https://github.com/o/r/pull/12", "github.com/o/r/pull/12/files" or "o/r#12" as { repo, number }. */
@@ -1666,6 +1864,20 @@ async function showReviewPlan() {
     place.className = 'error';
     place.textContent = error.message;
   }
+  showExplainerLink(form);
+}
+
+/** In "Review a pull request": an Open explainer link once the picked pull request has one. */
+async function showExplainerLink(form) {
+  const link = form.querySelector('#explainerLink');
+  if (!link) return;
+  const key = form.dataset.key;
+  link.hidden = true;
+  if (!key) return;
+  const found = await api('/api/action', { type: 'pr.explainer', key }).catch(() => null);
+  if (form.dataset.key !== key || !found) return;
+  link.querySelector('button').dataset.explainer = key;
+  link.hidden = false;
 }
 
 document.addEventListener('toggle', (event) => {
@@ -1743,6 +1955,13 @@ document.addEventListener('click', (event) => {
   if (button?.dataset.review) return openReview(prByKey(button.dataset.review));
   if (button?.hasAttribute('data-review-any')) return openReviewAny();
   if (button?.dataset.fix) return openFix(prByKey(button.dataset.fix));
+  if (button?.dataset.explain) return openExplain(prByKey(button.dataset.explain) || prFromKey(button.dataset.explain));
+  if (button?.dataset.explainer) return openExplainer(button.dataset.explainer);
+  if (button?.dataset.explainPost) return openExplainPost(button.dataset.explainPost);
+  if (button?.hasAttribute('data-explain-any')) {
+    const key = button.closest('form').dataset.key;
+    return key ? openExplain(prByKey(key) || prFromKey(key)) : toast('Pick a pull request first', true);
+  }
   if (button?.dataset.shotRemove) {
     const key = button.dataset.shotRemove;
     shots.set(key, (shots.get(key) || []).filter((_, index) => index !== Number(button.dataset.index)));
@@ -1882,6 +2101,21 @@ document.addEventListener('submit', async (event) => {
       dialog.close();
       readLive();
       refresh('agents');
+    }
+  } else if (form.dataset.form === 'explain') {
+    const result = await act('pr.explain', { key: form.dataset.key, runner: runnerOf(form) });
+    if (result) {
+      toast(result.queued ? `Queued #${result.queued}. The pool starts it when a slot is free.` : 'Explain started. Progress shows on the pull request.');
+      dialog.close();
+      readLive();
+      refresh('agents');
+    }
+  } else if (form.dataset.form === 'explain-post') {
+    const key = form.dataset.key;
+    const result = await act('pr.explainPost', { key, confirm: true }, 'Explainer posted on the pull request');
+    if (result) {
+      posted.set(key, result.postedAt || Date.now());
+      await openExplainer(key);
     }
   } else if (form.dataset.form === 'approve') {
     if (await act('pr.approve', { key: form.dataset.key, body: form.body.value }, 'Approved')) {

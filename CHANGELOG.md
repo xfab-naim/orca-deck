@@ -10,6 +10,10 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ## Unreleased
 
+### Added
+
+- **Explain** on a pull request: an agent writes a short Markdown explainer with diagrams, shown in a dialog and posted to the pull request as one comment only after you confirm.
+
 ### Fixed
 
 - An agent's result is no longer missed when its message mentions a code fence, for example a spec with a Mermaid diagram. Before, the dashboard said "The agent stopped without a result the dashboard can read".
