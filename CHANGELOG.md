@@ -12,6 +12,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ### Fixed
 
+- A step whose agent is waiting for its own background agent (an end-to-end tester, say) now says so, with that agent's name and how long it has run, instead of "The agent is blocked" with buttons to push it. It carries on by itself when that agent finishes.
 - An agent's result is no longer missed when its message mentions a code fence, for example a spec with a Mermaid diagram. Before, the dashboard said "The agent stopped without a result the dashboard can read".
 
 ## 0.2.0 - 2026-12-14

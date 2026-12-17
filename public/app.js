@@ -970,7 +970,10 @@ function wfNow(run) {
   const live = run.live;
   const watch = live ? `<button class="btn" data-focus="${esc(live.agentId)}">Watch in Orca</button>` : '';
   let trouble = '';
-  if (run.stuck) trouble = `<div class="error">${esc(run.log.at(-1)?.text || 'The agent stopped without a result.')} <button class="btn" data-wf="${run.mismatch ? 'resend' : 'nudge'}" data-id="${id}">${run.mismatch ? "Send this step's instructions again" : 'Ask it again'}</button>${run.mismatch ? '' : ` <button class="btn" data-wf="moreTime" data-id="${id}">Give it ${MORE_MINUTES} more minutes</button>`}</div>`;
+  if (run.waitingOn?.length && !run.stuck) {
+    const names = run.waitingOn.map((item) => `<b>${esc(item.name)}</b>${item.since ? `<span class="dim"> · running ${dur(Date.now() - item.since)}</span>` : ''}`).join(', ');
+    trouble = `<div class="wf-wait"><span class="dot working pulse"></span><span>Waiting for its background agent${run.waitingOn.length === 1 ? '' : 's'}: ${names}. It carries on by itself when ${run.waitingOn.length === 1 ? 'that finishes' : 'they finish'}.</span></div>`;
+  } else if (run.stuck) trouble = `<div class="error">${esc(run.log.at(-1)?.text || 'The agent stopped without a result.')} <button class="btn" data-wf="${run.mismatch ? 'resend' : 'nudge'}" data-id="${id}">${run.mismatch ? "Send this step's instructions again" : 'Ask it again'}</button>${run.mismatch ? '' : ` <button class="btn" data-wf="moreTime" data-id="${id}">Give it ${MORE_MINUTES} more minutes</button>`}</div>`;
   else if (live?.state === 'working' && Date.now() - live.updatedAt > QUIET_MS) trouble = `<div class="error">No activity for ${dur(Date.now() - live.updatedAt)}. The agent may be waiting on something that hangs. <button class="btn" data-wf="askStatus" data-id="${id}">Ask it to stop waiting and report</button></div>`;
   else if (live?.needsYou) trouble = '<div class="error">The agent is waiting for you in Orca, probably for a permission.</div>';
   else if (!live && run.stage !== 'setup') trouble = `<div class="error">This step is not running: its agent session is not open in Orca (closed, or lost when Orca restarted). If Orca reopens it, it is picked up again by itself. <button class="btn" data-wf="restart" data-id="${id}">Restart this step</button></div>`;

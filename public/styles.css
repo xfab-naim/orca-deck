@@ -678,3 +678,6 @@ form[data-form='project'] .runner label:has(input) { flex: 1 1 180px; }
 form[data-form='review'] .pr-link { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 form[data-form='review'] .pr-link input { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: 13px var(--mono); }
 form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
+/* A step whose agent waits for its own background agent: not a problem, so not shown as one. */
+.wf-wait { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--chip); font-size: 13.5px; }
+.wf-wait .dot { flex: none; transform: translateY(1px); }
