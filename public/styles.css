@@ -681,3 +681,11 @@ form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
 /* A step whose agent waits for its own background agent: not a problem, so not shown as one. */
 .wf-wait { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--chip); font-size: 13.5px; }
 .wf-wait .dot { flex: none; transform: translateY(1px); }
+/* How to open the app: an Open button, a short note, and the start command with Copy. */
+.mt-open { display: grid; gap: 8px; margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--chip); }
+.mt-open code { display: inline; padding: 1px 5px; border: 0; border-radius: 5px; background: var(--bg); font: 12px var(--mono); white-space: normal; overflow-wrap: anywhere; user-select: text; }
+.mt-open-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.mt-open-row .btn { text-decoration: none; }
+.mt-open-notes { margin: 0; color: var(--dim); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.mt-open-sub { font-size: 12.5px; }
+.mt-open .mt-cmdbox { margin: 0; }

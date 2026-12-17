@@ -912,6 +912,32 @@ function manualTest(run, item, index) {
 }
 
 /** Text from an agent with its \`code\` and **bold** marks shown, and nothing else taken as markup. */
+/** A command box with a Copy button, as the manual tests have. */
+const commandBox = (commands) => `<div class="mt-cmdbox"><pre class="mt-cmd">${esc(commands)}</pre><button type="button" class="mt-copy" data-copy-cmd title="Copy these commands">Copy</button></div>`;
+
+/**
+ * "How to open the app": an Open button for the address, the commands that start it again in a
+ * box with Copy, and any note. Older runs have one sentence of text: the address and a command
+ * after "run" are picked out of it, and the rest is shown as a note.
+ */
+function howToRunHtml(how) {
+  if (!how) return '';
+  let { url = '', start = '', notes = '' } = typeof how === 'object' ? how : {};
+  if (typeof how === 'string') {
+    url = how.match(/https?:\/\/[^\s)>,]+/)?.[0]?.replace(/[.;]$/, '') || '';
+    const command = how.match(/\brun:?\s+((?:[A-Z_][A-Z0-9_]*=\S+\s+)*(?:node|npm|npx|pnpm|yarn|make|python3?|uv|go|cargo|docker|\.\/)\S*[^\n]*?)(?:\.\s|\.?$)/);
+    start = command ? command[1].trim() : '';
+    notes = how;
+    if (url || start) notes = how.replace(command?.[0] || '', '').replace(/\(?\s*To start it again:?.*$/i, '').trim();
+  }
+  const host = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  return `<div class="mt-open"><span class="mt-k">How to open the app</span>
+    ${url ? `<div class="mt-open-row"><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">Open ${esc(host)} ↗</a></div>` : ''}
+    ${notes && notes !== url ? `<p class="mt-open-notes">${esc(notes).replace(/(\/(?:private|tmp|Users|var|home)\/[^\s,;)]+)/g, '<code>$1</code>')}</p>` : ''}
+    ${start ? `<span class="dim mt-open-sub">If it is not running, start it from the worktree:</span>${commandBox(start)}` : ''}
+  </div>`;
+}
+
 function richText(text) {
   return esc(text)
     .replace(/`([^`]+)`/g, '<code>$1</code>')
@@ -948,7 +974,7 @@ function wfNow(run) {
     return `<div class="wf-box">
       <b>Your turn: test it by hand${run.problems ? ' again' : ''}</b>
       ${run.reply ? `<details class="reported" data-keep="reply:${id}"${S.open.has(`reply:${run.id}`) ? ' open' : ''}><summary><b>The builder answered</b> <span class="dim">${ago(run.reply.at)} ago · ${run.reply.changed ? (run.reply.retested ? 'code changed and tested again' : 'code changed, no new test needed') : 'no code change, so no new test'}</span></summary><p class="dim">You: ${esc(run.reply.asked)}</p><p>${esc(run.reply.text)}</p></details>` : ''}
-      ${run.howToRun ? `<div class="mt-open"><span class="mt-k">How to open the app</span><code>${esc(run.howToRun)}</code></div>` : ''}
+      ${howToRunHtml(run.howToRun)}
       ${run.testSummary && run.testSummary !== run.reply?.text ? `<details class="mt-summary" data-keep="tested:${id}"${S.open.has(`tested:${run.id}`) ? ' open' : ''}><summary>What the builder already tested</summary><p>${esc(run.testSummary)}</p></details>` : ''}
       ${run.checklist.length ? `<div class="mt-count"><span><b>${run.checklist.filter((item) => item.done).length}</b> of ${plural(run.checklist.length, 'test')} passed</span><span class="dim">Tick a test when it passes; it folds away.</span>${run.checklist.some((item) => !item.steps?.length || !(item.reproduce?.length || item.setup)) ? `<span class="dim">Some tests have no steps to reproduce or no steps to test.</span><button type="button" class="btn" data-wf="rewriteTests" data-id="${id}" title="The builder writes the same tests again, each with steps to reproduce, steps to test, and what passing and failing look like. No code changes.">Ask for step-by-step tests</button>` : ''}</div>` : ''}
       ${run.checklist.map((item, index) => manualTest(run, item, index)).join('')}

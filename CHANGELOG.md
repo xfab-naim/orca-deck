@@ -10,6 +10,10 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ## Unreleased
 
+### Changed
+
+- "How to open the app" in the manual tests is clearer: an Open button for the address, the command that starts it again in a box with Copy, and the rest as a short note. Agents now send these as separate fields; older runs' single sentence is split up the same way.
+
 ### Fixed
 
 - A step whose agent is waiting for its own background agent (an end-to-end tester, say) now says so, with that agent's name and how long it has run, instead of "The agent is blocked" with buttons to push it. It carries on by itself when that agent finishes.
