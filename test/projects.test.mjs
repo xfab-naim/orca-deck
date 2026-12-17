@@ -57,3 +57,12 @@ test("a run's prompts carry its project's settings, and its branches get the pro
   const other = { ...run, project: { name: 'api', remote: 'github.com/acme/api' } };
   assert.ok(PROMPTS.build(other).includes(GENERIC.run.slice(0, 40)), 'a project with no settings gets the generic rule');
 });
+
+test('how to open the app is kept as url, start and notes, or as the text an older agent sent', async () => {
+  const { cleanHowToRun } = await import('../lib/workflow.mjs');
+  assert.deepEqual(cleanHowToRun({ url: ' http://127.0.0.1:4599 ', start: 'node server.mjs --serve', notes: '' }), { url: 'http://127.0.0.1:4599', start: 'node server.mjs --serve', notes: '' });
+  assert.equal(cleanHowToRun({ url: 'javascript:alert(1)' }), '');
+  assert.equal(cleanHowToRun({ url: 'javascript:alert(1)', notes: 'n' }).url, '');
+  assert.equal(cleanHowToRun('  Open http://localhost:3000  '), 'Open http://localhost:3000');
+  assert.equal(cleanHowToRun(undefined), '');
+});

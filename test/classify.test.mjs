@@ -220,3 +220,30 @@ test('a run from before the model could be chosen gets the model its sessions us
   assert.equal(describeOldRun({ sessions: {} }).options.model, null);
   assert.equal(describeOldRun({ options: { agent: 'opencode', model: 'opencode/big-pickle' }, sessions: {} }).options.model, 'opencode/big-pickle');
 });
+
+test('backgroundOf names the background agents still running when the turn ended', async () => {
+  const { backgroundOf } = await import('../lib/workflow.mjs');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const file = join(mkdtempSync(join(tmpdir(), 'bg-')), 'session.jsonl');
+  const at = '2026-12-17T18:54:49.000Z';
+  const call = (id, name, input) => ({ type: 'assistant', timestamp: at, message: { content: [{ type: 'tool_use', id, name, input }] } });
+  const ended = (count) => ({ type: 'system', subtype: 'turn_duration', timestamp: at, ...(count ? { pendingBackgroundAgentCount: count } : {}) });
+  const note = (id) => ({ type: 'user', timestamp: at, message: { content: `<task-notification>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>` } });
+  const write = (...entries) => writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join('\n'));
+
+  // A background tester still running: waiting, named.
+  write(call('t1', 'Bash', { command: 'npm run dev', run_in_background: true }), call('t2', 'Agent', { description: 'E2E test' }), ended(1));
+  assert.deepEqual(backgroundOf(file).map((item) => item.name), ['E2E test']);
+  // A background command alone (a dev server, say) never counts.
+  write(call('t1', 'Bash', { command: 'npm run dev', run_in_background: true }), ended(0));
+  assert.deepEqual(backgroundOf(file), []);
+  // Once it reported and the agent is working again, nothing is pending.
+  write(call('t2', 'Agent', { description: 'E2E test' }), ended(1), note('t2'));
+  assert.deepEqual(backgroundOf(file), []);
+  // Counted but the call cannot be matched: still waiting, without a name.
+  write(ended(2));
+  assert.equal(backgroundOf(file).length, 1);
+  assert.deepEqual(backgroundOf(join(tmpdir(), 'no-such-file.jsonl')), []);
+});
