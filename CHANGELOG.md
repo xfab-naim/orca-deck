@@ -10,6 +10,10 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ## Unreleased
 
+### Added
+
+- **Explain** on a pull request: an agent writes a short Markdown explainer with diagrams, shown in a dialog and posted to the pull request as one comment only after you confirm.
+
 ### Changed
 
 - "How to open the app" in the manual tests is clearer: an Open button for the address, the command that starts it again in a box with Copy, and the rest as a short note. Agents now send these as separate fields; older runs' single sentence is split up the same way.

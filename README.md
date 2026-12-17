@@ -258,6 +258,18 @@ When the agent stops and nothing it was asked to fix is left, its session is clo
 
 The skill lives in `skills/fix-pr/SKILL.md`. The server copies it to `~/.claude/skills/fix-pr/` when the button is used, so it loads in every checkout; edit the copy in this project.
 
+## Explain a pull request
+
+**Explain** on a pull request row (or in **Review a pull request**, for one that is not on the lists) starts one agent in the pull request's worktree, created when there is none. It goes through the same pool, limits, queue and agent/model picker as Review; while the review loop is on, it joins the queue at the front. The loop never starts an explain by itself.
+
+The agent reads the change and writes one short Markdown file, `<ORCA_DECK_HOME>/explainers/<owner>-<repo>-<number>.md` (by default under `~/.orca-deck`), with five sections: In one paragraph, Reading order, Diagrams, The tricky parts and How to try it. It changes no code and posts nothing. When the file is written, the session closes itself.
+
+The row then shows an **Explained** tag; click it to read the explainer. Its first line records the head commit it was written for, so after a new commit the row shows **out of date** and a **Re-explain** button.
+
+**Post to PR** in the explainer asks first, then posts the explainer as one new comment on the pull request. Each confirm posts one comment; old ones are never edited.
+
+Diagrams are drawn with [Mermaid](https://mermaid.js.org), which the page loads from a CDN (jsDelivr) only when an explainer has a diagram. Without a connection, a diagram shows as its source text.
+
 ## Task workflow
 
 ![A workflow run drawn as a pipeline: understand and set up done, the builder at work, the bug-hunt loop still to come](docs/screenshots/workflow.png)
@@ -427,6 +439,7 @@ lib/models.mjs      Model names to suggest for each agent
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
 lib/projects.mjs    Project settings, and what the agents are told about a project
 lib/review-loop.mjs The review loop: the queue, the agent pool and the pass timer
+lib/explain.mjs     The PR explainer: the agent's prompt, the file, posting it
 lib/exec.mjs        Runs a command without a shell
 skills/             Skills the agents use, copied to ~/.claude/skills at start:
   fix-pr/             /fix-pr: conflicts, CI, review comments (kept up to date)

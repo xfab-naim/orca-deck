@@ -3,17 +3,18 @@
 // agents Orca is running. Reads through the `orca` and `gh` CLIs. No dependencies.
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { HOME, VERSION, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { Projects } from './lib/projects.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
-import { approve, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
+import { GH, approve, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
 import { ReviewLoop } from './lib/review-loop.mjs';
+import { explainPrompt, explainerPath, postExplainer, readExplainer, stampHead } from './lib/explain.mjs';
 import { agentStats } from './lib/stats.mjs';
 import { createSubtask, RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
 
@@ -107,7 +108,7 @@ async function settleReviews(agents) {
         review.checks = 0;
         // A review that is on GitHub while its agent still shows as working (a background command
         // that hangs keeps it so, once for hours) is closed ten minutes after it was posted.
-        if (review.kind !== 'fix' && !review.dryRun && agent.state === 'working' && Date.now() - review.startedAt > 20 * 60_000 && Date.now() - (review.postCheckAt || 0) > 5 * 60_000) {
+        if ((review.kind || 'review') === 'review' && !review.dryRun && agent.state === 'working' && Date.now() - review.startedAt > 20 * 60_000 && Date.now() - (review.postCheckAt || 0) > 5 * 60_000) {
           review.postCheckAt = Date.now();
           const posted = findPr(review.key)?.myReview || (await myLatestReview(review.key).catch(() => null));
           if (posted && Date.parse(posted.at) > review.startedAt && Date.now() - Date.parse(posted.at) > 10 * 60_000) {
@@ -121,6 +122,16 @@ async function settleReviews(agents) {
       if (!(agent.stateStartedAt > review.startedAt)) continue;
       if (review.kind === 'fix' && Date.now() - (review.checkedAt || 0) < 30_000) continue;
       review.checkedAt = Date.now();
+      if (review.kind === 'explain') {
+        // Done when this run wrote the file; otherwise the session stays open for a look.
+        const file = explainerPath(HOME, review.key);
+        if (existsSync(file) && statSync(file).mtimeMs > review.startedAt) {
+          stampHead(file, review.head);
+          await closeSession(review.handle).catch((error) => console.error(`Could not close ${review.handle}: ${error.message}`));
+          end(review, 'explained');
+        } else if (++review.checks >= REVIEW_CHECKS) end(review, 'failed');
+        continue;
+      }
       if (review.dryRun) {
         end(review, 'finished');
         continue;
@@ -211,10 +222,19 @@ const READERS = {
         .then((list) => (reviewHistory.list = list))
         .catch((error) => console.error(`review history: ${error.message}`));
     }
-    return { ...data, reviewed: reviewHistory.list };
+    return { ...data, reviewed: reviewHistory.list, explainers: explainersOf(data.prs || []) };
   },
   jira: () => jiraTickets(jiraRange),
 };
+/** The explainers of these pull requests, by key: { head, at }. A pasted-link pull request asks with pr.explainer. */
+function explainersOf(prs) {
+  const found = {};
+  for (const pr of prs) {
+    const explainer = readExplainer(HOME, pr.key);
+    if (explainer) found[pr.key] = { head: explainer.head, at: explainer.at };
+  }
+  return found;
+}
 const inFlight = {};
 const reviewHistory = { at: 0, list: null };
 
@@ -358,6 +378,20 @@ const actions = {
     need(needs.length, 'Nothing to fix on this pull request');
     return { queued: reviewLoop.enqueue({ kind: 'fix', pr, needs, runner: runnerFrom(runner, installedAgents) }) };
   },
+  /** Starts an agent in the pull request's worktree that writes its explainer. */
+  async 'pr.explain'({ key, runner }) {
+    if (!reviewLoop.settings.enabled) return startExplain({ key, runner });
+    need(!reviews.some((review) => review.key === key && review.status === 'running'), 'An agent is already working on this pull request');
+    const pr = await prFor(key);
+    return { queued: reviewLoop.enqueue({ kind: 'explain', pr, runner: runnerFrom(runner, installedAgents) }) };
+  },
+  /** The explainer of a pull request, and whether the pull request has moved on since. */
+  async 'pr.explainer'({ key }) {
+    const explainer = need(readExplainer(HOME, key), 'This pull request has no explainer yet');
+    const pr = findPr(key) || (await lookupPullRequest(key));
+    return { ...explainer, title: pr.title, stale: explainer.head !== pr.head };
+  },
+  'pr.explainPost': ({ key, confirm }) => postExplainer({ key, confirm, home: HOME, gh: (args) => run(GH, args) }),
 };
 
 const FIX_FLAGS = ['conflicts', 'comments', 'ci']; // the order /fix-pr works in
@@ -404,6 +438,25 @@ async function startFix({ key, runner, needs: only, loop = false }) {
   return { ...result, worktree: worktree.name };
 }
 
+/** Starts an agent in the pull request's worktree that writes its explainer. `loop` marks one the review loop started. */
+async function startExplain({ key, runner, loop = false }) {
+  need(!reviews.some((review) => review.key === key && review.status === 'running'), 'An agent is already working on this pull request');
+  const pr = await prFor(key);
+  needRoom();
+  const chosen = runnerFrom(runner, installedAgents);
+  const worktree = await workspaceFor(pr, { name: 'explain', comment: `Explain pull request #${pr.number}` });
+  const file = explainerPath(HOME, key);
+  mkdirSync(dirname(file), { recursive: true });
+  const startedAt = Date.now();
+  const result = await orca(launchArgs(chosen, worktree.selector, explainPrompt(pr, file)));
+  if (result.outcome?.handle) {
+    reviews = reviews.filter((review) => review.key !== key);
+    reviews.push({ key, kind: 'explain', head: pr.head, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
+    saveReviews();
+  }
+  return { ...result, worktree: worktree.name };
+}
+
 /** Orca worktrees that hold a pull request: linked to it, or on its branch in its repository. */
 function worktreesOf(pr) {
   const repoIds = new Set(slices.orca.repos.filter((repo) => repo.remote === `github.com/${pr.repo}`).map((repo) => repo.id));
@@ -438,7 +491,7 @@ const reviewLoop = new ReviewLoop(join(HOME, 'review-loop.json'), {
     // Every review and fix agent started from here is in the pool, the loop's and the ones asked for by hand.
     return { keys: new Set(busy.map((review) => review.key)), mine: busy.length };
   },
-  start: ({ kind, manual, ...choice }) => (kind === 'fix' ? startFix({ ...choice, loop: !manual }) : startReview({ ...choice, loop: !manual })),
+  start: ({ kind, manual, ...choice }) => (kind === 'fix' ? startFix({ ...choice, loop: !manual }) : kind === 'explain' ? startExplain({ ...choice, loop: !manual }) : startReview({ ...choice, loop: !manual })),
   activeOn: activeSessionOn,
   lookup: (key) => findPr(key) || null,
   discarded: () => discarded,
@@ -478,15 +531,18 @@ function installSkills() {
   }
 }
 
-/** The Orca workspace on the pull request's branch; one is created when there is none. */
-async function workspaceFor(pr) {
+/**
+ * The Orca workspace on the pull request's branch; one is created when there is none.
+ * `label` names a created one: its name prefix and comment (a fix's by default).
+ */
+async function workspaceFor(pr, label = { name: 'fix', comment: `Fix pull request #${pr.number}` }) {
   const repo = need(slices.orca.repos.find((item) => item.remote === `github.com/${pr.repo}`), `Orca has no project for ${pr.repo}`);
   const onBranch = () => slices.orca.worktrees.find((item) => item.repoId === repo.id && (item.branch || '').replace('refs/heads/', '') === pr.branch);
   if (onBranch()) return onBranch();
   const fetched = await run('git', ['-C', repo.path, 'fetch', 'origin', pr.branch], { timeout: 120_000 });
   need(fetched.ok, `git fetch failed: ${fetched.stderr.trim().split('\n')[0]}`);
-  const name = `fix-${pr.number}-${pr.branch.replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 40)}`;
-  await orca(['worktree', 'create', '--name', name, '--repo', `id:${repo.id}`, '--base-branch', `origin/${pr.branch}`, '--branch', pr.branch, '--pr', String(pr.number), '--no-parent', '--comment', `Fix pull request #${pr.number}`]);
+  const name = `${label.name}-${pr.number}-${pr.branch.replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 40)}`;
+  await orca(['worktree', 'create', '--name', name, '--repo', `id:${repo.id}`, '--base-branch', `origin/${pr.branch}`, '--branch', pr.branch, '--pr', String(pr.number), '--no-parent', '--comment', label.comment]);
   for (let attempt = 0; attempt < 20; attempt += 1) {
     await refresh('orca');
     const worktree = onBranch() || slices.orca.worktrees.find((item) => item.repoId === repo.id && item.name === name);

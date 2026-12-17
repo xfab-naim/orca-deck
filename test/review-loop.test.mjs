@@ -209,3 +209,27 @@ test('a review that ends without being posted is queued again, a limited number 
   loop.ended({ key: 'acme/web#1', kind: 'review', status: 'closed' });
   assert.equal(loop.retries['review:acme/web#1'], 3, 'a session you closed is not retried');
 });
+
+test('an explain you ask for is queued, started through start, and never queued again by itself', async () => {
+  const { loop, state } = pool([pr(1, { role: 'other' })]);
+  state.busy = 2;
+  loop.configure({ enabled: true, maxSessions: 2 });
+  await loop.tick();
+  assert.equal(loop.queue.length, 0, 'a pass queues no explain');
+  assert.equal(loop.enqueue({ kind: 'explain', pr: pr(1), runner: { agent: 'claude', model: 'sonnet' } }), 1);
+  assert.deepEqual(loop.queue.map((job) => [job.kind, job.seenKey, job.mark]), [['explain', 'explain:acme/web#1', 'sha1']]);
+  state.busy = 0;
+  await loop.tick();
+  assert.deepEqual(state.started.map((item) => [item.kind, item.key, item.runner.model, item.manual]), [['explain', 'acme/web#1', 'sonnet', true]]);
+
+  for (const status of ['failed', 'stopped', 'nostart', 'explained']) {
+    loop.retries['explain:acme/web#1'] = 1;
+    loop.ended({ key: 'acme/web#1', kind: 'explain', status });
+    assert.equal(loop.retries['explain:acme/web#1'], undefined, 'retries are cleared');
+  }
+  state.busy = 0;
+  loop.runNow();
+  await loop.tick();
+  assert.equal(state.started.length, 1, 'an explain is never queued again');
+  assert.equal(loop.queue.length, 0);
+});

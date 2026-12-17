@@ -678,6 +678,31 @@ form[data-form='project'] .runner label:has(input) { flex: 1 1 180px; }
 form[data-form='review'] .pr-link { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 form[data-form='review'] .pr-link input { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: 13px var(--mono); }
 form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
+
+/* the PR explainer: tags that open it, the link in "Review a pull request", and the rendered Markdown */
+.tag-btn { border: 0; cursor: pointer; font-family: inherit; }
+.tag-btn:hover { filter: brightness(1.1); }
+.linkish { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; }
+.linkish:hover { text-decoration: underline; }
+.explainer h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md { margin: 12px 0; max-height: 65vh; overflow: auto; line-height: 1.55; overflow-wrap: anywhere; }
+.md h1, .md h2, .md h3, .md h4 { margin: 16px 0 6px; font-size: 15px; }
+.md h1 { font-size: 17px; }
+.md > :first-child { margin-top: 0; }
+.md p { margin: 6px 0; }
+.md ul, .md ol { margin: 6px 0; padding-left: 22px; }
+.md code { background: var(--chip); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+.md pre { background: var(--chip); padding: 10px 12px; border-radius: 6px; overflow: auto; }
+.md pre code { background: none; padding: 0; }
+.md-table { overflow-x: auto; margin: 8px 0; }
+.md table { border-collapse: collapse; font-size: 13px; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+.md th { background: var(--chip); }
+.mermaid-block { margin: 8px 0; }
+.mermaid-block.drawn { background: var(--panel); text-align: center; }
+.mermaid-block svg { max-width: 100%; height: auto; }
+.md-note { font-size: 12px; margin: 4px 0 0; }
+
 /* A step whose agent waits for its own background agent: not a problem, so not shown as one. */
 .wf-wait { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--chip); font-size: 13.5px; }
 .wf-wait .dot { flex: none; transform: translateY(1px); }
