@@ -2023,7 +2023,7 @@ document.addEventListener('input', (event) => {
 });
 
 // ---- the assistant -----------------------------------------------------------
-// Say what you want, typed or spoken. The answer is a short reply and buttons for
+// Say what you want. The answer is a short reply and buttons for
 // what the dashboard can do about it; nothing happens until one is pressed.
 
 const askTurns = []; // { role: 'user' | 'assistant', text, suggestions? }
@@ -2144,35 +2144,3 @@ document.addEventListener('keydown', (event) => {
   $('#askInput').focus();
 });
 
-// Speaking: the browser's own speech recognition, where it has one (Chrome, Safari, Edge).
-// What was heard goes into the box and is asked when the speaker stops.
-const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (Speech && window.isSecureContext) {
-  const mic = $('#askMic');
-  mic.hidden = false;
-  let listening = null;
-  mic.addEventListener('click', () => {
-    if (listening) return listening.stop();
-    const hearing = new Speech();
-    hearing.lang = navigator.language || 'en-US';
-    hearing.interimResults = true;
-    hearing.onresult = (event) => {
-      $('#askInput').value = [...event.results].map((result) => result[0].transcript).join('');
-    };
-    hearing.onerror = (event) => {
-      if (event.error !== 'aborted' && event.error !== 'no-speech') toast(event.error === 'not-allowed' ? 'The browser was not allowed to use the microphone' : `Speech: ${event.error}`, true);
-    };
-    hearing.onend = () => {
-      listening = null;
-      mic.classList.remove('on');
-      const text = $('#askInput').value.trim();
-      if (text) {
-        $('#askInput').value = '';
-        askAssistant(text);
-      }
-    };
-    listening = hearing;
-    mic.classList.add('on');
-    hearing.start();
-  });
-}

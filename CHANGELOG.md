@@ -12,7 +12,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ### Added
 
-- An assistant bar at the top of the page. Type (or, in Chrome, Safari and Edge, speak) what you want, such as "what needs me?" or a feature to build, and it answers with a short reply and buttons for what the dashboard can do: start a task with a brief it wrote, start one for a Jira ticket, review, fix or approve a pull request, nudge or cancel a run, and more. Nothing happens until you press a button, and reviews, fixes, approvals and ticket runs still open their usual dialog first. Press / anywhere to start typing. It uses Claude Code (Sonnet by default; set `"assistantModel"` in `~/.orca-deck/config.json` for another) with no tools.
+- An assistant bar at the top of the page. Type what you want, such as "what needs me?" or a feature to build, and it answers with a short reply and buttons for what the dashboard can do: start a task with a brief it wrote, start one for a Jira ticket, review, fix or approve a pull request, nudge or cancel a run, and more. Nothing happens until you press a button, and reviews, fixes, approvals and ticket runs still open their usual dialog first. Press / anywhere to start typing. It uses Claude Code (Sonnet by default; set `"assistantModel"` in `~/.orca-deck/config.json` for another) with no tools.
 
 ### Changed
 

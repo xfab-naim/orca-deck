@@ -700,9 +700,6 @@ form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
 .ask-bar input::placeholder { color: var(--dim); }
 .ask-key { font: 12px var(--mono); color: var(--dim); border: 1px solid var(--line); border-radius: 5px; padding: 0 6px; }
 .ask-bar:focus-within .ask-key { display: none; }
-.ask-mic { border: 1px solid transparent; background: none; border-radius: 8px; padding: 3px 7px; cursor: pointer; font-size: 15px; filter: grayscale(1); opacity: 0.7; }
-.ask-mic:hover { background: var(--chip); opacity: 1; }
-.ask-mic.on { filter: none; opacity: 1; background: color-mix(in srgb, var(--bad) 16%, transparent); border-color: var(--bad); animation: pulse 1.4s ease-in-out infinite; }
 .ask-log { margin-top: 8px; padding: 12px 14px; max-height: 420px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
 .ask-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
 .ask-you { align-self: flex-end; max-width: 80%; padding: 7px 12px; border-radius: 12px 12px 4px 12px; background: var(--chip); white-space: pre-wrap; }
