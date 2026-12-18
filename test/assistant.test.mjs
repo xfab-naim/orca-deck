@@ -83,3 +83,25 @@ test('carryOut does what was asked for now, and leaves offers, confirms and page
   assert.equal(items[1].done, true);
   assert.equal(items[2].done, undefined);
 });
+
+test('the board shows the review loop, open questions, manual tests and hidden PRs, and settings changes pass the checks', () => {
+  const full = {
+    ...board,
+    runs: [...board.runs, { id: 'wf-3', title: 'Q run', stage: 'questions', rounds: [{ questions: ['Which page?', 'Dark too?'] }] }],
+    discarded: ['acme/shop#3'],
+    loop: { settings: { enabled: false, maxSessions: 2 }, defaults: { enabled: false, maxSessions: 2 }, queue: [{ key: 'acme/shop#12', kind: 'review' }] },
+  };
+  const text = boardText(full);
+  assert.match(text, /Review loop: off/);
+  assert.match(text, /question 2: Dark too\?/);
+  assert.match(text, /Hidden \(discarded\) pull requests: acme\/shop#3/);
+  const answer = cleanAnswer({ reply: 'ok', suggestions: [
+    { type: 'reviewLoop.save', args: { settings: { enabled: true } }, label: 'On', now: true },
+    { type: 'reviewLoop.save', args: { settings: 'on' }, label: 'bad' },
+    { type: 'workflow.answer', args: { id: 'wf-3', answers: ['Home', ''] }, label: 'Answer', now: true },
+    { type: 'pr.restore', args: { key: 'acme/shop#3' }, label: 'Restore', now: true },
+    { type: 'project.save', args: { remote: 'github.com/acme/shop', settings: { tests: 'npm test' } }, label: 'Tests', now: true },
+  ] }, full);
+  assert.deepEqual(answer.suggestions.map((item) => item.label), ['On', 'Answer', 'Restore', 'Tests']);
+  assert.deepEqual(answer.suggestions[1].args.answers, ['Home', '']);
+});

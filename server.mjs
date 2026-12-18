@@ -13,7 +13,7 @@ import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, sna
 import { approve, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
-import { ReviewLoop } from './lib/review-loop.mjs';
+import { DEFAULTS as LOOP_DEFAULTS, ReviewLoop } from './lib/review-loop.mjs';
 import { agentStats } from './lib/stats.mjs';
 import { createSubtask, RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
 import { ask as askAssistant, carryOut } from './lib/assistant.mjs';
@@ -577,6 +577,8 @@ async function api(req, res, url) {
       tickets: slices.jira.tickets,
       agents: slices.orca.agents,
       viewer: slices.github.viewer,
+      discarded: [...discarded],
+      loop: { ...reviewLoop.status(), defaults: LOOP_DEFAULTS },
     };
     const history = Array.isArray(body.history) ? body.history.filter((turn) => turn && typeof turn.text === 'string') : [];
     const answer = await askAssistant({ message: body.message, history, board, model: config().assistantModel || 'sonnet' });
@@ -591,6 +593,8 @@ async function api(req, res, url) {
         Object.assign(extra, { askBeforePr: setUp ? !!settings.askBeforePr : true, skipManual: !!settings.skipManual });
       }
       if (['workflow.start', 'workflow.startFromTicket', 'pr.review', 'pr.fix'].includes(type)) extra.runner = body.runner;
+      // Only the fields named change; the rest of a project's settings stay as they are.
+      if (type === 'project.save') extra.settings = { ...board.projects.find((item) => item.remote === args.remote)?.settings, ...args.settings };
       return actions[type]({ ...args, ...extra });
     });
     return send(res, 200, answer);
