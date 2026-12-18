@@ -13,10 +13,11 @@ import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, sna
 import { GH, approve, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
-import { ReviewLoop } from './lib/review-loop.mjs';
+import { DEFAULTS as LOOP_DEFAULTS, ReviewLoop } from './lib/review-loop.mjs';
 import { explainPrompt, explainerPath, postExplainer, readExplainer, stampHead } from './lib/explain.mjs';
 import { agentStats } from './lib/stats.mjs';
 import { createSubtask, RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
+import { ask as askAssistant, carryOut } from './lib/assistant.mjs';
 
 const SETTINGS = config();
 const PORT = Number(process.env.PORT || SETTINGS.port || 4517);
@@ -282,6 +283,16 @@ async function prFor(key) {
   return pr;
 }
 
+/** Orca's agents, each with what started it here (a workflow step, a review, a fix), for the assistant. */
+function agentsWithOwners() {
+  const owners = new Map();
+  for (const run of workflows.list()) {
+    for (const [role, handle] of Object.entries(run.agents || {})) owners.set(handle, `${role} of workflow run ${run.id}${workflows.roleOf(run) === role ? ' (its current step)' : ''}`);
+  }
+  for (const review of reviews.filter((item) => item.status === 'running')) owners.set(review.handle, `${review.kind === 'fix' ? 'fix' : review.dryRun ? 'dry-run review' : 'review'} of ${review.key}${review.loop ? ', started by the review loop' : ''}`);
+  return slices.orca.agents.map((agent) => (agent.handle && owners.has(agent.handle) ? { ...agent, owner: owners.get(agent.handle) } : agent));
+}
+
 const actions = {
   /** Shows an agent in the Orca app. */
   async 'agent.focus'({ id }) {
@@ -336,6 +347,16 @@ const actions = {
   'workflow.reportProblem': (body) => (needSlot(), workflows.reportProblem(body)),
   'workflow.rewriteTests': (body) => (needSlot(), workflows.rewriteTests(body)),
   'workflow.nudge': (body) => workflows.nudge(body),
+  'workflow.message': (body) => workflows.message(body),
+  /** Types a message into an agent's terminal and presses Enter. A workflow step's agent goes through its run, so the run keeps track. */
+  async 'agent.message'({ id, text }) {
+    const agent = need(slices.orca.agents.find((item) => item.id === id), 'Unknown agent');
+    const body = need(String(text ?? '').trim().slice(0, 4000), 'Say what to tell the agent');
+    const run = workflows.list().find((each) => each.agents[workflows.roleOf(each)] && each.agents[workflows.roleOf(each)] === agent.handle);
+    if (run) return workflows.message({ id: run.id, text: body });
+    need(agent.handle, 'That agent has no terminal to send to');
+    return orca(['terminal', 'send', '--terminal', agent.handle, '--text', body, '--enter']);
+  },
   'workflow.moreTime': (body) => workflows.moreTime(body),
   'workflow.resend': (body) => workflows.resend(body),
   'workflow.askStatus': (body) => workflows.askStatus(body),
@@ -622,6 +643,37 @@ async function api(req, res, url) {
     const pr = await prFor(body.key);
     const plan = reviewPlan(pr, !!body.dryRun);
     return send(res, 200, { prompt: plan.prompt, workspace: `${plan.worktree.repo} / ${plan.worktree.name}`, sameRepo: plan.sameRepo, title: pr.title, author: pr.author, url: pr.url, isDraft: !!pr.isDraft });
+  }
+  // The assistant: what the user said, answered with a reply and actions for them to press.
+  if (url.pathname === '/api/assistant') {
+    const board = {
+      projects: workflows.projects(slices.orca),
+      runs: workflows.list(),
+      prs: slices.github.prs.filter((pr) => !discarded.has(pr.key)),
+      tickets: slices.jira.tickets,
+      agents: agentsWithOwners(),
+      viewer: slices.github.viewer,
+      discarded: [...discarded],
+      loop: { ...reviewLoop.status(), defaults: LOOP_DEFAULTS },
+    };
+    const history = Array.isArray(body.history) ? body.history.filter((turn) => turn && typeof turn.text === 'string') : [];
+    const answer = await askAssistant({ message: body.message, history, board, model: config().assistantModel || 'sonnet' });
+    // What the user asked for is done now, with the agent and model they last chose on the page
+    // and each project's own run options.
+    await carryOut(answer.suggestions, (type, args) => {
+      const extra = {};
+      if (type === 'workflow.start' || type === 'workflow.startFromTicket') {
+        const settings = board.projects.find((item) => item.id === args.project)?.settings || {};
+        // Same as the page: a project that was never set up asks before its pull request.
+        const setUp = Object.keys(settings).some((key) => key !== 'updatedAt');
+        Object.assign(extra, { askBeforePr: setUp ? !!settings.askBeforePr : true, skipManual: !!settings.skipManual });
+      }
+      if (['workflow.start', 'workflow.startFromTicket', 'pr.review', 'pr.fix'].includes(type)) extra.runner = body.runner;
+      // Only the fields named change; the rest of a project's settings stay as they are.
+      if (type === 'project.save') extra.settings = { ...board.projects.find((item) => item.remote === args.remote)?.settings, ...args.settings };
+      return actions[type]({ ...args, ...extra });
+    });
+    return send(res, 200, answer);
   }
   if (url.pathname === '/api/action') {
     const action = need(Object.hasOwn(actions, body.type) && actions[body.type], `Unknown action: ${body.type}`);
