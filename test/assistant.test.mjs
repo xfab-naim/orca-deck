@@ -105,3 +105,21 @@ test('the board shows the review loop, open questions, manual tests and hidden P
   assert.deepEqual(answer.suggestions.map((item) => item.label), ['On', 'Answer', 'Restore', 'Tests']);
   assert.deepEqual(answer.suggestions[1].args.answers, ['Home', '']);
 });
+
+test('agents show who started them and what they last said, and messages to them need text', () => {
+  const withAgents = { ...board, agents: [
+    { id: 'a1', title: 'review-pr', state: 'done', handle: 'term_1', owner: 'review of acme/shop#12, started by the review loop', lastMessage: 'Posted 3 comments.' },
+    { id: 'a2', title: 'chat', state: 'working', handle: null },
+  ] };
+  const text = boardText(withAgents);
+  assert.match(text, /a1: review-pr · done · review of acme\/shop#12, started by the review loop/);
+  assert.match(text, /last said: Posted 3 comments\./);
+  assert.match(text, /a2: chat · working · no terminal/);
+  assert.ok(text.indexOf('a2:') < text.indexOf('a1:'), 'agents at work come first');
+  const answer = cleanAnswer({ reply: 'ok', suggestions: [
+    { type: 'agent.message', args: { id: 'a1', text: 'Use the caveman skill.' }, label: 'Tell', now: true },
+    { type: 'agent.message', args: { id: 'a1', text: '  ' }, label: 'empty' },
+    { type: 'workflow.message', args: { id: 'wf-1', text: 'Run the tests again.' }, label: 'Tell run', now: true },
+  ] }, withAgents);
+  assert.deepEqual(answer.suggestions.map((item) => item.label), ['Tell', 'Tell run']);
+});

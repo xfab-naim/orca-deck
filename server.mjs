@@ -263,6 +263,16 @@ async function prFor(key) {
   return pr;
 }
 
+/** Orca's agents, each with what started it here (a workflow step, a review, a fix), for the assistant. */
+function agentsWithOwners() {
+  const owners = new Map();
+  for (const run of workflows.list()) {
+    for (const [role, handle] of Object.entries(run.agents || {})) owners.set(handle, `${role} of workflow run ${run.id}${workflows.roleOf(run) === role ? ' (its current step)' : ''}`);
+  }
+  for (const review of reviews.filter((item) => item.status === 'running')) owners.set(review.handle, `${review.kind === 'fix' ? 'fix' : review.dryRun ? 'dry-run review' : 'review'} of ${review.key}${review.loop ? ', started by the review loop' : ''}`);
+  return slices.orca.agents.map((agent) => (agent.handle && owners.has(agent.handle) ? { ...agent, owner: owners.get(agent.handle) } : agent));
+}
+
 const actions = {
   /** Shows an agent in the Orca app. */
   async 'agent.focus'({ id }) {
@@ -317,6 +327,16 @@ const actions = {
   'workflow.reportProblem': (body) => (needSlot(), workflows.reportProblem(body)),
   'workflow.rewriteTests': (body) => (needSlot(), workflows.rewriteTests(body)),
   'workflow.nudge': (body) => workflows.nudge(body),
+  'workflow.message': (body) => workflows.message(body),
+  /** Types a message into an agent's terminal and presses Enter. A workflow step's agent goes through its run, so the run keeps track. */
+  async 'agent.message'({ id, text }) {
+    const agent = need(slices.orca.agents.find((item) => item.id === id), 'Unknown agent');
+    const body = need(String(text ?? '').trim().slice(0, 4000), 'Say what to tell the agent');
+    const run = workflows.list().find((each) => each.agents[workflows.roleOf(each)] && each.agents[workflows.roleOf(each)] === agent.handle);
+    if (run) return workflows.message({ id: run.id, text: body });
+    need(agent.handle, 'That agent has no terminal to send to');
+    return orca(['terminal', 'send', '--terminal', agent.handle, '--text', body, '--enter']);
+  },
   'workflow.moreTime': (body) => workflows.moreTime(body),
   'workflow.resend': (body) => workflows.resend(body),
   'workflow.askStatus': (body) => workflows.askStatus(body),
@@ -575,7 +595,7 @@ async function api(req, res, url) {
       runs: workflows.list(),
       prs: slices.github.prs.filter((pr) => !discarded.has(pr.key)),
       tickets: slices.jira.tickets,
-      agents: slices.orca.agents,
+      agents: agentsWithOwners(),
       viewer: slices.github.viewer,
       discarded: [...discarded],
       loop: { ...reviewLoop.status(), defaults: LOOP_DEFAULTS },
