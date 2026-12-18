@@ -2294,7 +2294,7 @@ function pageRunner() {
   return { agent, model: saved.models?.[agent] || '' };
 }
 
-const DONE_WORDS = { 'workflow.start': 'Started', 'workflow.startFromTicket': 'Started', 'pr.review': 'Review started', 'pr.fix': 'Fix started', 'workflow.cancel': 'Cancelled', 'workflow.askStatus': 'Asked', 'workflow.nudge': 'Nudged', 'workflow.retry': 'Retrying', 'workflow.createPr': 'Opening the PR', 'workflow.skipManual': 'Skipped', 'pr.discard': 'Discarded', 'reviewLoop.runNow': 'Pass started', 'agent.focus': 'Shown in Orca', 'ui.showRun': 'Shown', 'reviewLoop.save': 'Saved', 'reviewLoop.drop': 'Taken out', 'project.save': 'Saved', 'workflow.answer': 'Answers sent', 'workflow.check': 'Ticked', 'workflow.reportProblem': 'Sent to the builder', 'workflow.moreTime': 'More time given', 'workflow.resend': 'Sent again', 'workflow.restart': 'Restarted', 'workflow.keepWhole': 'Building it whole', 'workflow.startPiece': 'Starting', 'workflow.remove': 'Removed', 'pr.restore': 'Restored', 'workflow.message': 'Sent', 'agent.message': 'Sent' };
+const DONE_WORDS = { 'workflow.start': 'Started', 'workflow.startFromTicket': 'Started', 'pr.review': 'Review started', 'pr.fix': 'Fix started', 'workflow.cancel': 'Cancelled', 'workflow.askStatus': 'Asked', 'workflow.nudge': 'Nudged', 'workflow.retry': 'Retrying', 'workflow.createPr': 'Opening the PR', 'workflow.skipManual': 'Skipped', 'pr.discard': 'Discarded', 'reviewLoop.runNow': 'Pass started', 'agent.focus': 'Shown in Orca', 'ui.showRun': 'Shown', 'reviewLoop.save': 'Saved', 'reviewLoop.drop': 'Taken out', 'project.save': 'Saved', 'workflow.answer': 'Answers sent', 'workflow.check': 'Ticked', 'workflow.reportProblem': 'Sent to the builder', 'workflow.moreTime': 'More time given', 'workflow.resend': 'Sent again', 'workflow.restart': 'Restarted', 'workflow.keepWhole': 'Building it whole', 'workflow.startPiece': 'Starting', 'workflow.remove': 'Removed', 'pr.restore': 'Restored', 'workflow.message': 'Sent', 'agent.message': 'Sent', 'pr.explain': 'Explainer started' };
 
 function suggestionHtml(item, turn, index) {
   const start = item.type === 'workflow.start';
@@ -2360,7 +2360,7 @@ async function doSuggestion(item) {
     const project = (S.orca.projects || []).find((each) => each.id === args.project);
     payload = { ...args, askBeforePr: isSetUp(project) ? !!project.settings.askBeforePr : true, skipManual: isSetUp(project) ? !!project.settings.skipManual : false, runner: pageRunner() };
   }
-  if (['pr.review', 'pr.fix'].includes(type)) payload = { ...args, runner: pageRunner() };
+  if (['pr.review', 'pr.fix', 'pr.explain'].includes(type)) payload = { ...args, runner: pageRunner() };
   // Only the fields named change; the rest of the project's settings stay.
   if (type === 'project.save') payload = { ...args, settings: { ...(S.orca.projects || []).find((each) => each.remote === args.remote)?.settings, ...args.settings } };
   try {

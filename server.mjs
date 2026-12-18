@@ -668,7 +668,7 @@ async function api(req, res, url) {
         const setUp = Object.keys(settings).some((key) => key !== 'updatedAt');
         Object.assign(extra, { askBeforePr: setUp ? !!settings.askBeforePr : true, skipManual: !!settings.skipManual });
       }
-      if (['workflow.start', 'workflow.startFromTicket', 'pr.review', 'pr.fix'].includes(type)) extra.runner = body.runner;
+      if (['workflow.start', 'workflow.startFromTicket', 'pr.review', 'pr.fix', 'pr.explain'].includes(type)) extra.runner = body.runner;
       // Only the fields named change; the rest of a project's settings stay as they are.
       if (type === 'project.save') extra.settings = { ...board.projects.find((item) => item.remote === args.remote)?.settings, ...args.settings };
       return actions[type]({ ...args, ...extra });
