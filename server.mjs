@@ -16,7 +16,7 @@ import { Workflows } from './lib/workflow.mjs';
 import { ReviewLoop } from './lib/review-loop.mjs';
 import { agentStats } from './lib/stats.mjs';
 import { createSubtask, RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
-import { ask as askAssistant } from './lib/assistant.mjs';
+import { ask as askAssistant, carryOut } from './lib/assistant.mjs';
 
 const SETTINGS = config();
 const PORT = Number(process.env.PORT || SETTINGS.port || 4517);
@@ -579,7 +579,21 @@ async function api(req, res, url) {
       viewer: slices.github.viewer,
     };
     const history = Array.isArray(body.history) ? body.history.filter((turn) => turn && typeof turn.text === 'string') : [];
-    return send(res, 200, await askAssistant({ message: body.message, history, board, model: config().assistantModel || 'sonnet' }));
+    const answer = await askAssistant({ message: body.message, history, board, model: config().assistantModel || 'sonnet' });
+    // What the user asked for is done now, with the agent and model they last chose on the page
+    // and each project's own run options.
+    await carryOut(answer.suggestions, (type, args) => {
+      const extra = {};
+      if (type === 'workflow.start' || type === 'workflow.startFromTicket') {
+        const settings = board.projects.find((item) => item.id === args.project)?.settings || {};
+        // Same as the page: a project that was never set up asks before its pull request.
+        const setUp = Object.keys(settings).some((key) => key !== 'updatedAt');
+        Object.assign(extra, { askBeforePr: setUp ? !!settings.askBeforePr : true, skipManual: !!settings.skipManual });
+      }
+      if (['workflow.start', 'workflow.startFromTicket', 'pr.review', 'pr.fix'].includes(type)) extra.runner = body.runner;
+      return actions[type]({ ...args, ...extra });
+    });
+    return send(res, 200, answer);
   }
   if (url.pathname === '/api/action') {
     const action = need(Object.hasOwn(actions, body.type) && actions[body.type], `Unknown action: ${body.type}`);

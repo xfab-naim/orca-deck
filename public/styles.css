@@ -713,3 +713,7 @@ form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
 .ask-brief summary { cursor: pointer; color: var(--dim); font-size: 12.5px; }
 .ask-brief p { margin-top: 4px; white-space: pre-wrap; font-size: 13px; }
 @media (max-width: 640px) { .ask-sug { flex-direction: column; align-items: stretch; } .ask-sug-do { justify-content: flex-end; } .ask-key { display: none; } }
+.ask-sug.done { background: color-mix(in srgb, var(--good) 7%, transparent); border-color: color-mix(in srgb, var(--good) 35%, var(--line)); }
+.ask-sug.failed { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.ask-done { color: var(--good); font-weight: 600; font-size: 13px; align-self: center; }
+.ask-err { color: var(--bad); font-size: 13px; }

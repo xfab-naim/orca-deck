@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ACTIONS, ask, boardText, cleanAnswer, promptFor } from '../lib/assistant.mjs';
+import { ACTIONS, ask, boardText, carryOut, cleanAnswer, promptFor } from '../lib/assistant.mjs';
 
 const board = {
   projects: [{ id: 'p1', name: 'shop', remote: 'github.com/acme/shop', default: true }, { id: 'p2', name: 'api', remote: 'github.com/acme/api' }],
@@ -31,7 +31,7 @@ test('cleanAnswer keeps only suggestions the dashboard can carry out', () => {
       { type: 'pr.review', args: { key: 'acme/shop#99' }, label: 'made-up PR' },
       { type: 'shell.run', args: { cmd: 'rm -rf /' }, label: 'not allowed' },
       { type: 'workflow.createPr', args: { id: 'wf-1', extra: 'dropped' }, label: 'Open PR' },
-      { type: 'workflow.cancel', args: { id: 'wf-1' }, label: 'Cancel' },
+      { type: 'workflow.cancel', args: { id: 'wf-1' }, label: 'Cancel', now: true },
       { type: 'workflow.startFromTicket', args: { key: 'SHOP-7', project: 'p2' }, label: 'Ticket' },
       { type: 'ui.showRun', args: { id: 'wf-1' }, label: 'fifth that fits' },
     ],
@@ -41,6 +41,7 @@ test('cleanAnswer keeps only suggestions the dashboard can carry out', () => {
   assert.deepEqual(answer.suggestions[0].args, { task: 'Make login fast', project: 'p1' }, 'an unknown project falls back to the default');
   assert.deepEqual(answer.suggestions[1].args, { id: 'wf-1' }, 'arguments the action does not take are dropped');
   assert.equal(answer.suggestions[2].confirm, true, 'cancelling asks first');
+  assert.equal(answer.suggestions[2].now, false, 'even when the model says now');
   assert.equal(answer.suggestions[3].args.project, 'p2');
   assert.match(cleanAnswer({ suggestions: [] }, board).reply, /could not work out/);
   for (const action of Object.values(ACTIONS)) assert.ok(action.about && action.args);
@@ -59,4 +60,26 @@ test('ask runs Claude Code with no tools and reads its structured answer', async
   assert.equal(answer.suggestions[0].args.key, 'acme/shop#12');
   await assert.rejects(ask({ message: '  ', board, exec }), /Say what you want/);
   await assert.rejects(ask({ message: 'x', board, exec: async () => ({ ok: true, stdout: JSON.stringify({ is_error: true, result: 'Not logged in' }) }) }), /Not logged in/);
+});
+
+test('carryOut does what was asked for now, and leaves offers, confirms and page actions alone', async () => {
+  const calls = [];
+  const items = [
+    { type: 'pr.review', args: { key: 'acme/shop#12' }, now: true },
+    { type: 'workflow.start', args: { task: 't', project: 'p1' }, now: true },
+    { type: 'pr.fix', args: { key: 'acme/shop#12' }, now: false },
+    { type: 'workflow.cancel', args: { id: 'wf-1' }, now: true, confirm: true },
+    { type: 'ui.showRun', args: { id: 'wf-1' }, now: true, ui: true },
+  ];
+  await carryOut(items, async (type, args) => {
+    calls.push(type);
+    if (type === 'workflow.start') return { id: 'wf-9', task: 't' };
+    throw new Error('A review of this pull request is already running');
+  });
+  assert.deepEqual(calls, ['pr.review', 'workflow.start']);
+  assert.equal(items[0].error, 'A review of this pull request is already running');
+  assert.equal(items[0].done, undefined);
+  assert.deepEqual(items[1].result, { id: 'wf-9' });
+  assert.equal(items[1].done, true);
+  assert.equal(items[2].done, undefined);
 });

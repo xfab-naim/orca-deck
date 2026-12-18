@@ -2023,21 +2023,31 @@ document.addEventListener('input', (event) => {
 });
 
 // ---- the assistant -----------------------------------------------------------
-// Say what you want. The answer is a short reply and buttons for
-// what the dashboard can do about it; nothing happens until one is pressed.
+// Say what you want. What you asked for is done right away; what it only recommends
+// comes as buttons. Approving a pull request and cancelling a run wait for your click.
 
 const askTurns = []; // { role: 'user' | 'assistant', text, suggestions? }
 let askBusy = false;
 
+/** The agent and model last chosen on this page, used for whatever the assistant starts. */
+function pageRunner() {
+  const saved = savedRunner();
+  const agent = saved.agent || harnessList().find((each) => each.default)?.id || 'claude';
+  return { agent, model: saved.models?.[agent] || '' };
+}
+
+const DONE_WORDS = { 'workflow.start': 'Started', 'workflow.startFromTicket': 'Started', 'pr.review': 'Review started', 'pr.fix': 'Fix started', 'workflow.cancel': 'Cancelled', 'workflow.askStatus': 'Asked', 'workflow.nudge': 'Nudged', 'workflow.retry': 'Retrying', 'workflow.createPr': 'Opening the PR', 'workflow.skipManual': 'Skipped', 'pr.discard': 'Discarded', 'reviewLoop.runNow': 'Pass started', 'agent.focus': 'Shown in Orca', 'ui.showRun': 'Shown' };
+
 function suggestionHtml(item, turn, index) {
   const start = item.type === 'workflow.start';
-  return `<div class="ask-sug">
-    <div class="ask-sug-text"><b>${esc(item.label)}</b>${item.why ? `<span class="dim">${esc(item.why)}</span>` : ''}
+  const runId = item.result?.id;
+  const state = item.done
+    ? `<span class="ask-done">✓ ${esc(item.result?.queued ? 'Queued' : DONE_WORDS[item.type] || 'Done')}</span>${runId ? `<button type="button" class="btn" data-show-run="${esc(runId)}">Show</button>` : ''}`
+    : `${start ? `<button type="button" class="btn" data-ask-edit="${turn}:${index}" title="Put the brief in the New task form to change it first">Edit first</button>` : ''}<button type="button" class="btn primary" data-ask-do="${turn}:${index}">${item.error ? 'Try again' : item.confirm ? 'Confirm' : start ? 'Start' : 'Do it'}</button>`;
+  return `<div class="ask-sug${item.done ? ' done' : ''}${item.error ? ' failed' : ''}">
+    <div class="ask-sug-text"><b>${esc(item.label)}</b>${item.why ? `<span class="dim">${esc(item.why)}</span>` : ''}${item.error ? `<span class="ask-err">${esc(item.error)}</span>` : ''}
       ${start ? `<details class="ask-brief"><summary>Task brief</summary><p>${esc(item.args.task)}</p></details>` : ''}</div>
-    <div class="ask-sug-do">
-      ${start ? `<button type="button" class="btn" data-ask-edit="${turn}:${index}" title="Put the brief in the New task form to change it first">Edit first</button>` : ''}
-      <button type="button" class="btn ${item.done ? '' : 'primary'}" data-ask-do="${turn}:${index}"${item.done ? ' disabled' : ''}>${item.done ? 'Done' : start ? 'Start' : 'Do it'}</button>
-    </div>
+    <div class="ask-sug-do">${state}</div>
   </div>`;
 }
 
@@ -2047,8 +2057,8 @@ function renderAsk() {
   const turns = askTurns.map((turn, at) => turn.role === 'user'
     ? `<div class="ask-you">${esc(turn.text)}</div>`
     : `<div class="ask-me${turn.error ? ' bad' : ''}">${turn.text ? `<p>${esc(turn.text)}</p>` : ''}${(turn.suggestions || []).map((item, index) => suggestionHtml(item, at, index)).join('')}</div>`);
-  if (askBusy) turns.push('<div class="ask-me"><p class="dim"><span class="dot working pulse"></span> Thinking…</p></div>');
-  setHtml(log, `<div class="ask-head"><span class="dim">Assistant · it only suggests; you press the button</span><button type="button" class="btn quiet" data-ask-clear>Clear</button></div>${turns.join('')}`);
+  if (askBusy) turns.push('<div class="ask-me"><p class="dim"><span class="dot working pulse"></span> Working on it…</p></div>');
+  setHtml(log, `<div class="ask-head"><span class="dim">Assistant · does what you ask; approving and cancelling wait for your click</span><button type="button" class="btn quiet" data-ask-clear>Clear</button></div>${turns.join('')}`);
   log.scrollTop = log.scrollHeight;
 }
 
@@ -2060,8 +2070,17 @@ async function askAssistant(message) {
   $('#askGo').disabled = true;
   renderAsk();
   try {
-    const answer = await api('/api/assistant', { message, history });
+    const answer = await api('/api/assistant', { message, history, runner: pageRunner() });
     askTurns.push({ role: 'assistant', text: answer.reply, suggestions: answer.suggestions });
+    // The page's own part of what was asked for: showing a run.
+    for (const item of answer.suggestions) {
+      if (item.now && item.type === 'ui.showRun') { showRun(item.args.id); item.done = true; }
+    }
+    if (answer.suggestions.some((item) => item.done)) {
+      await readLive();
+      const started = answer.suggestions.find((item) => item.done && item.result?.id);
+      if (started) setTimeout(() => showRun(started.result.id), 500);
+    }
   } catch (error) {
     askTurns.push({ role: 'assistant', text: error.message, error: true });
   }
@@ -2070,35 +2089,32 @@ async function askAssistant(message) {
   renderAsk();
 }
 
-/** Carries out one suggestion. The ones with a dialog of their own open it, so the usual check comes first. */
+/** A button pressed: does that one now. Approving opens its usual dialog, for the comment and the warnings. */
 async function doSuggestion(item) {
   const { type, args } = item;
   const pr = args.key && prByKey(args.key);
   if (type === 'ui.showRun') return showRun(args.id) || toast('That workflow run is no longer listed', true);
   if (type === 'ui.openPr') return pr ? window.open(pr.url, '_blank', 'noopener') : toast('That pull request is no longer listed', true);
-  if (type === 'pr.review') return pr ? openReview(pr) : toast('That pull request is no longer listed', true);
-  if (type === 'pr.fix') return pr ? openFix(pr) : toast('That pull request is no longer listed', true);
   if (type === 'pr.approve') return pr ? openApprove(pr) : toast('That pull request is no longer listed', true);
-  if (type === 'workflow.startFromTicket') {
-    const ticket = S.jira.tickets.find((each) => each.key === args.key);
-    return ticket ? openTicketWorkflow(ticket) : toast('That ticket is no longer listed', true);
-  }
   if (item.confirm && !confirm(`${item.label}?`)) return;
   let payload = args;
-  if (type === 'workflow.start') {
+  if (['workflow.start', 'workflow.startFromTicket'].includes(type)) {
     const project = (S.orca.projects || []).find((each) => each.id === args.project);
-    const saved = savedRunner();
-    const agent = saved.agent || harnessList().find((each) => each.default)?.id || 'claude';
-    payload = { ...args, askBeforePr: isSetUp(project) ? !!project.settings.askBeforePr : true, skipManual: isSetUp(project) ? !!project.settings.skipManual : false, runner: { agent, model: saved.models?.[agent] || '' } };
+    payload = { ...args, askBeforePr: isSetUp(project) ? !!project.settings.askBeforePr : true, skipManual: isSetUp(project) ? !!project.settings.skipManual : false, runner: pageRunner() };
   }
-  const done = { 'workflow.start': 'Started. Questions will appear in Task workflow.', 'workflow.cancel': 'Cancelled', 'workflow.askStatus': 'Asked the agent to report', 'workflow.nudge': 'Asked the agent again', 'workflow.retry': 'Trying that step again', 'workflow.createPr': 'The builder is opening the pull request', 'workflow.skipManual': 'Manual testing skipped', 'pr.discard': 'Discarded', 'reviewLoop.runNow': 'Pass started', 'agent.focus': 'Shown in Orca' }[type] || 'Done';
-  const result = await act(type, payload, done);
-  if (!result) return;
-  item.done = true;
+  if (['pr.review', 'pr.fix'].includes(type)) payload = { ...args, runner: pageRunner() };
+  try {
+    const { result } = await api('/api/action', { type, ...payload });
+    item.done = true;
+    item.error = null;
+    item.result = result?.id ? { id: result.id } : result?.queued ? { queued: true } : null;
+    if (type === 'pr.discard' && result?.discarded) S.discarded = new Set(result.discarded);
+    await readLive();
+    if (result?.id && type.startsWith('workflow.start')) setTimeout(() => showRun(result.id), 500);
+  } catch (error) {
+    item.error = error.message;
+  }
   renderAsk();
-  if (type === 'pr.discard' && result.discarded) S.discarded = new Set(result.discarded);
-  readLive();
-  if (type === 'workflow.start' && result.id) setTimeout(() => showRun(result.id), 800);
 }
 
 /** "Edit first": the brief goes into the New task form, with its project chosen. */
@@ -2133,7 +2149,8 @@ document.addEventListener('click', (event) => {
   const item = askTurns[turn]?.suggestions?.[index];
   if (!item) return;
   if (button.dataset.askEdit) return editSuggestion(item);
-  doSuggestion(item);
+  button.disabled = true;
+  doSuggestion(item).finally(() => (button.disabled = false));
 });
 
 // "/" anywhere outside a text field starts typing to the assistant.
@@ -2143,4 +2160,3 @@ document.addEventListener('keydown', (event) => {
   event.preventDefault();
   $('#askInput').focus();
 });
-
