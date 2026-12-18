@@ -18,6 +18,17 @@
     <button class="theme" id="theme" type="button" title="Switch between the system's look, light and dark"></button>
   </header>
 
+  <section class="ask" id="ask">
+    <form class="ask-bar" id="askForm" autocomplete="off">
+      <span class="ask-mark" aria-hidden="true">✦</span>
+      <input id="askInput" name="message" placeholder="Tell Orca Deck what you want: “fix the login bug in shop”, “what needs me?”, “review my PRs”" aria-label="Tell Orca Deck what you want" maxlength="4000">
+      <button type="button" class="ask-mic" id="askMic" title="Speak instead of typing" hidden>🎤</button>
+      <kbd class="ask-key" title="Press / anywhere to start typing here">/</kbd>
+      <button class="btn primary" id="askGo">Ask</button>
+    </form>
+    <div id="askLog" class="ask-log" hidden></div>
+  </section>
+
   <section class="panel wide">
     <div class="panel-head">
       <h2>Task workflow</h2>

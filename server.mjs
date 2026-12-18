@@ -16,6 +16,7 @@ import { Workflows } from './lib/workflow.mjs';
 import { ReviewLoop } from './lib/review-loop.mjs';
 import { agentStats } from './lib/stats.mjs';
 import { createSubtask, RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
+import { ask as askAssistant } from './lib/assistant.mjs';
 
 const SETTINGS = config();
 const PORT = Number(process.env.PORT || SETTINGS.port || 4517);
@@ -566,6 +567,19 @@ async function api(req, res, url) {
     const pr = await prFor(body.key);
     const plan = reviewPlan(pr, !!body.dryRun);
     return send(res, 200, { prompt: plan.prompt, workspace: `${plan.worktree.repo} / ${plan.worktree.name}`, sameRepo: plan.sameRepo, title: pr.title, author: pr.author, url: pr.url, isDraft: !!pr.isDraft });
+  }
+  // The assistant: what the user said, answered with a reply and actions for them to press.
+  if (url.pathname === '/api/assistant') {
+    const board = {
+      projects: workflows.projects(slices.orca),
+      runs: workflows.list(),
+      prs: slices.github.prs.filter((pr) => !discarded.has(pr.key)),
+      tickets: slices.jira.tickets,
+      agents: slices.orca.agents,
+      viewer: slices.github.viewer,
+    };
+    const history = Array.isArray(body.history) ? body.history.filter((turn) => turn && typeof turn.text === 'string') : [];
+    return send(res, 200, await askAssistant({ message: body.message, history, board, model: config().assistantModel || 'sonnet' }));
   }
   if (url.pathname === '/api/action') {
     const action = need(Object.hasOwn(actions, body.type) && actions[body.type], `Unknown action: ${body.type}`);
