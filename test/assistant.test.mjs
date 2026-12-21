@@ -87,13 +87,14 @@ test('carryOut does what was asked for now, and leaves offers, confirms and page
 test('the board shows the review loop, open questions, manual tests and hidden PRs, and settings changes pass the checks', () => {
   const full = {
     ...board,
-    runs: [...board.runs, { id: 'wf-3', title: 'Q run', stage: 'questions', rounds: [{ questions: ['Which page?', 'Dark too?'] }] }],
+    runs: [...board.runs, { id: 'wf-3', title: 'Q run', stage: 'questions', rounds: [{ questions: ['Which page?', 'Dark too?', { text: 'Which formats?', multiple: true, options: [{ label: 'CSV', recommended: true }, { label: 'PDF', recommended: false }] }] }] }],
     discarded: ['acme/shop#3'],
     loop: { settings: { enabled: false, maxSessions: 2 }, defaults: { enabled: false, maxSessions: 2 }, queue: [{ key: 'acme/shop#12', kind: 'review' }] },
   };
   const text = boardText(full);
   assert.match(text, /Review loop: off/);
-  assert.match(text, /question 2: Dark too\?/);
+  assert.match(text, /question 2: Dark too\?\n/);
+  assert.match(text, /question 3: Which formats\? options: CSV \(recommended\); PDF\n/);
   assert.match(text, /Hidden \(discarded\) pull requests: acme\/shop#3/);
   const answer = cleanAnswer({ reply: 'ok', suggestions: [
     { type: 'reviewLoop.save', args: { settings: { enabled: true } }, label: 'On', now: true },
