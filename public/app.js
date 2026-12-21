@@ -370,6 +370,7 @@ function renderLoop() {
     `pass every <b>${set.intervalMinutes}m</b>`,
     `<b>${esc(agent)}</b> · ${esc(models)}`,
     set.fixMine && !set.dryRun ? `fix mine: <b>${esc(set.fixKinds.join(', '))}</b>` : '',
+    set.autoApprove && !set.dryRun ? 'approves when all is well' : '',
     set.dryRun ? '<b class="warn">dry run</b>' : '',
     set.repos.length ? `${esc(set.repos.join(', '))}` : '',
   ].filter(Boolean);
@@ -402,6 +403,8 @@ function logLine(entry) {
   const time = `<span class="dim">${hhmm(entry.at)}</span>`;
   if (entry.type === 'start') return `<li class="good">${time} + ${jobWhat(entry)} ${esc(entry.key)}${entry.model ? ` <span class="dim">(${esc(entry.model)})</span>` : ''} <span class="dim">${esc(entry.text)}</span></li>`;
   if (entry.type === 'drop') return `<li class="dim">${time} − ${jobWhat(entry)} ${esc(entry.key)}: ${esc(entry.text)}</li>`;
+  if (entry.type === 'approve') return `<li class="good">${time} ✓ approved ${esc(entry.key)} <span class="dim">${esc(entry.text.replace(/^approved: /, ''))}</span></li>`;
+  if (entry.type === 'approve-wait') return `<li>${time} … ${esc(entry.key)}: <span class="dim">${esc(entry.text)}</span></li>`;
   if (entry.type === 'error') return `<li class="bad">${time} ✕ ${entry.key ? `${jobWhat(entry)} ${esc(entry.key)}: ` : ''}${esc(entry.text)}</li>`;
   const added = (entry.added || []).map((item) => `<li class="good">+ queued ${jobWhat(item)} ${esc(item.key)}</li>`).join('');
   const left = (entry.left || []).map((item) => `<li class="dim">− ${item.kind ? `${item.kind} ` : ''}${esc(item.key)}: ${esc(item.why)}</li>`).join('');
@@ -446,6 +449,8 @@ function openLoop() {
     <div class="rl-chips"><label class="rl-chip"><input type="checkbox" name="fixMine"${set.fixMine ? ' checked' : ''}> Fix them</label>
       ${Object.entries(FIX_WORDS).map(([id, text]) => `<label class="rl-chip"><input type="checkbox" name="fixKind" value="${id}"${set.fixKinds.includes(id) ? ' checked' : ''}> ${text}</label>`).join('')}</div>
     <small class="dim">Each pull request is fixed at most 3 times by the loop until nothing is left to fix. Skipped on a dry run, since a fix pushes code.</small>
+    <label class="check"><input type="checkbox" name="autoApprove"${set.autoApprove ? ' checked' : ''}> Approve a pull request when all is well: a review from here found nothing, CI is green, there are no conflicts and every comment you left is resolved</label>
+    <small class="dim">The approval is posted as you, with a line saying the review loop approved it. Skipped on a dry run.</small>
     <label>Only these repositories <span class="dim">· owner/repo, comma separated; empty means all</span>
       <input name="repos" value="${esc(set.repos.join(', '))}" placeholder="acme/shop-web, acme/api" autocomplete="off" spellcheck="false"></label>
     <label class="check"><input type="checkbox" name="dryRun"${set.dryRun ? ' checked' : ''}> Dry run: the agent shows its findings in its session and posts nothing</label>
@@ -472,6 +477,7 @@ function loopSettingsOf(form) {
     dryRun: form.dryRun.checked,
     fixMine: form.fixMine.checked,
     fixKinds: ticked('fixKind'),
+    autoApprove: form.autoApprove.checked,
   };
 }
 
@@ -2105,7 +2111,7 @@ async function showReviewPlan() {
     place.className = 'plan';
     const which = form.reviewNumber ? `<b>${esc(plan.title)}</b>${plan.isDraft ? ' <span class="dim">(draft)</span>' : ''} <span class="dim">by ${esc(plan.author)}</span><br>` : '';
     place.innerHTML = `${which}An agent in <b>${esc(plan.workspace)}</b> runs<br><code>${esc(plan.prompt)}</code><br>
-      <span class="dim">${dryRun ? 'It shows you the review and posts nothing. The session stays open so you can read it.' : 'It posts one review with inline comments on GitHub, as a comment. It does not approve. When the review is posted, the session closes itself in Orca and Claude.'}</span>`;
+      <span class="dim">${dryRun ? 'It shows you the review and posts nothing. The session stays open so you can read it.' : `It posts one review with inline comments on GitHub, as a comment. It does not approve${S.loop?.settings?.enabled && S.loop.settings.autoApprove ? '; the review loop approves the pull request if the review finds nothing, CI is green, there are no conflicts and your comments are resolved' : ''}. When the review is posted, the session closes itself in Orca and Claude.`}</span>`;
     form.querySelector('.primary').disabled = false;
   } catch (error) {
     place.className = 'error';

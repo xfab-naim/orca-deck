@@ -10,7 +10,7 @@ import { HOME, VERSION, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { Projects } from './lib/projects.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
-import { GH, approve, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
+import { GH, approve, latestReviewFindings, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
 import { DEFAULTS as LOOP_DEFAULTS, ReviewLoop } from './lib/review-loop.mjs';
@@ -91,6 +91,8 @@ async function settleReviews(agents) {
     const end = (review, status) => {
       Object.assign(review, { status, endedAt: Date.now() });
       reviewLoop.ended(review, agents.find((item) => item.handle === review.handle)?.lastMessage || review.shell || '');
+      // A posted review that found nothing may let the loop approve its pull request.
+      if (status === 'posted') reviewLoop.reviewed(review).catch((error) => console.error(`Review loop: ${error.message}`));
       return review;
     };
     for (const review of reviews.filter((item) => item.status === 'running')) {
@@ -524,6 +526,11 @@ const reviewLoop = new ReviewLoop(join(HOME, 'review-loop.json'), {
   activeOn: (pr) => (workflows.list().some((run) => ['merge', 'prfix'].includes(run.stage) && run.pr?.url === pr.url) ? 'a task workflow is seeing it through to its merge' : activeSessionOn(pr)),
   lookup: (key) => findPr(key) || null,
   discarded: () => discarded,
+  findings: ({ key }) => latestReviewFindings(key),
+  async approve(pr, body) {
+    await approve(pr.repo, pr.number, body);
+    await refresh('github');
+  },
 });
 
 /** Copies this project's fix-pr skill into ~/.claude/skills, where Claude Code loads it in any checkout. */
