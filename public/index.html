@@ -31,6 +31,10 @@
   <section class="panel wide">
     <div class="panel-head">
       <h2>Task workflow</h2>
+      <div class="seg wf-view" role="tablist" aria-label="How to show the runs">
+        <button type="button" role="tab" data-wf-view="list">List</button>
+        <button type="button" role="tab" data-wf-view="board">Board</button>
+      </div>
       <button class="btn" data-projects title="What the agents should know about each project: how to start the app, how to test, how to check the work">Projects</button>
       <button class="btn primary" data-wf="new">New task</button>
     </div>
@@ -47,6 +51,7 @@
       <div class="foot"><button type="button" class="btn" data-wf="new">Cancel</button><button class="btn primary">Start</button></div>
     </form>
     <div id="wfList"></div>
+    <div id="wfBoard" class="tb" hidden></div>
   </section>
 
   <main class="cols">

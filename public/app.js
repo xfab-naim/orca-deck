@@ -1267,9 +1267,99 @@ function renderWorkflows() {
     more.hidden = runs.length <= WF_SHOWN;
     more.textContent = all ? 'Show fewer' : `Show ${runs.length - WF_SHOWN} more`;
   }
-  list.hidden = !S.workflows.length;
+  list.hidden = !S.workflows.length || wfView === 'board';
+  renderBoard(tops);
   askNewQuestions();
 }
+
+// ---- the board: every run in one of five plain columns ------------------------
+// The workflow has many steps; the board folds them into the usual stages of
+// software work, so it reads at a glance. A split task is one card for all its pieces.
+
+let wfView = localStorage.getItem('deck-wf-view') === 'board' ? 'board' : 'list';
+const TB_COLUMNS = [
+  { key: 'plan', title: 'Planning', stages: ['understand', 'questions', 'split', 'setup', 'waiting'] },
+  { key: 'build', title: 'In progress', stages: ['build'] },
+  { key: 'test', title: 'Testing', stages: ['selftest', 'manual'] },
+  { key: 'review', title: 'In review', stages: ['pr', 'review', 'fix', 'finish'] },
+  { key: 'done', title: 'Done', stages: ['done'] },
+];
+const TB_DONE_SHOWN = 8;
+const TB_WORDS = { understand: 'Reading the code', questions: 'Questions for you', split: 'Split to approve', setup: 'Setting up', waiting: 'Waiting for earlier pieces', build: 'Building', selftest: 'Agent is testing', manual: 'Your turn to test', pr: 'Opening the pull request', review: 'Being reviewed', fix: 'Fixing review notes', finish: 'Finishing', done: 'Done' };
+const TB_NEEDS_YOU = new Set(['questions', 'split', 'manual', 'failed']);
+
+/** The stage a run counts as on the board: for a failed run, the step it failed at. */
+function boardStage(run) {
+  if (run.stage !== 'failed') return run.stage;
+  return [...(run.timeline || [])].reverse().find((step) => !['failed', 'cancelled'].includes(step.stage))?.stage || 'build';
+}
+
+/** A split task's stage on the board: that of its least advanced unfinished piece. */
+function parentStage(run, pieces) {
+  const order = TB_COLUMNS.flatMap((column) => column.stages);
+  const open = pieces.filter((piece) => !['done', 'cancelled'].includes(piece.stage));
+  if (run.stage === 'done' || (pieces.length && !open.length)) return 'done';
+  if (!open.length) return run.stage === 'split' ? 'split' : 'understand';
+  return open.map(boardStage).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
+}
+
+function boardCard(run, pieces) {
+  const stage = pieces.length ? parentStage(run, pieces) : boardStage(run);
+  const failed = run.stage === 'failed' || pieces.some((piece) => piece.stage === 'failed');
+  const needsYou = TB_NEEDS_YOU.has(run.stage) || run.stuck || pieces.some((piece) => TB_NEEDS_YOU.has(piece.stage) || piece.stuck);
+  const done = pieces.filter((piece) => piece.stage === 'done').length;
+  const words = failed ? `Failed while ${(TB_WORDS[stage] || stage).toLowerCase()}` : pieces.length ? `${done} of ${pieces.length} pieces done` : run.stuck ? 'Agent seems stuck' : TB_WORDS[stage] || stage;
+  const pr = run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">#${esc(String(run.pr.url).split('/').pop())}${run.pr.state === 'MERGED' ? ' merged' : ''}</a>` : '';
+  const dots = pieces.length ? `<div class="tb-dots">${pieces.map((piece) => `<span class="tb-dot ${piece.stage === 'done' ? 'good' : piece.stage === 'failed' ? 'bad' : TB_NEEDS_YOU.has(piece.stage) ? 'attn' : ['cancelled'].includes(piece.stage) ? '' : 'working'}" title="${esc(`${piece.parent.index}. ${piece.title}: ${TB_WORDS[piece.stage] || piece.stage}`)}"></span>`).join('')}</div>` : '';
+  return `<button type="button" class="tb-card${needsYou ? ' attn' : ''}${failed ? ' bad' : ''}" data-tb-run="${esc(run.id)}" title="Show this run">
+    <span class="tb-title">${esc(run.title)}</span>
+    <span class="tb-state">${needsYou && !failed ? '<span class="tb-flag">Needs you</span>' : ''}${esc(words)}</span>
+    ${dots}
+    <span class="tb-meta">${run.project?.name ? `<span>${esc(run.project.name)}</span>` : ''}${run.ticket ? `<span>${esc(run.ticket.key)}</span>` : ''}${pr}<span class="dim">${ago(run.updatedAt || run.createdAt)}</span></span>
+  </button>`;
+}
+
+function renderBoard(tops) {
+  const board = $('#wfBoard');
+  for (const button of document.querySelectorAll('[data-wf-view]')) button.setAttribute('aria-selected', String(button.dataset.wfView === wfView));
+  board.hidden = wfView !== 'board' || !S.workflows.length;
+  if (board.hidden) return;
+  const piecesOf = (run) => S.workflows.filter((item) => item.parent?.id === run.id).sort((a, b) => a.parent.index - b.parent.index);
+  const cards = tops.filter((run) => run.stage !== 'cancelled').map((run) => {
+    const pieces = piecesOf(run);
+    return { run, pieces, stage: pieces.length ? parentStage(run, pieces) : boardStage(run) };
+  });
+  const cancelled = tops.length - cards.length;
+  const columns = TB_COLUMNS.map((column) => {
+    let list = cards.filter((card) => column.stages.includes(card.stage)).sort((a, b) => (b.run.updatedAt || 0) - (a.run.updatedAt || 0));
+    const total = list.length;
+    if (column.key === 'done' && !S.tbAllDone) list = list.slice(0, TB_DONE_SHOWN);
+    const more = column.key === 'done' && total > TB_DONE_SHOWN ? `<button type="button" class="btn quiet tb-more" data-tb-more>${S.tbAllDone ? 'Show fewer' : `Show ${total - TB_DONE_SHOWN} more`}</button>` : '';
+    return `<section class="tb-col tb-${column.key}"><h3>${column.title} <span class="tb-count">${total}</span></h3>
+      <div class="tb-cards">${list.map((card) => boardCard(card.run, card.pieces)).join('') || '<p class="tb-empty">Nothing here</p>'}${more}</div></section>`;
+  });
+  setHtml(board, `<div class="tb-cols">${columns.join('')}</div>${cancelled ? `<p class="dim tb-foot">${plural(cancelled, 'cancelled run')} not shown. Switch to List to see ${cancelled === 1 ? 'it' : 'them'}.</p>` : ''}`);
+}
+
+document.addEventListener('click', (event) => {
+  const view = event.target.closest('[data-wf-view]');
+  if (view) {
+    wfView = view.dataset.wfView;
+    localStorage.setItem('deck-wf-view', wfView);
+    return renderWorkflows();
+  }
+  if (event.target.closest('[data-tb-more]')) {
+    S.tbAllDone = !S.tbAllDone;
+    return renderWorkflows();
+  }
+  const card = event.target.closest('[data-tb-run]');
+  if (!card || event.target.closest('a')) return;
+  // The card opens the run itself, in the list where every detail and action is.
+  wfView = 'list';
+  localStorage.setItem('deck-wf-view', wfView);
+  renderWorkflows();
+  showRun(card.dataset.tbRun);
+});
 
 document.addEventListener('toggle', (event) => {
   const box = event.target.closest?.('.wf-group');
