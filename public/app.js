@@ -1087,29 +1087,35 @@ function riskTag(run) {
 function planBox(run) {
   const id = esc(run.id);
   const plan = run.plan || {};
-  const count = (list, word) => (list?.length ? `${list.length} ${word}${list.length === 1 ? '' : 's'}` : '');
-  const stats = [count(plan.files, 'file'), count(plan.steps, 'step'), count(plan.risks, 'risk')].filter(Boolean).join(' · ');
   // Each item can be quoted into the feedback with one click.
-  const quote = (section, index, text) => `<button type="button" class="pl-quote" data-pl-quote="${esc(`${section} ${index + 1}`)}" data-pl-text="${esc(text.slice(0, 80))}" data-id="${id}" title="Comment on this">Comment</button>`;
+  const quote = (section, index, text) => `<button type="button" class="pl-quote" data-pl-quote="${esc(`${section} ${index + 1}`)}" data-pl-text="${esc(text.slice(0, 80))}" data-id="${id}" title="Quote this in your feedback">Comment</button>`;
+  const head = (key, title, items) => `<h4><span class="pl-ico" aria-hidden="true"></span>${title}<span class="pl-n">${items.length}</span></h4>`;
+  const fileKind = (path) => (/(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.\w+$/.test(path) ? 'test' : /\.(md|txt|rst)$/i.test(path) ? 'docs' : /\.(css|scss|less)$/i.test(path) ? 'style' : /\.(json|ya?ml|toml|ini|env)$|(^|\/)\./i.test(path) ? 'config' : 'code');
   const files = plan.files?.length
-    ? `<section class="pl-part"><h4>Files <span class="dim">${plan.files.length}</span></h4><table class="pl-files">${plan.files
+    ? `<section class="pl-part pl-c-files">${head('files', 'Files', plan.files)}<ul class="pl-files">${plan.files
         .map((item, index) => {
           const at = item.indexOf(': ');
           const [path, what] = at > 0 && !/\s/.test(item.slice(0, at)) ? [item.slice(0, at), item.slice(at + 2)] : [item, ''];
-          return `<tr><td><code>${esc(path)}</code></td><td>${richText(what)}</td><td>${quote('File', index, path)}</td></tr>`;
+          const cut = path.lastIndexOf('/') + 1;
+          const kind = fileKind(path);
+          return `<li><div class="pl-path"><span class="pl-kind k-${kind}">${kind}</span><code><span class="pl-dir">${esc(path.slice(0, cut))}</span>${esc(path.slice(cut))}</code>${quote('File', index, path)}</div>${what ? `<div class="pl-what">${richText(what)}</div>` : ''}</li>`;
         })
-        .join('')}</table></section>`
+        .join('')}</ul></section>`
     : '';
-  const list = (title, section, items, tag = 'ol', cls = '') =>
-    items?.length ? `<section class="pl-part ${cls}"><h4>${title} <span class="dim">${items.length}</span></h4><${tag} class="pl-items">${items.map((item, index) => `<li><span>${richText(item)}</span>${quote(section, index, item)}</li>`).join('')}</${tag}></section>` : '';
+  const list = (key, title, section, items) =>
+    items?.length ? `<section class="pl-part pl-c-${key}">${head(key, title, items)}<ol class="pl-items">${items.map((item, index) => `<li><span class="pl-mark" aria-hidden="true">${key === 'steps' ? index + 1 : ''}</span><span class="pl-text">${richText(item)}</span>${quote(section, index, item)}</li>`).join('')}</ol></section>` : '';
+  const chip = (key, items, word) => (items?.length ? `<span class="pl-chip pl-c-${key}"><b>${items.length}</b> ${word}${items.length === 1 ? '' : 's'}</span>` : '');
   return `<div class="wf-box pl-box">
-    <div class="pl-head"><b>Your turn: approve the plan</b>${run.kind ? ` <span class="tag${run.kind === 'bug' ? ' warn' : ''}">${esc(run.kind)}</span>` : ''}${stats ? `<span class="dim pl-stats">${stats}</span>` : ''}</div>
-    <p class="dim">Nothing is built until you approve. Read the spec and the plan, then approve, or comment on any item and ask for changes.${run.kind === 'bug' ? ' It is a bug fix, so the builder starts with a test that fails, and may not change that test later.' : ''}</p>
-    <div class="pl-grid">
-      <div class="pl-spec-col"><section class="pl-spec-box"><h4>Spec</h4><div class="md pl-spec">${renderMarkdown(run.spec || '_No spec._')}</div></section></div>
-      <div class="pl-plan">${run.plan ? `${files}${list('Steps', 'Step', plan.steps)}${list('Risks', 'Risk', plan.risks, 'ul', 'pl-risks')}${list('How it will be proven', 'Proof', plan.proof, 'ul')}` : '<p class="dim">The agent wrote no plan; only the spec.</p>'}</div>
+    <div class="pl-head">
+      <div><b>Your turn: approve the plan</b>${run.kind ? ` <span class="tag${run.kind === 'bug' ? ' warn' : ''}">${esc(run.kind)}</span>` : ''}
+        <p class="dim">Nothing is built until you approve. Hover an item and click <b>Comment</b> to quote it in your feedback.${run.kind === 'bug' ? ' A bug fix: the builder starts with a failing test and may not change it later.' : ''}</p></div>
+      <div class="pl-chips">${chip('files', plan.files, 'file')}${chip('steps', plan.steps, 'step')}${chip('risks', plan.risks, 'risk')}${chip('proof', plan.proof, 'check')}</div>
     </div>
-    <form data-form="wf-plan" data-id="${id}"><textarea name="change" rows="3" aria-label="What to change in the plan" placeholder="What to change in the spec or plan, if anything. Comment on an item above to quote it here."></textarea>
+    <div class="pl-grid">
+      <div class="pl-spec-col"><section class="pl-spec-box pl-c-spec"><h4><span class="pl-ico" aria-hidden="true"></span>Spec</h4><div class="md pl-spec">${renderMarkdown(run.spec || '_No spec._')}</div></section></div>
+      <div class="pl-plan">${run.plan ? `${files}${list('steps', 'Steps', 'Step', plan.steps)}${list('risks', 'Risks', 'Risk', plan.risks)}${list('proof', 'How it will be proven', 'Proof', plan.proof)}` : '<p class="dim">The agent wrote no plan; only the spec.</p>'}</div>
+    </div>
+    <form data-form="wf-plan" data-id="${id}" class="pl-form"><textarea name="change" rows="3" aria-label="What to change in the plan" placeholder="What to change in the spec or plan, if anything. Comments on items land here."></textarea>
       <div class="foot"><button type="submit" class="btn">Ask for changes</button><button type="button" class="btn primary" data-wf="planApprove" data-id="${id}">Approve plan and build</button></div></form>
   </div>`;
 }
