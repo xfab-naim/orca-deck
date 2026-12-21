@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULTS, MAX_FIX_TRIES, ReviewLoop, cleanSettings, pickJobs } from '../lib/review-loop.mjs';
+import { approvable, DEFAULTS, MAX_FIX_TRIES, ReviewLoop, cleanSettings, pickJobs } from '../lib/review-loop.mjs';
 
 const pr = (number, extra = {}) => ({ key: `acme/web#${number}`, repo: 'acme/web', number, title: `PR ${number}`, role: 'reviewer', status: 'needs_review', isDraft: false, head: `sha${number}`, updatedAt: `2026-12-0${number}T10:00:00Z`, ...extra });
 const file = () => join(mkdtempSync(join(tmpdir(), 'deck-loop-')), 'loop.json');
@@ -232,4 +232,87 @@ test('an explain you ask for is queued, started through start, and never queued 
   await loop.tick();
   assert.equal(state.started.length, 1, 'an explain is never queued again');
   assert.equal(loop.queue.length, 0);
+});
+
+// ---- approving when all is well ----
+
+const ready = (extra = {}) => pr(7, { status: 'waiting_author', mergeable: 'MERGEABLE', checks: 'SUCCESS', threadStats: { open: 0, replied: 0, resolved: 2, outdated: 0 }, approvedByMe: false, ...extra });
+
+test('approvable needs the reviewed commit, green CI, no conflicts and your comments resolved', () => {
+  assert.equal(approvable(ready(), 'sha7'), null);
+  assert.equal(approvable(ready({ checks: null }), 'sha7'), null, 'a repository without CI');
+  assert.equal(approvable(ready({ head: 'sha8' }), 'sha7').gone, true);
+  assert.equal(approvable(ready({ approvedByMe: true }), 'sha7').gone, true);
+  assert.match(approvable(ready({ checks: 'PENDING' }), 'sha7').why, /still running/);
+  assert.match(approvable(ready({ checks: 'FAILURE' }), 'sha7').why, /failing/);
+  assert.match(approvable(ready({ mergeable: 'CONFLICTING' }), 'sha7').why, /conflicts/);
+  assert.match(approvable(ready({ mergeable: 'UNKNOWN' }), 'sha7').why, /not worked out/);
+  assert.match(approvable(ready({ threadStats: { open: 1, replied: 1 } }), 'sha7').why, /2 of your comments/);
+  assert.match(approvable(ready({ isDraft: true }), 'sha7').why, /draft/);
+  assert.equal(approvable(ready({ role: 'author' }), 'sha7').gone, true);
+});
+
+function approver(state, findings, settings = {}) {
+  const approved = [];
+  const loop = new ReviewLoop(file(), {
+    running: () => ({ keys: new Set(), mine: 0 }),
+    lookup: () => state.pr,
+    findings: async () => findings,
+    approve: async (item, body) => approved.push({ key: item.key, body }),
+  });
+  loop.configure({ enabled: true, ...settings });
+  loop.nextAt = null; // no pass in these tests
+  return { loop, approved };
+}
+
+test('a review that found nothing approves once CI turns green', async () => {
+  const state = { pr: ready({ checks: 'PENDING' }) };
+  const { loop, approved } = approver(state, { oid: 'sha7', inline: 0, outside: false });
+  await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
+  assert.equal(approved.length, 0);
+  assert.equal(loop.clean['acme/web#7'], 'sha7');
+  assert.match(loop.log[0].text, /found nothing.*CI is still running/);
+  state.pr = ready();
+  await loop.tick();
+  assert.deepEqual(approved.map((item) => item.key), ['acme/web#7']);
+  assert.match(approved[0].body, /Approved automatically by the review loop/);
+  assert.equal(loop.log[0].type, 'approve');
+  assert.equal(loop.clean['acme/web#7'], undefined);
+  await loop.tick();
+  assert.equal(approved.length, 1, 'approved once');
+});
+
+test('no approval when the review found something, on a dry run, when switched off, or after new commits', async () => {
+  for (const [findings, settings] of [[{ oid: 'sha7', inline: 2, outside: false }, {}], [{ oid: 'sha7', inline: 0, outside: true }, {}], [{ oid: 'sha7', inline: 0, outside: false }, { autoApprove: false }], [{ oid: 'sha7', inline: 0, outside: false }, { dryRun: true }]]) {
+    const { loop, approved } = approver({ pr: ready() }, findings, settings);
+    await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
+    await loop.tick();
+    assert.equal(approved.length, 0, JSON.stringify({ findings, settings }));
+  }
+  const state = { pr: ready({ checks: 'PENDING' }) };
+  const { loop, approved } = approver(state, { oid: 'sha7', inline: 0, outside: false });
+  await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
+  state.pr = ready({ head: 'sha8' });
+  await loop.tick();
+  assert.equal(approved.length, 0);
+  assert.equal(loop.clean['acme/web#7'], undefined);
+  const dry = approver({ pr: ready() }, { oid: 'sha7', inline: 0, outside: false });
+  await dry.loop.reviewed({ key: 'acme/web#7', status: 'posted', dryRun: true });
+  assert.equal(dry.approved.length, 0, 'a dry-run review never counts');
+});
+
+test('a failed approval is logged and not retried on the same commit', async () => {
+  const loop = new ReviewLoop(file(), {
+    running: () => ({ keys: new Set(), mine: 0 }),
+    lookup: () => ready(),
+    findings: async () => ({ oid: 'sha7', inline: 0, outside: false }),
+    approve: async () => {
+      throw new Error('Can not approve your own pull request');
+    },
+  });
+  loop.configure({ enabled: true });
+  loop.nextAt = null;
+  await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
+  assert.match(loop.log[0].text, /could not approve: Can not approve/);
+  assert.equal(loop.clean['acme/web#7'], undefined);
 });

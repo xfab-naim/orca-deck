@@ -16,7 +16,7 @@ The task workflow already does much of what the two articles describe:
 - Build, self-test and manual test, with a way back to the builder.
 - A separate reviewer agent hunts bugs, a fixer fixes them, at most 3 rounds.
 - After "Ready for review" the run waits for the merge, checks GitHub every 3 minutes and fixes conflicts, failing checks and review comments, at most 5 rounds.
-- A person approves and merges every pull request. Agents never approve.
+- A person merges every pull request. The task workflow never approves its own pull requests. The review loop approves other people's pull requests once a review found nothing and CI, conflicts and your comments are clear (your choice, switchable).
 
 ## Gaps
 
@@ -68,7 +68,7 @@ Makes the review and merge loops settle sooner, and saves the most money.
 
 ## Left out on purpose
 
-- Merging with no person at all, even for low risk. The review article says the circuit breakers for that do not exist yet, and agents never approve here.
+- Merging with no person at all, even for low risk. The review article says the circuit breakers for that do not exist yet. An agent never approves a pull request a workflow wrote.
 - Deploy and production monitoring stages. Orca Deck stops at the merge.
 - Separate intent and spec files. For one-person tasks `plan.md` covers both.
 
