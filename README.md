@@ -276,18 +276,20 @@ Diagrams are drawn with [Mermaid](https://mermaid.js.org), which the page loads 
 
 **New task** runs one task through eight fixed steps in the Orca project you pick. Each step is a Claude Code session in Orca; the dashboard starts them, reads their results and passes work between them.
 
-1. **Understand.** An agent reads the code and asks questions. They pop up on this page; answer and it asks again or writes a spec.
+1. **Understand.** An agent reads the code and asks questions. They pop up on this page; answer and it asks again or writes a spec, with a plan: the files that change, the order of work, the risks and how the work will be proven. With "Show me the plan before anything is built" on, the run waits for **Approve plan and build**, or **Ask for changes** in plain words.
 2. **Set up.** A new Orca worktree and branch from the latest `origin/main`, and a new Claude session in it.
-3. **Build.** That session implements the spec.
+3. **Build.** That session implements the spec, following the plan. For a bug it first commits a test that fails; the dashboard compares later commits with that one and sends the work back if the test's lines were edited or removed instead of the code being fixed.
 4. **Self-test.** It runs the app (beta build, dev profile) and tests end to end through the UI, as a user would: it starts from the app's first screen and navigates through menus and buttons to the feature, in a new Brave window started in debug mode if it needs a browser, and takes a screenshot of each screen the change touches.
 5. **Manual test.** You get a list of tests, written to be followed without guessing. Each test has **Steps to reproduce**, which bring you from nothing to the situation being tested, and **Steps to test**, which do the check; a test missing either goes back to the builder once to be written out. Steps are numbered, with the exact commands to paste (to make files, repositories or data) shown as blocks with a **Copy** button, buttons and menus in **bold** as they read on screen, what to type in `code`, then **Expected:** and, when useful, what it looks like when broken, and when a test can be skipped. Tick a test when it passes; it folds away. **It failed: tell the builder** opens the problem form with the test named. Tick every test to go on, or send a problem or a question back to the builder. **Skip manual testing** opens the pull request without the ticks; to skip it for a whole run, tick "Skip manual testing" when you start it, and the pull request opens right after the agent's own test.
 
    <img src="docs/screenshots/manual-tests.png" alt="Manual tests: each with Steps to reproduce and Steps to test, commands to paste in a block, buttons in bold, and Expected as the last step" width="720">
 
    The builder decides what it needs: an answer alone changes no code and is not tested again, and your ticks stay; a change to how the app behaves is tested again and comes with a new checklist.
-6. **Draft pull request.** With a description, screenshots and what a reviewer should verify. With "Ask me before the pull request is created" on (the default) it waits for your button.
-7. **Bug hunt.** A second agent reviews and tests the pull request. Its bug list goes privately to the builder, who fixes it and gets CI green, then the hunter looks again. Ends when the hunter finds nothing, or after 3 rounds.
+6. **Draft pull request.** With a description, screenshots, **Testing** (the real results of the agent's own test), **Risk**, **How to revert** and what a reviewer should verify. Each run gets a risk tier from its diff: high when it touches a sensitive path (CI workflows, authentication, billing, migrations, and the project's own list) or is very large, medium when it is large, low otherwise. The tier shows on the run and on the board; high risk should get two approvals. With "Ask me before the pull request is created" on (the default) it waits for your button.
+7. **Bug hunt.** A second agent reviews and tests the pull request, following the repository's `REVIEW.md` when it has one (see [docs/REVIEW.sample.md](docs/REVIEW.sample.md)). It runs two independent hunts as subagents and a third subagent that tries to prove each finding wrong, and tags what is left **important**, **nit** or **pre-existing**. Important findings and at most 5 nits go privately to a fixer, who fixes them and gets CI green, then the hunter looks again, from round 2 only at what changed since its last pass and without raising anything twice. Only nits left: the finisher fixes the small ones. Pre-existing bugs are listed in the pull request and not fixed there. After 3 rounds that still found important bugs, the run stops with **Reconsider the approach**: review once more, or finish as it is.
 8. **Ready.** A last agent marks the pull request ready for review.
+
+After "Ready for review" the run waits for the merge (see Review & merge in the graph). When an agent pushes to the pull request after it was approved, the run says it **needs approval again**; nothing merges by itself.
 
 Each run is drawn like a CI pipeline: a node per step with its state and time, and the bug-hunt loop boxed with its round count. Under it, the step running now: the agent's session title, its workspace and branch, what it is doing, when it last did something, and what it has used.
 
@@ -343,7 +345,8 @@ one project. Every field is optional; one left empty means the agents work it ou
 | What the bug hunter looks at | Extra things every review of this project checks |
 | Branch prefix | Put in front of every branch a run makes, like `dana/` |
 | Jira project keys | A ticket whose key starts with one of these starts in this project |
-| Ask before the pull request, skip manual testing | Ticked or not in the New task form when this project is chosen |
+| Sensitive paths | A change that touches one of these is high risk. One per line: `src/auth/` for a folder, `**/*.sql` for a pattern |
+| Ask before the pull request, skip manual testing, show me the plan | Ticked or not in the New task form when this project is chosen |
 
 The settings are read at every step, so a change applies to running workflows from their next step. They are kept in
 `projects.json` in the data folder. A project with no settings gets general rules: start the app with a development
