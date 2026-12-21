@@ -804,9 +804,14 @@ form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
 .pl-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-size: 14px; }
 .pl-stats { margin-left: auto; font: 12px var(--mono); }
 .pl-grid { display: grid; gap: 14px; margin-top: 10px; }
-@media (min-width: 1100px) { .pl-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; } }
-.pl-spec-box { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
-.wf-box .pl-spec-box > summary { margin: 0; padding: 8px 12px; font: 600 11px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+@media (min-width: 1100px) {
+  .pl-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .pl-spec-col { position: relative; min-height: 420px; }
+  .pl-spec-col .pl-spec-box { position: absolute; inset: 0; }
+  .pl-spec-col .pl-spec { flex: 1; min-height: 0; max-height: none; }
+}
+.pl-spec-box { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.pl-spec-box h4 { margin: 0; padding: 8px 14px 0; color: var(--dim); font: 600 11px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .06em; }
 .pl-spec { max-height: 560px; overflow: auto; padding: 0 14px 12px; font-size: 13px; }
 .pl-spec h1 { font-size: 16px; margin: 6px 0 8px; }
 .pl-spec h2 { font-size: 14px; margin: 14px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }

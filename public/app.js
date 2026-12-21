@@ -1106,7 +1106,7 @@ function planBox(run) {
     <div class="pl-head"><b>Your turn: approve the plan</b>${run.kind ? ` <span class="tag${run.kind === 'bug' ? ' warn' : ''}">${esc(run.kind)}</span>` : ''}${stats ? `<span class="dim pl-stats">${stats}</span>` : ''}</div>
     <p class="dim">Nothing is built until you approve. Read the spec and the plan, then approve, or comment on any item and ask for changes.${run.kind === 'bug' ? ' It is a bug fix, so the builder starts with a test that fails, and may not change that test later.' : ''}</p>
     <div class="pl-grid">
-      <details class="pl-spec-box" open><summary>Spec</summary><div class="md pl-spec">${renderMarkdown(run.spec || '_No spec._')}</div></details>
+      <div class="pl-spec-col"><section class="pl-spec-box"><h4>Spec</h4><div class="md pl-spec">${renderMarkdown(run.spec || '_No spec._')}</div></section></div>
       <div class="pl-plan">${run.plan ? `${files}${list('Steps', 'Step', plan.steps)}${list('Risks', 'Risk', plan.risks, 'ul', 'pl-risks')}${list('How it will be proven', 'Proof', plan.proof, 'ul')}` : '<p class="dim">The agent wrote no plan; only the spec.</p>'}</div>
     </div>
     <form data-form="wf-plan" data-id="${id}"><textarea name="change" rows="3" aria-label="What to change in the plan" placeholder="What to change in the spec or plan, if anything. Comment on an item above to quote it here."></textarea>
