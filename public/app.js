@@ -809,6 +809,7 @@ const WF_DOING = {
   review: (run) => `Hunting for bugs, round ${run.round} of 3`,
   fix: (run) => `Fixing ${plural(run.bugs.at(-1)?.length || 0, 'bug')}, round ${run.round} of 3`,
   finish: () => 'Making the pull request ready for review',
+  prfix: (run) => `Fixing what the pull request needs, round ${run.merge?.fixes || 1}`,
 };
 
 // The graph: one node per step, in the order they run. Bug hunt and Fix bugs form the loop.
@@ -822,6 +823,7 @@ const WF_NODES = [
   ['Bug hunt', ['review'], 'reviewer'],
   ['Fix bugs', ['fix'], 'fixer'],
   ['Ready for review', ['finish'], 'finisher'],
+  ['Review & merge', ['merge', 'prfix'], 'prfixer'],
 ];
 const WF_ROUNDS = 3;
 const WF_ICON = { done: '✓', failed: '✕', skipped: '–', you: '!', running: '', pending: '' };
@@ -840,15 +842,15 @@ function wfSpent(run, stages) {
 function wfProgress(run) {
   const ended = ['cancelled', 'failed'].includes(run.stage);
   const stage = ended ? run.lastStage : run.stage;
-  const total = 8;
+  const total = WF_NODES.length - 1; // Bug hunt and Fix bugs count as one step
   const node = WF_NODES.findIndex(([, stages]) => stages.includes(stage));
   const step = stage === 'done' ? total : Math.min(Math.max(node, 0), 8) - (node >= 7 ? 1 : 0); // Bug hunt and Fix bugs share step 7
   // Inside the loop each round is a third of the step, and fixing is the second half of a round.
   const inLoop = ['review', 'fix'].includes(stage) ? (Math.max(run.round, 1) - 1 + (stage === 'fix' ? 0.5 : 0)) / WF_ROUNDS : 0;
   const percent = Math.round(((step + inLoop) / total) * 100);
-  const label = stage === 'done' ? 'All 8 steps done' : `Step ${step + 1} of ${total}: ${WF_NODES[Math.max(node, 0)][0]}${['review', 'fix'].includes(stage) ? `, round ${run.round} of ${WF_ROUNDS}` : ''}`;
-  const lost = !run.live && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup'].includes(run.stage);
-  const idle = !lost && run.live && run.live.state !== 'working' && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup'].includes(run.stage) && run.stuck;
+  const label = stage === 'done' ? `All ${total} steps done` : `Step ${step + 1} of ${total}: ${WF_NODES[Math.max(node, 0)][0]}${['review', 'fix'].includes(stage) ? `, round ${run.round} of ${WF_ROUNDS}` : ''}`;
+  const lost = !run.live && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup', 'merge'].includes(run.stage);
+  const idle = !lost && run.live && run.live.state !== 'working' && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup', 'merge'].includes(run.stage) && run.stuck;
   const state = run.stage === 'done' ? 'done' : run.stage === 'failed' ? 'failed' : run.stage === 'cancelled' ? 'stopped' : lost || idle ? 'failed' : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
   const word = idle ? 'Stopped: the agent is not working' : lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
   // The run's time is the agents' time: the hours it sits waiting for the user's manual test are shown apart.
@@ -876,7 +878,7 @@ function wfStepper(run) {
   const ran = (stages) => timeline.some((entry) => stages.includes(entry.stage));
 
   const node = ([label, stages, role], index) => {
-    const lost = !run.live && !['questions', 'manual', 'setup'].includes(run.stage);
+    const lost = !run.live && !['questions', 'manual', 'setup', 'merge'].includes(run.stage);
     let state = index < at ? 'done' : index > at ? 'pending' : !ended && !['questions', 'manual'].includes(run.stage) && (lost || (run.stuck && run.live?.state !== 'working')) ? 'failed' : ended ? (run.stage === 'failed' ? 'failed' : 'skipped') : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
     // Inside the loop, order does not tell what has run: Fix bugs comes after Bug hunt, yet may be skipped or already done.
     if (stages[0] === 'fix' && state !== 'running') state = run.round > 1 ? 'done' : at > index ? 'skipped' : 'pending';
@@ -885,7 +887,7 @@ function wfStepper(run) {
     const word = state === 'skipped' && ended ? WF_STATE_WORD.cancelled : WF_STATE_WORD[state];
     // Who does this step and where: the agent's session title and its workspace.
     const session = run.sessions?.[role];
-    const who = stages[0] === 'manual' ? 'You' : stages[0] === 'setup' ? 'Orca Deck' : session?.title || (role ? `${role === 'understand' ? 'first' : role} agent` : '');
+    const who = stages[0] === 'merge' && !session?.title ? 'Reviewers on GitHub' : stages[0] === 'manual' ? 'You' : stages[0] === 'setup' ? 'Orca Deck' : session?.title || (role ? `${role === 'understand' ? 'first' : role} agent` : '');
     const where = stages[0] === 'manual' ? 'by hand, in the app' : stages[0] === 'setup' ? run.worktree?.name || 'new worktree' : session?.workspace || (role === 'understand' ? '' : run.worktree?.name) || '';
     // A step past its time budget says so.
     const limit = run.budgets?.[stages.at(-1)] ?? run.budgets?.[stages[0]];
@@ -911,7 +913,7 @@ function wfStepper(run) {
     <div class="loop-back wide${run.problems ? ' done' : ''}"><span>problem or question, back to the builder</span></div>
   </div>`;
 
-  return `<div class="graph">${each(0, 2)}${link(1)}${back}${link(4)}${node(WF_NODES[5], 5)}${link(5)}${loop}${link(7)}${node(WF_NODES[8], 8)}</div>`;
+  return `<div class="graph">${each(0, 2)}${link(1)}${back}${link(4)}${node(WF_NODES[5], 5)}${link(5)}${loop}${link(7)}${node(WF_NODES[8], 8)}${link(8)}${node(WF_NODES[9], 9)}</div>`;
 }
 
 /**
@@ -1021,6 +1023,23 @@ function wfNow(run) {
       </details>
     </div>`;
   }
+  if (run.stage === 'merge') {
+    const m = run.merge || {};
+    const st = m.status;
+    const facts = st ? [st.approved ? 'approved' : 'not approved yet', st.checks === 'SUCCESS' ? 'checks pass' : st.checks === 'PENDING' ? 'checks running' : ['FAILURE', 'ERROR'].includes(st.checks) ? 'checks fail' : null, st.conflicts ? 'merge conflicts' : null, st.threads ? plural(st.threads, 'open review thread') : 'no open review threads'].filter(Boolean).join(' · ') : '';
+    const next = m.checkedAt ? Math.max(0, m.checkedAt + 3 * 60_000 - Date.now()) : 0;
+    const note = m.gaveUp ? `<p class="error">It still needs fixing after ${m.fixes} rounds, so it is left to you: ${esc((m.needs || []).join(' '))} Check now gives the agents another go.</p>`
+      : m.held ? `<p class="dim">Something needs fixing, but the agent waits: ${esc(m.held)}.</p>`
+      : m.error ? `<p class="error">${esc(m.error)}</p>`
+      : m.needs?.length ? `<p class="dim">Needs: ${esc(m.needs.join(' '))} ${m.tried ? 'The last fixing round could not fix it; it waits for a change, or press Check now.' : ''}</p>` : '';
+    return `<div class="wf-box">
+      <b>Ready for review. Waiting for the merge</b>
+      <p class="dim">Checked on GitHub every 3 minutes. Review comments, failing checks and conflicts are fixed by an agent, then it waits again. The task is done when the pull request is merged.</p>
+      ${facts ? `<p>${esc(facts)}</p>` : ''}${note}
+      <div class="foot"><span class="dim">${m.checkedAt ? `Last checked ${ago(m.checkedAt)} ago, next ${next ? `in ${dur(next)}` : 'now'}` : 'Not checked yet'}${m.fixes ? ` · ${plural(m.fixes, 'fixing round')} so far` : ''}</span>
+        ${run.pr?.url ? `<a class="btn" href="${esc(run.pr.url)}" target="_blank" rel="noopener">Open pull request ↗</a>` : ''}<button class="btn" data-wf="checkMerge" data-id="${id}">Check now</button></div>
+    </div>`;
+  }
   if (run.stage === 'done') return `<div class="wf-box"><span class="word good">${run.pr?.state === 'MERGED' ? 'Merged.' : 'Ready for review.'}</span> <a href="${esc(run.pr?.url)}" target="_blank" rel="noopener">${esc(run.pr?.url)}</a></div>`;
   if (run.stage === 'cancelled') return '<div class="wf-box dim">Cancelled.</div>';
   if (run.stage === 'failed') return `<div class="wf-box"><div class="error">${esc(run.error)}${run.parent && !run.worktree ? ` <button class="btn" data-wf="startPiece" data-id="${id}">Try again</button>` : ''}${run.worktree && run.lastStage ? ` <button class="btn" data-wf="retry" data-id="${id}" title="Go back to the ${esc(run.lastStage)} step: its instructions are sent again, or a new agent continues from what is in the worktree">Try again</button>` : ''}</div></div>`;
@@ -1065,19 +1084,21 @@ function pieceState(piece) {
   if (piece.stage === 'done') return ['ok', piece.pr?.state === 'CLOSED' ? 'closed, not merged' : 'ready for review'];
   if (piece.stage === 'cancelled') return ['wait', 'cancelled'];
   if (piece.stage === 'failed') return ['bad', 'failed'];
+  if (piece.stage === 'merge') return piece.merge?.gaveUp ? ['you', 'needs fixing by you'] : ['ok', 'ready for review, waiting for the merge'];
   if (piece.stage === 'waiting') return ['wait', (piece.after || []).length && !piece.force ? `waits for piece ${piece.after.map((other) => other.split('-p').at(-1)).join(' and ')} to be ready` : 'waits for room'];
   if (['questions', 'manual'].includes(piece.stage)) return ['you', piece.stage === 'manual' ? 'your manual test' : 'has questions'];
   const node = WF_NODES.find(([, stages]) => stages.includes(piece.stage));
   return ['run', `${(node?.[0] || piece.stage).toLowerCase()}${['review', 'fix'].includes(piece.stage) ? ` · round ${piece.round}` : ''}`];
 }
 
-/** The eight steps of a piece as small boxes: done, now, or not yet. */
+/** The steps of a piece as small boxes: done, now, or not yet. */
 function pieceSteps(piece) {
   const stage = ['cancelled', 'failed'].includes(piece.stage) ? piece.lastStage : piece.stage;
   const node = WF_NODES.findIndex(([, stages]) => stages.includes(stage));
-  const at = stage === 'done' ? 8 : node < 0 ? 0 : node - (node >= 7 ? 1 : 0);
+  const steps = WF_NODES.length - 1;
+  const at = stage === 'done' ? steps : node < 0 ? 0 : node - (node >= 7 ? 1 : 0);
   const now = ['questions', 'manual'].includes(piece.stage) ? 'y' : ['waiting', 'cancelled', 'failed'].includes(piece.stage) ? '' : 'n';
-  return `<span class="sp-steps" aria-hidden="true">${Array.from({ length: 8 }, (_, index) => `<i class="${index < at ? 'd' : index === at ? now : ''}"></i>`).join('')}</span>`;
+  return `<span class="sp-steps" aria-hidden="true">${Array.from({ length: steps }, (_, index) => `<i class="${index < at ? 'd' : index === at ? now : ''}"></i>`).join('')}</span>`;
 }
 
 /** A pull request's number from its link, for short labels. */
@@ -1281,11 +1302,11 @@ const TB_COLUMNS = [
   { key: 'plan', title: 'Planning', stages: ['understand', 'questions', 'split', 'setup', 'waiting'] },
   { key: 'build', title: 'In progress', stages: ['build'] },
   { key: 'test', title: 'Testing', stages: ['selftest', 'manual'] },
-  { key: 'review', title: 'In review', stages: ['pr', 'review', 'fix', 'finish'] },
+  { key: 'review', title: 'In review', stages: ['pr', 'review', 'fix', 'finish', 'merge', 'prfix'] },
   { key: 'done', title: 'Done', stages: ['done'] },
 ];
 const TB_DONE_SHOWN = 8;
-const TB_WORDS = { understand: 'Reading the code', questions: 'Questions for you', split: 'Split to approve', setup: 'Setting up', waiting: 'Waiting for earlier pieces', build: 'Building', selftest: 'Agent is testing', manual: 'Your turn to test', pr: 'Opening the pull request', review: 'Being reviewed', fix: 'Fixing review notes', finish: 'Finishing', done: 'Done' };
+const TB_WORDS = { understand: 'Reading the code', questions: 'Questions for you', split: 'Split to approve', setup: 'Setting up', waiting: 'Waiting for earlier pieces', build: 'Building', selftest: 'Agent is testing', manual: 'Your turn to test', pr: 'Opening the pull request', review: 'Being reviewed', fix: 'Fixing review notes', finish: 'Finishing', merge: 'Waiting for review and merge', prfix: 'Fixing what reviewers found', done: 'Done' };
 const TB_NEEDS_YOU = new Set(['questions', 'split', 'manual', 'failed']);
 
 /** The stage a run counts as on the board: for a failed run, the step it failed at. */
@@ -1306,7 +1327,7 @@ function parentStage(run, pieces) {
 function boardCard(run, pieces) {
   const stage = pieces.length ? parentStage(run, pieces) : boardStage(run);
   const failed = run.stage === 'failed' || pieces.some((piece) => piece.stage === 'failed');
-  const needsYou = TB_NEEDS_YOU.has(run.stage) || run.stuck || pieces.some((piece) => TB_NEEDS_YOU.has(piece.stage) || piece.stuck);
+  const needsYou = TB_NEEDS_YOU.has(run.stage) || run.stuck || run.merge?.gaveUp || pieces.some((piece) => TB_NEEDS_YOU.has(piece.stage) || piece.stuck);
   const done = pieces.filter((piece) => piece.stage === 'done').length;
   const words = failed ? `Failed while ${(TB_WORDS[stage] || stage).toLowerCase()}` : pieces.length ? `${done} of ${pieces.length} pieces done` : run.stuck ? 'Agent seems stuck' : TB_WORDS[stage] || stage;
   const pr = run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">#${esc(String(run.pr.url).split('/').pop())}${run.pr.state === 'MERGED' ? ' merged' : ''}</a>` : '';
@@ -2073,7 +2094,7 @@ document.addEventListener('click', (event) => {
   }
   if (button?.dataset.wf === 'skipManual' && !confirm('Skip manual testing and open the draft pull request now?')) return;
   if (button?.dataset.wf) {
-    const done = { retry: 'Trying that step again', skipManual: 'Manual testing skipped. The builder is opening the pull request', resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room', rewriteTests: 'The builder is rewriting the tests step by step' }[button.dataset.wf];
+    const done = { retry: 'Trying that step again', skipManual: 'Manual testing skipped. The builder is opening the pull request', resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room', rewriteTests: 'The builder is rewriting the tests step by step', checkMerge: 'Checking it now' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
   if (button?.dataset.loop === 'settings') return openLoop();
@@ -2384,7 +2405,7 @@ function pageRunner() {
   return { agent, model: saved.models?.[agent] || '' };
 }
 
-const DONE_WORDS = { 'workflow.start': 'Started', 'workflow.startFromTicket': 'Started', 'pr.review': 'Review started', 'pr.fix': 'Fix started', 'workflow.cancel': 'Cancelled', 'workflow.askStatus': 'Asked', 'workflow.nudge': 'Nudged', 'workflow.retry': 'Retrying', 'workflow.createPr': 'Opening the PR', 'workflow.skipManual': 'Skipped', 'pr.discard': 'Discarded', 'reviewLoop.runNow': 'Pass started', 'agent.focus': 'Shown in Orca', 'ui.showRun': 'Shown', 'reviewLoop.save': 'Saved', 'reviewLoop.drop': 'Taken out', 'project.save': 'Saved', 'workflow.answer': 'Answers sent', 'workflow.check': 'Ticked', 'workflow.reportProblem': 'Sent to the builder', 'workflow.moreTime': 'More time given', 'workflow.resend': 'Sent again', 'workflow.restart': 'Restarted', 'workflow.keepWhole': 'Building it whole', 'workflow.startPiece': 'Starting', 'workflow.remove': 'Removed', 'pr.restore': 'Restored', 'workflow.message': 'Sent', 'agent.message': 'Sent', 'pr.explain': 'Explainer started' };
+const DONE_WORDS = { 'workflow.start': 'Started', 'workflow.startFromTicket': 'Started', 'pr.review': 'Review started', 'pr.fix': 'Fix started', 'workflow.cancel': 'Cancelled', 'workflow.askStatus': 'Asked', 'workflow.nudge': 'Nudged', 'workflow.retry': 'Retrying', 'workflow.createPr': 'Opening the PR', 'workflow.skipManual': 'Skipped', 'pr.discard': 'Discarded', 'reviewLoop.runNow': 'Pass started', 'agent.focus': 'Shown in Orca', 'ui.showRun': 'Shown', 'reviewLoop.save': 'Saved', 'reviewLoop.drop': 'Taken out', 'project.save': 'Saved', 'workflow.answer': 'Answers sent', 'workflow.check': 'Ticked', 'workflow.reportProblem': 'Sent to the builder', 'workflow.moreTime': 'More time given', 'workflow.resend': 'Sent again', 'workflow.restart': 'Restarted', 'workflow.keepWhole': 'Building it whole', 'workflow.startPiece': 'Starting', 'workflow.remove': 'Removed', 'pr.restore': 'Restored', 'workflow.message': 'Sent', 'agent.message': 'Sent', 'pr.explain': 'Explainer started', 'workflow.checkMerge': 'Checking it' };
 
 function suggestionHtml(item, turn, index) {
   const start = item.type === 'workflow.start';

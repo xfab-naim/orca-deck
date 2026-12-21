@@ -30,7 +30,7 @@ const ORCA_POLL_MS = Number(process.env.ORCA_POLL_MS || 3000);
 const maxAgents = () => Number(config().maxAgents || process.env.MAX_AGENTS || 6);
 const maxMemoryPercent = () => Number(config().maxMemory || process.env.MAX_MEMORY_PERCENT || 75);
 
-const AGENT_AT_WORK = ['setup', 'understand', 'build', 'selftest', 'pr', 'review', 'fix', 'finish'];
+const AGENT_AT_WORK = ['setup', 'understand', 'build', 'selftest', 'pr', 'review', 'fix', 'finish', 'prfix'];
 
 /** Refuses to put one more agent to work when the limit is reached. */
 function needSlot() {
@@ -266,6 +266,11 @@ const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca,
     }
   },
   subtask: createSubtask,
+  // A review or fix started from the dashboard on the same pull request goes first.
+  prBusy(url) {
+    const pr = slices.github.prs.find((item) => item.url === url);
+    return pr && reviews.some((review) => review.key === pr.key && review.status === 'running') ? 'an agent started from the dashboard is working on this pull request' : null;
+  },
 });
 
 // ---- actions ---------------------------------------------------------------
@@ -348,6 +353,7 @@ const actions = {
   'workflow.rewriteTests': (body) => (needSlot(), workflows.rewriteTests(body)),
   'workflow.nudge': (body) => workflows.nudge(body),
   'workflow.message': (body) => workflows.message(body),
+  'workflow.checkMerge': (body) => workflows.checkMerge(body),
   /** Types a message into an agent's terminal and presses Enter. A workflow step's agent goes through its run, so the run keeps track. */
   async 'agent.message'({ id, text }) {
     const agent = need(slices.orca.agents.find((item) => item.id === id), 'Unknown agent');
@@ -513,7 +519,8 @@ const reviewLoop = new ReviewLoop(join(HOME, 'review-loop.json'), {
     return { keys: new Set(busy.map((review) => review.key)), mine: busy.length };
   },
   start: ({ kind, manual, ...choice }) => (kind === 'fix' ? startFix({ ...choice, loop: !manual }) : kind === 'explain' ? startExplain({ ...choice, loop: !manual }) : startReview({ ...choice, loop: !manual })),
-  activeOn: activeSessionOn,
+  // A pull request a task workflow is seeing through to its merge is fixed by that workflow, not the loop.
+  activeOn: (pr) => (workflows.list().some((run) => ['merge', 'prfix'].includes(run.stage) && run.pr?.url === pr.url) ? 'a task workflow is seeing it through to its merge' : activeSessionOn(pr)),
   lookup: (key) => findPr(key) || null,
   discarded: () => discarded,
 });
