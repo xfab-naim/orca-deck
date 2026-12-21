@@ -1083,6 +1083,50 @@ function riskTag(run) {
   return `<span class="tag risk-${esc(run.risk.tier)}" title="${esc(`${run.risk.reasons.join('; ')}${run.risk.tier === 'high' ? '. High risk: two approvals before merging.' : ''}`)}">${esc(words)}</span>`;
 }
 
+/** The plan to approve, laid out like a change to review: the spec, the files, the steps, the risks and the proof. */
+function planBox(run) {
+  const id = esc(run.id);
+  const plan = run.plan || {};
+  const count = (list, word) => (list?.length ? `${list.length} ${word}${list.length === 1 ? '' : 's'}` : '');
+  const stats = [count(plan.files, 'file'), count(plan.steps, 'step'), count(plan.risks, 'risk')].filter(Boolean).join(' · ');
+  // Each item can be quoted into the feedback with one click.
+  const quote = (section, index, text) => `<button type="button" class="pl-quote" data-pl-quote="${esc(`${section} ${index + 1}`)}" data-pl-text="${esc(text.slice(0, 80))}" data-id="${id}" title="Comment on this">Comment</button>`;
+  const files = plan.files?.length
+    ? `<section class="pl-part"><h4>Files <span class="dim">${plan.files.length}</span></h4><table class="pl-files">${plan.files
+        .map((item, index) => {
+          const at = item.indexOf(': ');
+          const [path, what] = at > 0 && !/\s/.test(item.slice(0, at)) ? [item.slice(0, at), item.slice(at + 2)] : [item, ''];
+          return `<tr><td><code>${esc(path)}</code></td><td>${richText(what)}</td><td>${quote('File', index, path)}</td></tr>`;
+        })
+        .join('')}</table></section>`
+    : '';
+  const list = (title, section, items, tag = 'ol', cls = '') =>
+    items?.length ? `<section class="pl-part ${cls}"><h4>${title} <span class="dim">${items.length}</span></h4><${tag} class="pl-items">${items.map((item, index) => `<li><span>${richText(item)}</span>${quote(section, index, item)}</li>`).join('')}</${tag}></section>` : '';
+  return `<div class="wf-box pl-box">
+    <div class="pl-head"><b>Your turn: approve the plan</b>${run.kind ? ` <span class="tag${run.kind === 'bug' ? ' warn' : ''}">${esc(run.kind)}</span>` : ''}${stats ? `<span class="dim pl-stats">${stats}</span>` : ''}</div>
+    <p class="dim">Nothing is built until you approve. Read the spec and the plan, then approve, or comment on any item and ask for changes.${run.kind === 'bug' ? ' It is a bug fix, so the builder starts with a test that fails, and may not change that test later.' : ''}</p>
+    <div class="pl-grid">
+      <details class="pl-spec-box" open><summary>Spec</summary><div class="md pl-spec">${renderMarkdown(run.spec || '_No spec._')}</div></details>
+      <div class="pl-plan">${run.plan ? `${files}${list('Steps', 'Step', plan.steps)}${list('Risks', 'Risk', plan.risks, 'ul', 'pl-risks')}${list('How it will be proven', 'Proof', plan.proof, 'ul')}` : '<p class="dim">The agent wrote no plan; only the spec.</p>'}</div>
+    </div>
+    <form data-form="wf-plan" data-id="${id}"><textarea name="change" rows="3" aria-label="What to change in the plan" placeholder="What to change in the spec or plan, if anything. Comment on an item above to quote it here."></textarea>
+      <div class="foot"><button type="submit" class="btn">Ask for changes</button><button type="button" class="btn primary" data-wf="planApprove" data-id="${id}">Approve plan and build</button></div></form>
+  </div>`;
+}
+
+// Comment on a plan item: quote it into the feedback box.
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-pl-quote]');
+  if (!button) return;
+  const box = document.querySelector(`form[data-form="wf-plan"][data-id="${CSS.escape(button.dataset.id)}"] textarea`);
+  if (!box) return;
+  const line = `${button.dataset.plQuote} (${button.dataset.plText}): `;
+  box.value = `${box.value.trimEnd()}${box.value.trim() ? '\n' : ''}${line}`;
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
 /** What the run needs right now: an agent's progress, or something for the user to do. */
 function wfNow(run) {
   const id = esc(run.id);
@@ -1093,18 +1137,7 @@ function wfNow(run) {
       <div class="foot"><span class="dim">It builds nothing until you answer.</span><button class="btn primary" data-wf="questions" data-id="${id}">Answer questions</button></div>
     </div>`;
   }
-  if (run.stage === 'plan') {
-    const plan = run.plan || {};
-    const part = (title, list) => (list?.length ? `<div class="mt-part">${title}</div><ul class="pl-list">${list.map((item) => `<li>${richText(item)}</li>`).join('')}</ul>` : '');
-    return `<div class="wf-box">
-      <b>Your turn: approve the plan</b>${run.kind ? ` <span class="tag${run.kind === 'bug' ? ' warn' : ''}">${esc(run.kind)}</span>` : ''}
-      <p class="dim">Nothing is built until you approve.${run.kind === 'bug' ? ' It is a bug fix, so the builder starts with a test that fails, and may not change that test later.' : ''}</p>
-      <details class="mt-summary" data-keep="spec:${id}"${S.open.has(`spec:${run.id}`) ? ' open' : ''}><summary>The spec</summary><p class="pl-spec">${esc(run.spec || '')}</p></details>
-      ${run.plan ? `${part('Files', plan.files)}${part('Steps', plan.steps)}${part('Risks', plan.risks)}${part('How it will be proven', plan.proof)}` : '<p class="dim">The agent wrote no plan; only the spec above.</p>'}
-      <form data-form="wf-plan" data-id="${id}"><textarea name="change" rows="2" aria-label="What to change in the plan" placeholder="What to change in the spec or plan, if anything"></textarea>
-        <div class="foot"><button type="submit" class="btn">Ask for changes</button><button type="button" class="btn primary" data-wf="planApprove" data-id="${id}">Approve plan and build</button></div></form>
-    </div>`;
-  }
+  if (run.stage === 'plan') return planBox(run);
   if (run.stage === 'reconsider') {
     return `<div class="wf-box">
       <b>Reconsider the approach</b>
@@ -2020,7 +2053,13 @@ function mdList(items) {
   }
   const draw = (list) => {
     const name = list[0].ordered ? 'ol' : 'ul';
-    return `<${name}>${list.map((item) => `<li>${mdInline(item.text)}${item.kids ? draw(item.kids) : ''}</li>`).join('')}</${name}>`;
+    return `<${name}>${list
+      .map((item) => {
+        const task = /^\[( |x|X)\]\s+(.*)$/.exec(item.text);
+        const body = task ? `<span class="md-task${task[1] === ' ' ? '' : ' done'}" aria-hidden="true"></span>${mdInline(task[2])}` : mdInline(item.text);
+        return `<li${task ? ' class="md-task-item"' : ''}>${body}${item.kids ? draw(item.kids) : ''}</li>`;
+      })
+      .join('')}</${name}>`;
   };
   return draw(top);
 }
