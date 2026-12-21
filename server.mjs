@@ -13,6 +13,7 @@ import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, sna
 import { GH, approve, latestReviewFindings, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
+import { Records } from './lib/record.mjs';
 import { DEFAULTS as LOOP_DEFAULTS, ReviewLoop } from './lib/review-loop.mjs';
 import { explainPrompt, explainerPath, postExplainer, readExplainer, stampHead } from './lib/explain.mjs';
 import { agentStats } from './lib/stats.mjs';
@@ -257,8 +258,11 @@ function refresh(name) {
 }
 
 const projects = new Projects(join(HOME, 'projects.json'));
+// Every run's step files and agent transcripts, kept after the run is removed (lib/record.mjs).
+const records = new Records(join(HOME, 'runs'));
 const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca, () => refresh('orca'), {
   projects,
+  record: records,
   // A piece of a split task starts only when the limits leave room for one more agent.
   room() {
     try {
@@ -378,6 +382,13 @@ const actions = {
   'workflow.startPiece': (body) => workflows.startPiece(body),
   'workflow.cancel': (body) => workflows.cancel(body),
   'workflow.remove': (body) => workflows.remove(body),
+  // The record of a run: its step files, also for runs removed from the list.
+  'record.list': () => records.list(),
+  'record.files': ({ id }) => records.files(id),
+  'record.read': ({ id, path }) => {
+    const { file, ...found } = records.read(id, path);
+    return found;
+  },
   async 'pr.discard'({ key }) {
     discarded.add(need(findPr(key), 'Unknown pull request').key);
     return saveDiscarded();

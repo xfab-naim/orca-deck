@@ -894,6 +894,90 @@ function openTicketWorkflow(ticket) {
   applyProjectDefaults(dialog.querySelector('form'));
 }
 
+
+// ---- run records ---------------------------------------------------------------
+// Each run keeps a folder of files on disk: a markdown file per step, the bug hunt rounds, and each
+// agent's transcript. Shown here like a drawer: files on the left by group, the chosen one on the right.
+
+const REC_GROUPS = [
+  ['Run', (path) => !path.startsWith('round-') && !path.startsWith('sessions/')],
+  ['Bug hunt', (path) => path.startsWith('round-')],
+  ['Agents', (path) => path.startsWith('sessions/')],
+];
+
+/** A file's name in the list: "03 Build", "Round 2 · review", "Builder · transcript". */
+function recLabel(path) {
+  if (path === 'README.md') return 'Summary';
+  if (path === 'run.json') return 'run.json (raw)';
+  if (path === 'history.md') return 'History';
+  if (path === 'round-reconsider.md') return 'Reconsider';
+  let match;
+  if ((match = path.match(/^(\d+)-(.+)\.md$/))) return `${match[1]} ${match[2].replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase()).replace('Selftest', 'Self-test').replace('Pr', 'Pull request')}`;
+  if ((match = path.match(/^round-(\d+)\/(\w+)\.md$/))) return `Round ${match[1]} · ${match[2] === 'review' ? 'findings' : 'fixes'}`;
+  if ((match = path.match(/^sessions\/([\w]+?)(?:-(\d+))?\.(md|jsonl)$/))) {
+    const who = { understand: 'First agent', builder: 'Builder', reviewer: 'Bug hunter', fixer: 'Fixer', finisher: 'Finisher', prfixer: 'PR fixer' }[match[1]] || match[1];
+    return `${who}${match[2] ? ` ${match[2]}` : ''} · ${match[3] === 'md' ? 'summary' : 'transcript'}`;
+  }
+  return path;
+}
+
+/** The result on a file's first line as a coloured word. */
+function recChip(first) {
+  const word = String(first || '').replace(/^(STATUS|VERDICT|RESULT):\s*/, '');
+  if (!word || word === first) return '';
+  const tone = /^(PASS|DONE|MERGED|UNDERSTOOD|BUILT|TESTED|PASSED|OPENED|FIXED|READY|APPROVED|DECIDED)$/.test(word) ? 'good' : /CHANGES|FAILED|CLOSED|CANCELLED/.test(word) ? 'bad' : /WAITING/.test(word) ? 'warn' : /IN PROGRESS|RUNNING/.test(word) ? 'info' : '';
+  return `<span class="tag ${tone}">${esc(word.toLowerCase())}</span>`;
+}
+
+async function openRecord(id, path = 'README.md') {
+  const [files, file] = await Promise.all([act('record.files', { id }), act('record.read', { id, path })]);
+  if (!files || !file) return;
+  const run = S.workflows.find((item) => item.id === id);
+  const title = run?.title || recTitles.get(id) || id;
+  const groups = REC_GROUPS.map(([name, test]) => [name, files.filter((item) => test(item.path))]).filter(([, items]) => items.length);
+  const body = path.endsWith('.json') ? `<pre class="rec-raw"><code>${esc(file.text)}</code></pre>` : renderMarkdown(path.endsWith('.md') ? file.text.replace(/^(STATUS|VERDICT|RESULT):.*\n+/, '') : file.text);
+  dialog.className = 'wide record';
+  dialog.innerHTML = `<div class="rec" data-rec="${esc(id)}">
+    <h2>${esc(title)} <span class="dim">record</span></h2>
+    <div class="rec-body">
+      <nav class="rec-nav">${groups.map(([name, items]) => `<div class="rec-group">${esc(name)}</div>${items.map((item) => `<button type="button" class="rec-file${item.path === path ? ' on' : ''}" data-rec-file="${esc(item.path)}"><span>${esc(recLabel(item.path))}</span>${recChip(item.first)}</button>`).join('')}`).join('')}</nav>
+      <article class="md rec-view">${path.endsWith('.jsonl') ? `<p class="dim">The agent's transcript, without tool output (${file.size < 2 ** 20 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : bytes(file.size)} on disk).</p>` : ''}${body}</article>
+    </div>
+    <div class="foot"><span class="dim">Kept in the data folder under runs/${esc(id)}/</span><button type="button" class="btn" data-records>All records</button><button type="button" class="btn" data-close>Close</button></div>
+  </div>`;
+  if (!dialog.open) dialog.showModal();
+  dialog.querySelector('.rec-view').scrollTop = 0;
+}
+
+const recTitles = new Map();
+async function openRecords() {
+  const list = await act('record.list', {});
+  if (!list) return;
+  for (const item of list) recTitles.set(item.id, item.title);
+  const listed = new Set(S.workflows.map((run) => run.id));
+  const word = (item) => (item.merged ? ['good', 'merged'] : { done: ['good', 'done'], cancelled: ['', 'cancelled'], failed: ['bad', 'failed'] }[item.stage] || ['info', 'running']);
+  dialog.className = 'wide';
+  dialog.innerHTML = `<div class="recs">
+    <h2>Records</h2>
+    <p class="dim">Every run keeps a record: a file per step, the bug hunt rounds and each agent's transcript. Removing a run from the list keeps its record.</p>
+    <ul class="recs-list">${list.map((item) => `<li><button type="button" class="recs-row" data-record="${esc(item.id)}">
+      <span class="recs-title">${esc(item.title || item.id)}${item.parent ? ' <span class="dim">(piece)</span>' : ''}</span>
+      <span class="tag ${word(item)[0]}">${word(item)[1]}</span>${item.project ? `<span class="tag">${esc(item.project)}</span>` : ''}${listed.has(item.id) ? '' : '<span class="tag" title="Removed from the list; the record is kept">removed</span>'}
+      <span class="dim">${esc(when(item.createdAt))}</span></button></li>`).join('') || '<li class="dim">No records yet.</li>'}</ul>
+    <div class="foot"><button type="button" class="btn" data-close>Close</button></div>
+  </div>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-record], [data-records], [data-rec-file]');
+  if (!button) return;
+  event.stopPropagation();
+  if (button.dataset.record) return openRecord(button.dataset.record);
+  if (button.dataset.recFile) return openRecord(button.closest('[data-rec]').dataset.rec, button.dataset.recFile);
+  return openRecords();
+}, true);
+
 // ---- task workflow ----------------------------------------------------------
 
 const WF_DOING = {
@@ -1323,6 +1407,7 @@ function wfParentCard(run) {
       ${run.home ? `<span class="tag" title="The whole task's worktree in Orca, on branch ${esc(run.home.branch || '')}. Each piece's worktree sits under it there; open it in Orca to give instructions about the whole task.">${esc(run.home.name)}</span>` : ''}
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
       <span class="spacer"></span>
+      <button class="btn quiet" data-record="${id}" title="The run's record: a file per step and each agent's transcript">Record</button>
       <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}" title="${ended ? 'Removes this card; the pieces stay' : 'Cancels every piece that is not finished'}">${ended ? 'Remove' : 'Cancel all'}</button>
     </div>
     <div class="progress ${run.stage === 'done' ? 'done' : run.stage === 'cancelled' ? 'stopped' : 'running'}">
@@ -1355,7 +1440,8 @@ function wfCard(run) {
       ${run.worktree ? `<span class="tag">${esc(run.worktree.branch)}</span>` : ''}
       ${run.options?.agent ? `<span class="tag" title="The agent and model every step of this run uses">${esc(harnessList().find((item) => item.id === run.options.agent)?.name || run.options.agent)}${run.options.model ? ` · ${esc(modelName(run.options.model))}` : ''}</span>` : ''}
       <span class="spacer"></span>
-      <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}">${ended ? 'Remove' : 'Cancel'}</button>
+      <button class="btn quiet" data-record="${id}" title="The run's record: a file per step, the reviews and each agent's transcript. Kept after the run is removed.">Record</button>
+      <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}"${ended ? ' title="Removes this card. Its record stays under Records."' : ''}>${ended ? 'Remove' : 'Cancel'}</button>
     </div>
     ${waiting ? `<div class="progress you"><div class="progress-text"><b>0%</b><span>Not started</span><span class="dim">${esc(pieceState(run)[1])}</span></div><div class="bar"><i style="width:0%"></i></div></div>` : wfProgress(view)}
     ${min ? '' : wfCardBody(run, id, view)}`;
@@ -1994,7 +2080,7 @@ function openExplainPost(key) {
 
 /**
  * A small Markdown renderer: headings, lists (one level of nesting), paragraphs, links (http and
- * https only), bold, italic, inline code, fenced code and pipe tables. All text goes through esc(),
+ * https only), bold, italic, inline code, fenced code, quotes and pipe tables. All text goes through esc(),
  * so no HTML from the file reaches the page. HTML comments, such as the head marker, are dropped.
  */
 function renderMarkdown(markdown) {
@@ -2036,7 +2122,12 @@ function renderMarkdown(markdown) {
       const head = cells(line);
       const rows = [];
       for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i += 1) rows.push(cells(lines[i]));
-      html += `<div class="md-table"><table><thead><tr>${head.map((cell) => `<th>${mdInline(cell)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${mdInline(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+      html += `<div class="md-table"><table>${head.some(Boolean) ? `<thead><tr>${head.map((cell) => `<th>${mdInline(cell)}</th>`).join('')}</tr></thead>` : ''}<tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${mdInline(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    } else if (/^\s*>/.test(line)) {
+      flush();
+      const quote = [];
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i += 1) quote.push(lines[i].replace(/^\s*>\s?/, ''));
+      html += `<blockquote>${renderMarkdown(quote.join('\n'))}</blockquote>`;
     } else if (!line.trim()) {
       flush();
       i += 1;
