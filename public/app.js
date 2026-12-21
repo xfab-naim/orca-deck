@@ -659,6 +659,92 @@ function runnerOf(form) {
   return { agent, model };
 }
 
+// ---- the prompt translator ---------------------------------------------------
+// Turns the rough task description in the New task form into a clear brief, read against the
+// project's CLAUDE.md / AGENTS.md. The user edits the brief or asks for changes, then uses it.
+
+const tr = { open: false, busy: false, error: '', draft: '', changes: [], questions: [], original: null, asked: '' };
+
+function renderTr() {
+  const box = $('#wfTr');
+  if (!box) return;
+  box.hidden = !tr.open;
+  $('[data-tr="undo"]').hidden = tr.original === null || tr.open;
+  $('[data-tr="go"]').disabled = tr.busy;
+  if (!tr.open) return (box.innerHTML = '');
+  const list = (title, items, note = '') => (items.length ? `<div class="tr-list"><b>${title}</b>${note ? ` <span class="dim">${note}</span>` : ''}<ul>${items.map((item) => `<li>${esc(item)}</li>`).join('')}</ul></div>` : '');
+  const busyLine = `<p class="tr-busy"><i class="spin"></i> ${tr.draft ? `Changing the prompt: ${esc(tr.asked)}` : 'Reading CLAUDE.md / AGENTS.md and the code, then writing the prompt'}. This takes up to a minute.</p>`;
+  box.innerHTML = `<div class="tr-head"><b>Suggested prompt</b><span class="dim">Edit it here, or ask for changes below.</span></div>
+    ${tr.error ? `<p class="ask-err">${esc(tr.error)}</p>` : ''}
+    ${tr.draft ? `<textarea id="wfTrDraft" rows="14" spellcheck="true"${tr.busy ? ' readonly' : ''}>${esc(tr.draft)}</textarea>` : ''}
+    ${tr.busy ? busyLine : ''}
+    ${tr.draft && !tr.busy ? list('Added or assumed', tr.changes) + list('Open questions', tr.questions, 'Answer them in the prompt, or leave them for the agent to ask.') : ''}
+    ${tr.draft ? `<div class="tr-ask"><input id="wfTrChange" placeholder="Ask for changes, e.g. &quot;leave out the admin page&quot; or &quot;it should also work offline&quot;"${tr.busy ? ' disabled' : ''}><button type="button" class="btn" data-tr="change"${tr.busy ? ' disabled' : ''}>Change</button></div>` : ''}
+    <div class="foot"><button type="button" class="btn" data-tr="close">Discard</button>${tr.draft ? `<button type="button" class="btn primary" data-tr="use"${tr.busy ? ' disabled' : ''}>Use this prompt</button>` : ''}</div>`;
+}
+
+async function translateTask(change = '') {
+  const form = $('#wfNew');
+  const task = tr.original ?? form.task.value;
+  if (!task.trim()) {
+    form.task.focus();
+    return toast('Describe the task first', true);
+  }
+  if (tr.draft) tr.draft = $('#wfTrDraft')?.value ?? tr.draft; // keep the user's edits
+  Object.assign(tr, { open: true, busy: true, error: '', asked: change });
+  renderTr();
+  try {
+    const answer = await api('/api/translate', { task, draft: tr.draft, change, project: form.project?.value || null, pictures: (shots.get('task') || []).map((shot) => shot.path) });
+    Object.assign(tr, { draft: answer.prompt, changes: answer.changes, questions: answer.questions });
+  } catch (error) {
+    tr.error = error.message;
+  }
+  tr.busy = false;
+  renderTr();
+  if (change && !tr.error) $('#wfTrChange')?.focus();
+}
+
+function resetTr() {
+  Object.assign(tr, { open: false, busy: false, error: '', draft: '', changes: [], questions: [], original: null, asked: '' });
+  renderTr();
+}
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest?.('[data-tr]');
+  if (!button || button.disabled) return;
+  const form = $('#wfNew');
+  const what = button.dataset.tr;
+  if (what === 'go') {
+    // A new translation starts from what is in the task box now.
+    Object.assign(tr, { draft: '', changes: [], questions: [], original: form.task.value });
+    translateTask();
+  } else if (what === 'change') {
+    const field = $('#wfTrChange');
+    if (!field.value.trim()) return field.focus();
+    translateTask(field.value.trim());
+  } else if (what === 'use') {
+    form.task.value = $('#wfTrDraft').value;
+    tr.open = false;
+    renderTr();
+    form.task.focus();
+  } else if (what === 'close') {
+    const keep = tr.original !== null && form.task.value !== tr.original;
+    Object.assign(tr, { open: false, draft: '', changes: [], questions: [], error: '' });
+    if (!keep) tr.original = null;
+    renderTr();
+  } else if (what === 'undo') {
+    form.task.value = tr.original;
+    resetTr();
+    form.task.focus();
+  }
+});
+// Enter in the change box asks for the change instead of starting the run.
+document.addEventListener('keydown', (event) => {
+  if (event.target.id !== 'wfTrChange' || event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  $('[data-tr="change"]')?.click();
+});
+
 // ---- which Orca project a workflow runs in ------------------------------------
 // Only the task workflow uses this; pull requests, agents and Jira show everything.
 
@@ -2214,6 +2300,7 @@ document.addEventListener('submit', async (event) => {
         form.querySelector('[data-runner]').innerHTML = ''; // drawn again with the choice just saved
         form.querySelector('[data-project]').innerHTML = '';
         drawRunners();
+        resetTr();
         form.hidden = true;
       }
     } else if (form.dataset.form === 'wf-answer') {
