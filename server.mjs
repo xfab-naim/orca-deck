@@ -18,6 +18,7 @@ import { explainPrompt, explainerPath, postExplainer, readExplainer, stampHead }
 import { agentStats } from './lib/stats.mjs';
 import { createSubtask, RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
 import { ask as askAssistant, carryOut } from './lib/assistant.mjs';
+import { safePictures, translate } from './lib/translate.mjs';
 
 const SETTINGS = config();
 const PORT = Number(process.env.PORT || SETTINGS.port || 4517);
@@ -680,6 +681,13 @@ async function api(req, res, url) {
       if (type === 'project.save') extra.settings = { ...board.projects.find((item) => item.remote === args.remote)?.settings, ...args.settings };
       return actions[type]({ ...args, ...extra });
     });
+    return send(res, 200, answer);
+  }
+  if (url.pathname === '/api/translate') {
+    // A rough task description turned into a brief, read against the project's CLAUDE.md / AGENTS.md.
+    const { repo, main } = workflows.repo(body.project || null);
+    const about = workflows.projects(slices.orca).find((item) => item.id === repo.id)?.settings?.about || '';
+    const answer = await translate({ task: body.task, draft: body.draft, change: body.change, dir: main.path, about, pictures: safePictures(body.pictures, join(HOME, 'attachments')), model: config().translateModel || config().assistantModel || 'sonnet' });
     return send(res, 200, answer);
   }
   if (url.pathname === '/api/action') {

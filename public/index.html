@@ -42,6 +42,12 @@
       <label for="wfTask">Describe the task: the feature to build or the bug to fix</label>
       <textarea id="wfTask" name="task" rows="4" required data-shots="task" placeholder="Paste or drop pictures here too."></textarea>
       <div class="shots" data-shots-for="task"></div>
+      <div class="tr-bar">
+        <button type="button" class="btn" data-tr="go" title="Rewrites your description as a clear brief for the agents, after reading the project's CLAUDE.md / AGENTS.md and the code">Translate to a clear prompt</button>
+        <button type="button" class="btn quiet" data-tr="undo" hidden>Back to what I wrote</button>
+        <span class="dim">Write it roughly; the translator turns it into a clear brief you can edit.</span>
+      </div>
+      <section id="wfTr" class="tr" hidden aria-live="polite"></section>
       <div data-project></div>
       <div data-runner="every step of this run"></div>
       <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
