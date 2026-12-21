@@ -18,6 +18,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ### Changed
 
+- A task is done when its pull request is merged, not when it is ready for review. After "Ready for review" the run waits for the merge in a new step, Review & merge: it looks at the pull request on GitHub every 3 minutes, and when there are merge conflicts, failing checks, unresolved review threads or a new request for changes, an agent fixes them the way /fix-pr does, answers the comments and pushes, then the run waits again. After 5 fixing rounds it is left to you. A closed pull request cancels the run. Check now looks right away. The review loop leaves these pull requests to their workflow. Runs that finished before this change stay finished.
 - "How to open the app" in the manual tests is clearer: an Open button for the address, the command that starts it again in a box with Copy, and the rest as a short note. Agents now send these as separate fields; older runs' single sentence is split up the same way.
 
 ### Fixed
