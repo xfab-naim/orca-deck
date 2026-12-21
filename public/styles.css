@@ -69,7 +69,7 @@ label.check input { margin-top: 4px; }
 .wf-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* workflow graph, drawn like a CI pipeline */
 .graph { display: flex; align-items: stretch; margin: 12px 0; padding: 4px 0 8px; overflow-x: auto; }
-.node { display: flex; align-items: flex-start; gap: 8px; flex: 1 1 0; min-width: 118px; box-sizing: border-box; padding: 8px 12px 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 13px; }
+.node { display: flex; align-items: flex-start; gap: 6px; flex: 1 1 0; min-width: 100px; box-sizing: border-box; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 13px; }
 .node > div { min-width: 0; }
 .node .who, .node .where { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 11px; line-height: 1.3; }
 .node .where { margin-top: 2px; }
@@ -77,7 +77,7 @@ label.check input { margin-top: 4px; }
 .node .where { color: var(--dim); }
 .node.pending .who { color: var(--dim); }
 .node i { margin-top: 1px; }
-.node b { display: block; font-weight: 500; white-space: nowrap; }
+.node b { display: block; font-weight: 500; line-height: 1.3; overflow-wrap: normal; hyphens: none; }
 .node small { display: block; min-height: 15px; color: var(--dim); font-size: 11px; white-space: nowrap; }
 .node i { display: grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--idle); font: 700 10px/1 system-ui; font-style: normal; color: #fff; box-sizing: border-box; }
 .node.pending { color: var(--dim); }
@@ -95,7 +95,7 @@ label.check input { margin-top: 4px; }
 .link-line.arrow { position: relative; width: 28px; }
 .link-line.arrow::after { content: ''; position: absolute; right: -1px; top: -3px; border: 4px solid transparent; border-left-color: var(--line); border-right-width: 0; }
 .link-line.arrow.done::after { border-left-color: var(--good); }
-.loop { flex: 2.2 1 0; min-width: 270px; padding: 6px 8px 8px; border: 1px dashed var(--btn-line); border-radius: 10px; }
+.loop { flex: 2.2 1 0; min-width: 240px; padding: 6px 8px 8px; border: 1px dashed var(--btn-line); border-radius: 10px; }
 .loop.on { border-color: var(--warn); }
 .loop-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; color: var(--dim); font-size: 11px; }
 .loop-row { display: flex; align-items: stretch; }
@@ -104,7 +104,7 @@ label.check input { margin-top: 4px; }
 .pips i.done { background: var(--good); }
 .pips i.now { background: var(--warn); }
 /* Build, Self-test and Manual test, with the way back from Manual test to Build under them */
-.back { flex: 3.3 1 0; min-width: 380px; padding: 30px 0 0; }
+.back { flex: 3.3 1 0; min-width: 324px; padding: 30px 0 0; }
 .back .loop-row > .link-line { align-self: flex-start; margin-top: 32px; }
 .loop-back.wide { margin: 5px 16% 0; }
 .back.on .loop-back { border-color: var(--warn); }
@@ -392,6 +392,11 @@ dialog h2 { font-size: 17px; letter-spacing: -0.01em; }
   .graph { align-items: flex-start; }
   .graph > .node { margin-top: 30px; } /* level with the blocks inside the loop box */
   .graph > .link-line { align-self: flex-start; margin-top: 62px; }
+}
+/* Too narrow for all ten steps in one row: the last steps wrap to a second row instead of scrolling out of sight. */
+@media (min-width: 701px) and (max-width: 1320px) {
+  .graph { flex-wrap: wrap; row-gap: 12px; overflow-x: visible; }
+  .graph > .node { max-width: 220px; }
 }
 
 .node .model { display: block; margin-top: 3px; font-size: 11px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
