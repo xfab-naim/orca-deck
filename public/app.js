@@ -775,6 +775,7 @@ function applyProjectDefaults(form) {
   if (!project || !isSetUp(project)) return;
   if (form.askBeforePr) form.askBeforePr.checked = !!project.settings.askBeforePr;
   if (form.skipManual) form.skipManual.checked = !!project.settings.skipManual;
+  if (form.approvePlan) form.approvePlan.checked = !!project.settings.approvePlan;
 }
 document.addEventListener('change', (event) => {
   if (event.target.name === 'project') applyProjectDefaults(event.target.form);
@@ -826,6 +827,8 @@ function openProjectSettings(remote) {
     </div>
     <label class="check"><input type="checkbox" name="askBeforePr"${set.askBeforePr ? ' checked' : ''}> New tasks ask before the pull request is created</label>
     <label class="check"><input type="checkbox" name="skipManual"${set.skipManual ? ' checked' : ''}> New tasks skip manual testing</label>
+    <label class="check"><input type="checkbox" name="approvePlan"${set.approvePlan ? ' checked' : ''}> New tasks show me the plan before anything is built</label>
+    ${text('sensitivePaths', 'Sensitive paths', 'A change that touches one of these is high risk and should get two approvals. One per line: <code>src/auth/</code> for a folder, <code>**/*.sql</code> for a pattern. CI workflows, authentication, billing and migrations always count.', 'src/payments/\ninfra/**', 2)}
     <div class="foot"><button type="button" class="btn" data-projects>Back</button><button class="btn primary">Save</button></div>
   </form>`;
   if (!dialog.open) dialog.showModal();
@@ -834,8 +837,8 @@ function openProjectSettings(remote) {
 /** What a project settings form holds, as project.save takes it. */
 function projectSettingsOf(form) {
   const settings = {};
-  for (const name of ['about', 'run', 'tests', 'browser', 'skills', 'review', 'branchPrefix', 'jiraKeys', 'check', 'screenshots']) settings[name] = form[name].value;
-  for (const name of ['default', 'askBeforePr', 'skipManual']) settings[name] = form[name].checked;
+  for (const name of ['about', 'run', 'tests', 'browser', 'skills', 'review', 'sensitivePaths', 'branchPrefix', 'jiraKeys', 'check', 'screenshots']) settings[name] = form[name].value;
+  for (const name of ['default', 'askBeforePr', 'skipManual', 'approvePlan']) settings[name] = form[name].checked;
   return settings;
 }
 
@@ -883,6 +886,7 @@ function openTicketWorkflow(ticket) {
     ${runnerFields('every step of this run')}
     <label class="check"><input type="checkbox" name="askBeforePr" checked> Ask me before the pull request is created</label>
     <label class="check"><input type="checkbox" name="skipManual"> Skip manual testing: open the pull request after the agent's own test</label>
+    <label class="check"><input type="checkbox" name="approvePlan"> Show me the plan before anything is built</label>
     <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
     <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Start</button></div>
   </form>`;
@@ -906,18 +910,20 @@ const WF_DOING = {
 
 // The graph: one node per step, in the order they run. Bug hunt and Fix bugs form the loop.
 const WF_NODES = [
-  ['Understand', ['understand', 'questions'], 'understand'],
+  ['Understand', ['understand', 'questions', 'plan'], 'understand'],
   ['Set up', ['setup'], null],
   ['Build', ['build'], 'builder'],
   ['Self-test', ['selftest'], 'builder'],
   ['Manual test', ['manual'], null],
   ['Draft PR', ['pr'], 'builder'],
   ['Bug hunt', ['review'], 'reviewer'],
-  ['Fix bugs', ['fix'], 'fixer'],
+  ['Fix bugs', ['fix', 'reconsider'], 'fixer'],
   ['Ready for review', ['finish'], 'finisher'],
   ['Review & merge', ['merge', 'prfix'], 'prfixer'],
 ];
 const WF_ROUNDS = 3;
+// Stages where the run waits for the user, not an agent.
+const WF_YOU = ['questions', 'plan', 'manual', 'reconsider'];
 const WF_ICON = { done: '✓', failed: '✕', skipped: '–', you: '!', running: '', pending: '' };
 const WF_STATE_WORD = { done: 'Done', failed: 'Failed', skipped: 'Skipped', you: 'Waiting for you', running: 'Running', pending: 'Not started', cancelled: 'Cancelled' };
 
@@ -938,12 +944,12 @@ function wfProgress(run) {
   const node = WF_NODES.findIndex(([, stages]) => stages.includes(stage));
   const step = stage === 'done' ? total : Math.min(Math.max(node, 0), 8) - (node >= 7 ? 1 : 0); // Bug hunt and Fix bugs share step 7
   // Inside the loop each round is a third of the step, and fixing is the second half of a round.
-  const inLoop = ['review', 'fix'].includes(stage) ? (Math.max(run.round, 1) - 1 + (stage === 'fix' ? 0.5 : 0)) / WF_ROUNDS : 0;
+  const inLoop = ['review', 'fix', 'reconsider'].includes(stage) ? Math.min((Math.max(run.round, 1) - 1 + (stage === 'review' ? 0 : 0.5)) / WF_ROUNDS, 1) : 0;
   const percent = Math.round(((step + inLoop) / total) * 100);
   const label = stage === 'done' ? `All ${total} steps done` : `Step ${step + 1} of ${total}: ${WF_NODES[Math.max(node, 0)][0]}${['review', 'fix'].includes(stage) ? `, round ${run.round} of ${WF_ROUNDS}` : ''}`;
-  const lost = !run.live && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup', 'merge'].includes(run.stage);
-  const idle = !lost && run.live && run.live.state !== 'working' && !['done', 'failed', 'cancelled', 'questions', 'manual', 'setup', 'merge'].includes(run.stage) && run.stuck;
-  const state = run.stage === 'done' ? 'done' : run.stage === 'failed' ? 'failed' : run.stage === 'cancelled' ? 'stopped' : lost || idle ? 'failed' : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
+  const lost = !run.live && !['done', 'failed', 'cancelled', 'setup', 'merge', ...WF_YOU].includes(run.stage);
+  const idle = !lost && run.live && run.live.state !== 'working' && !['done', 'failed', 'cancelled', 'setup', 'merge', ...WF_YOU].includes(run.stage) && run.stuck;
+  const state = run.stage === 'done' ? 'done' : run.stage === 'failed' ? 'failed' : run.stage === 'cancelled' ? 'stopped' : lost || idle ? 'failed' : WF_YOU.includes(run.stage) ? 'you' : 'running';
   const word = idle ? 'Stopped: the agent is not working' : lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
   // The run's time is the agents' time: the hours it sits waiting for the user's manual test are shown apart.
   const manual = wfSpent(run, ['manual']);
@@ -970,11 +976,11 @@ function wfStepper(run) {
   const ran = (stages) => timeline.some((entry) => stages.includes(entry.stage));
 
   const node = ([label, stages, role], index) => {
-    const lost = !run.live && !['questions', 'manual', 'setup', 'merge'].includes(run.stage);
-    let state = index < at ? 'done' : index > at ? 'pending' : !ended && !['questions', 'manual'].includes(run.stage) && (lost || (run.stuck && run.live?.state !== 'working')) ? 'failed' : ended ? (run.stage === 'failed' ? 'failed' : 'skipped') : ['questions', 'manual'].includes(run.stage) ? 'you' : 'running';
+    const lost = !run.live && !['setup', 'merge', ...WF_YOU].includes(run.stage);
+    let state = index < at ? 'done' : index > at ? 'pending' : !ended && !WF_YOU.includes(run.stage) && (lost || (run.stuck && run.live?.state !== 'working')) ? 'failed' : ended ? (run.stage === 'failed' ? 'failed' : 'skipped') : WF_YOU.includes(run.stage) ? 'you' : 'running';
     // Inside the loop, order does not tell what has run: Fix bugs comes after Bug hunt, yet may be skipped or already done.
-    if (stages[0] === 'fix' && state !== 'running') state = run.round > 1 ? 'done' : at > index ? 'skipped' : 'pending';
-    if (stages[0] === 'review' && stage === 'fix') state = 'done';
+    if (stages[0] === 'fix' && !['running', 'you'].includes(state)) state = run.round > 1 ? 'done' : at > index ? 'skipped' : 'pending';
+    if (stages[0] === 'review' && ['fix', 'reconsider'].includes(stage)) state = 'done';
     const time = ran(stages) ? (state === 'running' ? clock : dur)(spent(stages)) : state === 'running' ? clock(Date.now() - run.sentAt) : '';
     const word = state === 'skipped' && ended ? WF_STATE_WORD.cancelled : WF_STATE_WORD[state];
     // Who does this step and where: the agent's session title and its workspace.
@@ -988,7 +994,7 @@ function wfStepper(run) {
   };
   const link = (index) => `<span class="link-line${index < at ? ' done' : ''}"></span>`;
 
-  const loopOn = ['review', 'fix'].includes(stage) && !ended;
+  const loopOn = ['review', 'fix', 'reconsider'].includes(stage) && !ended;
   const round = run.round || 0;
   const pips = Array.from({ length: WF_ROUNDS }, (_, index) => `<i class="${index + 1 < round || (index + 1 === round && !loopOn) ? 'done' : index + 1 === round ? 'now' : ''}"></i>`).join('');
   const loop = `<div class="loop${loopOn ? ' on' : ''}">
@@ -1070,6 +1076,13 @@ function richText(text) {
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 }
 
+/** The change's risk tier as a small tag, once the run has one. */
+function riskTag(run) {
+  if (!run.risk) return '';
+  const words = { low: 'low risk', medium: 'medium risk', high: 'high risk' }[run.risk.tier] || run.risk.tier;
+  return `<span class="tag risk-${esc(run.risk.tier)}" title="${esc(`${run.risk.reasons.join('; ')}${run.risk.tier === 'high' ? '. High risk: two approvals before merging.' : ''}`)}">${esc(words)}</span>`;
+}
+
 /** What the run needs right now: an agent's progress, or something for the user to do. */
 function wfNow(run) {
   const id = esc(run.id);
@@ -1078,6 +1091,26 @@ function wfNow(run) {
     return `<div class="wf-box">
       <b>The agent has ${round.questions.length} question${round.questions.length === 1 ? '' : 's'} for you</b>
       <div class="foot"><span class="dim">It builds nothing until you answer.</span><button class="btn primary" data-wf="questions" data-id="${id}">Answer questions</button></div>
+    </div>`;
+  }
+  if (run.stage === 'plan') {
+    const plan = run.plan || {};
+    const part = (title, list) => (list?.length ? `<div class="mt-part">${title}</div><ul class="pl-list">${list.map((item) => `<li>${richText(item)}</li>`).join('')}</ul>` : '');
+    return `<div class="wf-box">
+      <b>Your turn: approve the plan</b>${run.kind ? ` <span class="tag${run.kind === 'bug' ? ' warn' : ''}">${esc(run.kind)}</span>` : ''}
+      <p class="dim">Nothing is built until you approve.${run.kind === 'bug' ? ' It is a bug fix, so the builder starts with a test that fails, and may not change that test later.' : ''}</p>
+      <details class="mt-summary" data-keep="spec:${id}"${S.open.has(`spec:${run.id}`) ? ' open' : ''}><summary>The spec</summary><p class="pl-spec">${esc(run.spec || '')}</p></details>
+      ${run.plan ? `${part('Files', plan.files)}${part('Steps', plan.steps)}${part('Risks', plan.risks)}${part('How it will be proven', plan.proof)}` : '<p class="dim">The agent wrote no plan; only the spec above.</p>'}
+      <form data-form="wf-plan" data-id="${id}"><textarea name="change" rows="2" aria-label="What to change in the plan" placeholder="What to change in the spec or plan, if anything"></textarea>
+        <div class="foot"><button type="submit" class="btn">Ask for changes</button><button type="button" class="btn primary" data-wf="planApprove" data-id="${id}">Approve plan and build</button></div></form>
+    </div>`;
+  }
+  if (run.stage === 'reconsider') {
+    return `<div class="wf-box">
+      <b>Reconsider the approach</b>
+      <p>The bug hunt used all ${WF_ROUNDS} rounds and its last round still found important bugs. The fixer fixed them, but nobody has checked those fixes.</p>
+      <p class="dim">Many rounds often mean the approach is wrong, not the details. Look at the pull request, then review once more (one extra round, then you are asked again) or make it ready as it is (the description says the last fixes were not re-checked). To change the approach, send the fixer a message instead.</p>
+      <div class="foot">${run.pr?.url ? `<a class="btn" href="${esc(run.pr.url)}" target="_blank" rel="noopener">Open pull request ↗</a>` : ''}<button class="btn" data-wf="reconsider" data-choice="finish" data-id="${id}">Finish as it is</button><button class="btn primary" data-wf="reconsider" data-choice="review" data-id="${id}">Review once more</button></div>
     </div>`;
   }
   if (run.stage === 'split') {
@@ -1128,6 +1161,8 @@ function wfNow(run) {
       <b>Ready for review. Waiting for the merge</b>
       <p class="dim">Checked on GitHub every 3 minutes. Review comments, failing checks and conflicts are fixed by an agent, then it waits again. The task is done when the pull request is merged.</p>
       ${facts ? `<p>${esc(facts)}</p>` : ''}${note}
+      ${m.reapprove ? '<p class="error">Needs approval again: an agent pushed after the pull request was approved, so the approval was for other code. Nothing merges by itself.</p>' : ''}
+      ${run.risk ? `<p class="dim">${riskTag(run)} ${esc(run.risk.reasons.join('; '))}.${run.risk.tier === 'high' ? ' High risk: it should get two approvals before it is merged.' : ''}</p>` : ''}
       <div class="foot"><span class="dim">${m.checkedAt ? `Last checked ${ago(m.checkedAt)} ago, next ${next ? `in ${dur(next)}` : 'now'}` : 'Not checked yet'}${m.fixes ? ` · ${plural(m.fixes, 'fixing round')} so far` : ''}</span>
         ${run.pr?.url ? `<a class="btn" href="${esc(run.pr.url)}" target="_blank" rel="noopener">Open pull request ↗</a>` : ''}<button class="btn" data-wf="checkMerge" data-id="${id}">Check now</button></div>
     </div>`;
@@ -1178,7 +1213,7 @@ function pieceState(piece) {
   if (piece.stage === 'failed') return ['bad', 'failed'];
   if (piece.stage === 'merge') return piece.merge?.gaveUp ? ['you', 'needs fixing by you'] : ['ok', 'ready for review, waiting for the merge'];
   if (piece.stage === 'waiting') return ['wait', (piece.after || []).length && !piece.force ? `waits for piece ${piece.after.map((other) => other.split('-p').at(-1)).join(' and ')} to be ready` : 'waits for room'];
-  if (['questions', 'manual'].includes(piece.stage)) return ['you', piece.stage === 'manual' ? 'your manual test' : 'has questions'];
+  if (WF_YOU.includes(piece.stage)) return ['you', { manual: 'your manual test', plan: 'plan to approve', reconsider: 'reconsider the approach' }[piece.stage] || 'has questions'];
   const node = WF_NODES.find(([, stages]) => stages.includes(piece.stage));
   return ['run', `${(node?.[0] || piece.stage).toLowerCase()}${['review', 'fix'].includes(piece.stage) ? ` · round ${piece.round}` : ''}`];
 }
@@ -1189,7 +1224,7 @@ function pieceSteps(piece) {
   const node = WF_NODES.findIndex(([, stages]) => stages.includes(stage));
   const steps = WF_NODES.length - 1;
   const at = stage === 'done' ? steps : node < 0 ? 0 : node - (node >= 7 ? 1 : 0);
-  const now = ['questions', 'manual'].includes(piece.stage) ? 'y' : ['waiting', 'cancelled', 'failed'].includes(piece.stage) ? '' : 'n';
+  const now = WF_YOU.includes(piece.stage) ? 'y' : ['waiting', 'cancelled', 'failed'].includes(piece.stage) ? '' : 'n';
   return `<span class="sp-steps" aria-hidden="true">${Array.from({ length: steps }, (_, index) => `<i class="${index < at ? 'd' : index === at ? now : ''}"></i>`).join('')}</span>`;
 }
 
@@ -1276,6 +1311,7 @@ function wfCard(run) {
       ${run.stackOn ? `<a class="tag warn" href="${esc(run.stackOn.pr)}" target="_blank" rel="noopener" title="This branch was cut from piece ${run.stackOn.index}'s branch ${esc(run.stackOn.branch)}, and its pull request is stacked on that one">stacked on ${esc(prNumber(run.stackOn.pr))}</a>` : ''}
       ${run.project ? `<span class="tag" title="The Orca project this run works in">${esc(run.project.name)}</span>` : ''}
       ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request${run.pr.state === 'MERGED' ? ' · merged' : ''}</a>` : ''}
+      ${riskTag(run)}
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
       ${run.worktree ? `<span class="tag">${esc(run.worktree.branch)}</span>` : ''}
       ${run.options?.agent ? `<span class="tag" title="The agent and model every step of this run uses">${esc(harnessList().find((item) => item.id === run.options.agent)?.name || run.options.agent)}${run.options.model ? ` · ${esc(modelName(run.options.model))}` : ''}</span>` : ''}
@@ -1360,7 +1396,7 @@ function renderWorkflows() {
     box.hidden = !runs.length;
     const all = wfGroups[group.key]?.all;
     const shown = (all ? runs : runs.slice(0, WF_SHOWN)).flatMap((run) => [run, ...piecesOf(run)]);
-    const needYou = runs.flatMap((run) => [run, ...piecesOf(run)]).filter((run) => ['questions', 'manual', 'failed'].includes(run.stage)).length;
+    const needYou = runs.flatMap((run) => [run, ...piecesOf(run)]).filter((run) => [...WF_YOU, 'failed'].includes(run.stage)).length;
     setHtml(box.querySelector('summary'), `<span class="wf-group-title">${group.title}</span> <span class="wf-group-count">${runs.length}</span>${group.key === 'ongoing' && needYou ? ` <span class="tag warn">${needYou} need${needYou === 1 ? 's' : ''} you</span>` : ''}`);
     const inner = box.querySelector('.wf-group-list');
     const keep = new Set(shown.map((run) => run.id));
@@ -1391,15 +1427,15 @@ function renderWorkflows() {
 
 let wfView = localStorage.getItem('deck-wf-view') === 'board' ? 'board' : 'list';
 const TB_COLUMNS = [
-  { key: 'plan', title: 'Planning', stages: ['understand', 'questions', 'split', 'setup', 'waiting'] },
+  { key: 'plan', title: 'Planning', stages: ['understand', 'questions', 'plan', 'split', 'setup', 'waiting'] },
   { key: 'build', title: 'In progress', stages: ['build'] },
   { key: 'test', title: 'Testing', stages: ['selftest', 'manual'] },
-  { key: 'review', title: 'In review', stages: ['pr', 'review', 'fix', 'finish', 'merge', 'prfix'] },
+  { key: 'review', title: 'In review', stages: ['pr', 'review', 'fix', 'reconsider', 'finish', 'merge', 'prfix'] },
   { key: 'done', title: 'Done', stages: ['done'] },
 ];
 const TB_DONE_SHOWN = 8;
-const TB_WORDS = { understand: 'Reading the code', questions: 'Questions for you', split: 'Split to approve', setup: 'Setting up', waiting: 'Waiting for earlier pieces', build: 'Building', selftest: 'Agent is testing', manual: 'Your turn to test', pr: 'Opening the pull request', review: 'Being reviewed', fix: 'Fixing review notes', finish: 'Finishing', merge: 'Waiting for review and merge', prfix: 'Fixing what reviewers found', done: 'Done' };
-const TB_NEEDS_YOU = new Set(['questions', 'split', 'manual', 'failed']);
+const TB_WORDS = { understand: 'Reading the code', questions: 'Questions for you', plan: 'Plan to approve', reconsider: 'Reconsider the approach', split: 'Split to approve', setup: 'Setting up', waiting: 'Waiting for earlier pieces', build: 'Building', selftest: 'Agent is testing', manual: 'Your turn to test', pr: 'Opening the pull request', review: 'Being reviewed', fix: 'Fixing review notes', finish: 'Finishing', merge: 'Waiting for review and merge', prfix: 'Fixing what reviewers found', done: 'Done' };
+const TB_NEEDS_YOU = new Set(['questions', 'plan', 'split', 'manual', 'reconsider', 'failed']);
 
 /** The stage a run counts as on the board: for a failed run, the step it failed at. */
 function boardStage(run) {
@@ -1419,7 +1455,7 @@ function parentStage(run, pieces) {
 function boardCard(run, pieces) {
   const stage = pieces.length ? parentStage(run, pieces) : boardStage(run);
   const failed = run.stage === 'failed' || pieces.some((piece) => piece.stage === 'failed');
-  const needsYou = TB_NEEDS_YOU.has(run.stage) || run.stuck || run.merge?.gaveUp || pieces.some((piece) => TB_NEEDS_YOU.has(piece.stage) || piece.stuck);
+  const needsYou = TB_NEEDS_YOU.has(run.stage) || run.stuck || run.merge?.gaveUp || run.merge?.reapprove || pieces.some((piece) => TB_NEEDS_YOU.has(piece.stage) || piece.stuck);
   const done = pieces.filter((piece) => piece.stage === 'done').length;
   const words = failed ? `Failed while ${(TB_WORDS[stage] || stage).toLowerCase()}` : pieces.length ? `${done} of ${pieces.length} pieces done` : run.stuck ? 'Agent seems stuck' : TB_WORDS[stage] || stage;
   const pr = run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">#${esc(String(run.pr.url).split('/').pop())}${run.pr.state === 'MERGED' ? ' merged' : ''}</a>` : '';
@@ -1428,7 +1464,7 @@ function boardCard(run, pieces) {
     <span class="tb-title">${esc(run.title)}</span>
     <span class="tb-state">${needsYou && !failed ? '<span class="tb-flag">Needs you</span>' : ''}${esc(words)}</span>
     ${dots}
-    <span class="tb-meta">${run.project?.name ? `<span>${esc(run.project.name)}</span>` : ''}${run.ticket ? `<span>${esc(run.ticket.key)}</span>` : ''}${pr}<span class="dim">${ago(run.updatedAt || run.createdAt)}</span></span>
+    <span class="tb-meta">${riskTag(run)}${run.project?.name ? `<span>${esc(run.project.name)}</span>` : ''}${run.ticket ? `<span>${esc(run.ticket.key)}</span>` : ''}${pr}<span class="dim">${ago(run.updatedAt || run.createdAt)}</span></span>
   </button>`;
 }
 
@@ -2186,7 +2222,8 @@ document.addEventListener('click', (event) => {
   }
   if (button?.dataset.wf === 'skipManual' && !confirm('Skip manual testing and open the draft pull request now?')) return;
   if (button?.dataset.wf) {
-    const done = { retry: 'Trying that step again', skipManual: 'Manual testing skipped. The builder is opening the pull request', resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room', rewriteTests: 'The builder is rewriting the tests step by step', checkMerge: 'Checking it now' }[button.dataset.wf];
+    if (button.dataset.wf === 'reconsider') return act('workflow.reconsider', { id: button.dataset.id, choice: button.dataset.choice }, button.dataset.choice === 'finish' ? 'A finishing agent is making it ready' : 'One more bug hunt round started').then(readLive);
+    const done = { planApprove: 'Plan approved. Building', retry: 'Trying that step again', skipManual: 'Manual testing skipped. The builder is opening the pull request', resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room', rewriteTests: 'The builder is rewriting the tests step by step', checkMerge: 'Checking it now' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
   if (button?.dataset.loop === 'settings') return openLoop();
@@ -2298,7 +2335,7 @@ document.addEventListener('submit', async (event) => {
         dialog.close();
       }
     } else if (form.dataset.form === 'wf-start') {
-      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will appear here.');
+      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, approvePlan: form.approvePlan.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will appear here.');
       if (ok) {
         shots.delete('task');
         drawShots('task');
@@ -2309,6 +2346,8 @@ document.addEventListener('submit', async (event) => {
         resetTr();
         form.hidden = true;
       }
+    } else if (form.dataset.form === 'wf-plan') {
+      ok = await act('workflow.planChange', { id: form.dataset.id, change: form.change.value }, 'Sent to the agent');
     } else if (form.dataset.form === 'wf-answer') {
       ok = await act('workflow.answer', { id: form.dataset.id, answers: [...form.querySelectorAll('[name=answer]')].map(withShots) }, 'Answers sent');
       if (ok) form.querySelectorAll('[name=answer]').forEach((field) => shots.delete(field.dataset.shots));
@@ -2346,7 +2385,7 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (form.dataset.form === 'ticket') {
-    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will pop up here.')) {
+    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, approvePlan: form.approvePlan.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will pop up here.')) {
       dialog.close();
       readLive();
       scrollTo({ top: 0, behavior: 'smooth' });
@@ -2562,7 +2601,7 @@ async function doSuggestion(item) {
   let payload = args;
   if (['workflow.start', 'workflow.startFromTicket'].includes(type)) {
     const project = (S.orca.projects || []).find((each) => each.id === args.project);
-    payload = { ...args, askBeforePr: isSetUp(project) ? !!project.settings.askBeforePr : true, skipManual: isSetUp(project) ? !!project.settings.skipManual : false, runner: pageRunner() };
+    payload = { ...args, askBeforePr: isSetUp(project) ? !!project.settings.askBeforePr : true, skipManual: isSetUp(project) ? !!project.settings.skipManual : false, approvePlan: !!project?.settings?.approvePlan, runner: pageRunner() };
   }
   if (['pr.review', 'pr.fix', 'pr.explain'].includes(type)) payload = { ...args, runner: pageRunner() };
   // Only the fields named change; the rest of the project's settings stay.

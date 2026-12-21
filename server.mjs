@@ -313,7 +313,7 @@ const actions = {
     const pr = need(findPr(key), 'Unknown pull request');
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
-  'workflow.start': ({ task, askBeforePr, skipManual, skipPermissions, runner, project }) => (needRoom(), workflows.start({ task, askBeforePr, skipManual, skipPermissions, project, runner: runnerFrom(runner, installedAgents) })),
+  'workflow.start': ({ task, askBeforePr, skipManual, approvePlan, skipPermissions, runner, project }) => (needRoom(), workflows.start({ task, askBeforePr, skipManual, approvePlan, skipPermissions, project, runner: runnerFrom(runner, installedAgents) })),
   /** Saves what the user set for a project (by its GitHub remote); the workflow's agents read it at every step. */
   'project.save'({ remote, settings }) {
     need(workflows.projects(slices.orca).some((item) => item.remote === remote), 'Orca has no project with that remote');
@@ -326,7 +326,7 @@ const actions = {
     slices.orca.projects = workflows.projects(slices.orca);
   },
   /** A workflow run of its own for one Jira ticket: the ticket's text is the task. */
-  'workflow.startFromTicket'({ key, askBeforePr, skipManual, skipPermissions, runner, project }) {
+  'workflow.startFromTicket'({ key, askBeforePr, skipManual, approvePlan, skipPermissions, runner, project }) {
     const ticket = need(slices.jira.tickets.find((item) => item.key === key), 'Unknown ticket; refresh the Jira list');
     need(!workflows.list().some((run) => run.ticket?.key === key && !['done', 'cancelled', 'failed'].includes(run.stage)), `A workflow for ${key} is already running`);
     needRoom();
@@ -339,10 +339,13 @@ const actions = {
       '',
       `Put the ticket key ${ticket.key} in the pull request title.`,
     ].join('\n');
-    return workflows.start({ task, askBeforePr, skipManual, skipPermissions, project, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
+    return workflows.start({ task, askBeforePr, skipManual, approvePlan, skipPermissions, project, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
   },
   // These put a waiting run's agent back to work, so they need a free place too.
   'workflow.answer': (body) => (needSlot(), workflows.answer(body)),
+  'workflow.planApprove': (body) => (needSlot(), workflows.planApprove(body)),
+  'workflow.planChange': (body) => (needSlot(), workflows.planChange(body)),
+  'workflow.reconsider': (body) => (needSlot(), workflows.reconsider(body)),
   'workflow.check'(body) {
     const run = workflows.list().find((each) => each.id === body.id);
     // Without the "ask me" option the last tick starts the pull request step.

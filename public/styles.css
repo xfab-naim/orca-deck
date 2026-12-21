@@ -794,3 +794,12 @@ form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
 .tr .foot { margin-top: 12px; }
 .spin { display: inline-block; flex: none; width: 12px; height: 12px; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+/* Risk tier and the plan waiting for approval */
+.tag.risk-low { background: color-mix(in srgb, var(--good) 13%, var(--panel)); color: color-mix(in srgb, var(--good) 60%, var(--text)); }
+.tag.risk-medium { background: color-mix(in srgb, var(--warn) 15%, var(--panel)); color: color-mix(in srgb, var(--warn) 65%, var(--text)); }
+.tag.risk-high { background: color-mix(in srgb, var(--bad) 16%, var(--panel)); color: color-mix(in srgb, var(--bad) 70%, var(--text)); font-weight: 600; }
+.pl-list { margin: 4px 0 8px; padding-left: 20px; }
+.pl-list li { margin: 2px 0; line-height: 1.45; }
+.pl-spec { white-space: pre-wrap; max-height: 320px; overflow: auto; }
+form[data-form="wf-plan"] textarea { width: 100%; box-sizing: border-box; margin-top: 8px; }

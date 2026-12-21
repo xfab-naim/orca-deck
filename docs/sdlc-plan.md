@@ -1,6 +1,13 @@
 # Plan: bringing the AI-native SDLC into the task workflow
 
-Status: proposal, not started.
+Status: Phases 1 to 3 are built (pull request "Bring the AI-native SDLC into the task workflow"). Phase 4 and step 6 of Phase 2 (the review loop for pull requests outside workflows) are not started.
+
+What was built differs from the proposal in a few places:
+
+- The plan is not committed as `plan.md`. The first agent works in the main checkout before any worktree exists and must not change files, so the plan travels in the run, is shown on the page and is given to the builder.
+- The two reviewers and the verifier run as subagents of the bug hunter's own session (two hunts side by side, then a verifier in a fresh context), not as three dashboard sessions. Agents without subagents do two passes themselves.
+- Nits left after a clean round are given to the finisher, which fixes the small ones; no extra review round is spent on them.
+- The risk tier uses rules only (paths and size), no model call. "Needs 2 approvals" is advice shown on the run; GitHub's own branch rules decide what can merge.
 
 Sources:
 
