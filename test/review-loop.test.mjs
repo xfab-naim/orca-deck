@@ -267,7 +267,7 @@ function approver(state, findings, settings = {}) {
 
 test('a review that found nothing approves once CI turns green', async () => {
   const state = { pr: ready({ checks: 'PENDING' }) };
-  const { loop, approved } = approver(state, { oid: 'sha7', inline: 0, outside: false });
+  const { loop, approved } = approver(state, { oid: 'sha7', state: 'COMMENTED', inline: 0, outside: false });
   await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
   assert.equal(approved.length, 0);
   assert.equal(loop.clean['acme/web#7'], 'sha7');
@@ -283,20 +283,20 @@ test('a review that found nothing approves once CI turns green', async () => {
 });
 
 test('no approval when the review found something, on a dry run, when switched off, or after new commits', async () => {
-  for (const [findings, settings] of [[{ oid: 'sha7', inline: 2, outside: false }, {}], [{ oid: 'sha7', inline: 0, outside: true }, {}], [{ oid: 'sha7', inline: 0, outside: false }, { autoApprove: false }], [{ oid: 'sha7', inline: 0, outside: false }, { dryRun: true }]]) {
+  for (const [findings, settings] of [[{ oid: 'sha7', state: 'COMMENTED', inline: 2, outside: false }, {}], [{ oid: 'sha7', state: 'COMMENTED', inline: 0, outside: true }, {}], [{ oid: 'sha7', state: 'COMMENTED', inline: 0, outside: false }, { autoApprove: false }], [{ oid: 'sha7', state: 'COMMENTED', inline: 0, outside: false }, { dryRun: true }]]) {
     const { loop, approved } = approver({ pr: ready() }, findings, settings);
     await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
     await loop.tick();
     assert.equal(approved.length, 0, JSON.stringify({ findings, settings }));
   }
   const state = { pr: ready({ checks: 'PENDING' }) };
-  const { loop, approved } = approver(state, { oid: 'sha7', inline: 0, outside: false });
+  const { loop, approved } = approver(state, { oid: 'sha7', state: 'COMMENTED', inline: 0, outside: false });
   await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
   state.pr = ready({ head: 'sha8' });
   await loop.tick();
   assert.equal(approved.length, 0);
   assert.equal(loop.clean['acme/web#7'], undefined);
-  const dry = approver({ pr: ready() }, { oid: 'sha7', inline: 0, outside: false });
+  const dry = approver({ pr: ready() }, { oid: 'sha7', state: 'COMMENTED', inline: 0, outside: false });
   await dry.loop.reviewed({ key: 'acme/web#7', status: 'posted', dryRun: true });
   assert.equal(dry.approved.length, 0, 'a dry-run review never counts');
 });
@@ -305,7 +305,7 @@ test('a failed approval is logged and not retried on the same commit', async () 
   const loop = new ReviewLoop(file(), {
     running: () => ({ keys: new Set(), mine: 0 }),
     lookup: () => ready(),
-    findings: async () => ({ oid: 'sha7', inline: 0, outside: false }),
+    findings: async () => ({ oid: 'sha7', state: 'COMMENTED', inline: 0, outside: false }),
     approve: async () => {
       throw new Error('Can not approve your own pull request');
     },
@@ -315,4 +315,44 @@ test('a failed approval is logged and not retried on the same commit', async () 
   await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
   assert.match(loop.log[0].text, /could not approve: Can not approve/);
   assert.equal(loop.clean['acme/web#7'], undefined);
+});
+
+test('a pass approves a pull request waiting on its author when the loop reviewed its commit and found nothing', async () => {
+  const waiting = (number, extra = {}) => ready({ ...pr(number), status: 'waiting_author', mergeable: 'MERGEABLE', checks: 'SUCCESS', threadStats: { open: 0, replied: 0 }, approvedByMe: false, myReview: { oid: `sha${number}` }, ...extra });
+  const prs = [
+    waiting(1), // reviewed by the loop, found nothing: approved
+    waiting(2), // its review had comments
+    waiting(3, { myReview: { oid: 'old' } }), // your latest review is on an older commit
+    waiting(4), // a review you wrote yourself (the loop never reviewed it)
+    waiting(5, { checks: 'PENDING' }), // found nothing, CI still running: watched
+    waiting(6), // changes requested
+  ];
+  const found = { 'acme/web#1': { inline: 0 }, 'acme/web#2': { inline: 3 }, 'acme/web#5': { inline: 0 }, 'acme/web#6': { inline: 0, state: 'CHANGES_REQUESTED' } };
+  const asked = [];
+  const approved = [];
+  const loop = new ReviewLoop(file(), {
+    running: () => ({ keys: new Set(), mine: 0 }),
+    pullRequests: async () => ({ prs, discarded: new Set() }),
+    lookup: (key) => prs.find((item) => item.key === key),
+    findings: async ({ key }) => {
+      asked.push(key);
+      const number = key.split('#')[1];
+      return { oid: `sha${number}`, state: 'COMMENTED', outside: false, ...found[key] };
+    },
+    approve: async (item) => approved.push(item.key),
+  });
+  loop.configure({ enabled: true });
+  for (const number of [1, 2, 3, 5, 6]) loop.seen[`review:acme/web#${number}`] = `sha${number}`;
+  await loop.pass(Date.now());
+  await loop.approveReady();
+  assert.deepEqual(approved, ['acme/web#1']);
+  assert.deepEqual(asked.sort(), ['acme/web#1', 'acme/web#2', 'acme/web#5', 'acme/web#6']);
+  assert.equal(loop.clean['acme/web#5'], 'sha5');
+  // The next pass does not read the same reviews again.
+  asked.length = 0;
+  await loop.pass(Date.now());
+  assert.deepEqual(asked, []);
+  prs[4] = { ...prs[4], checks: 'SUCCESS' };
+  await loop.approveReady();
+  assert.deepEqual(approved, ['acme/web#1', 'acme/web#5']);
 });
