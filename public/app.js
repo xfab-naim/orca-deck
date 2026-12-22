@@ -1759,13 +1759,15 @@ function shotsHtml(key) {
 }
 function drawShots(key) {
   const holder = document.querySelector(`[data-shots-for="${CSS.escape(key)}"]`);
+  const question = holder?.closest('.q');
   if (holder) holder.outerHTML = shotsHtml(key);
+  if (question) drawWillSend(question);
 }
-/** A text box's text, with the paths of its pictures added for the agent. */
-function withShots(field) {
+/** A text box's text (or `text` in its place), with the paths of its pictures added for the agent. */
+function withShots(field, text = field.value) {
   const list = shots.get(field.dataset.shots) || [];
-  if (!list.length) return field.value;
-  return `${field.value.trim()}\n\nAttached pictures (open each one with your Read tool):\n${list.map((shot) => `- ${shot.path}`).join('\n')}`;
+  if (!list.length) return text;
+  return `${text.trim()}\n\nAttached pictures (open each one with your Read tool):\n${list.map((shot) => `- ${shot.path}`).join('\n')}`;
 }
 
 async function attach(field, files) {
@@ -1808,23 +1810,55 @@ document.addEventListener('drop', (event) => {
 
 // ---- dialogs ---------------------------------------------------------------
 
-const wfDrafts = new Map(); // answers typed so far, kept if the pop-up is closed before sending
+const wfDrafts = new Map(); // answers so far, one { picked, text } per question, kept if the pop-up is closed before sending
 const wfAsked = new Set(); // question rounds that already popped up on their own
 
-/** The questions of a run, in a pop-up. */
-function openQuestions(run) {
+/** One question of the pop-up: its options, if it has any, and a box for the user's own words. */
+function questionHtml(question, index, key, draft) {
+  // Runs saved before questions had options hold plain strings.
+  const { text, multiple, options } = typeof question === 'string' ? { text: question, multiple: false, options: [] } : question;
+  const rows = options.map((option) => `<label class="q-opt"><input type="${multiple ? 'checkbox' : 'radio'}" name="pick-${index}" value="${esc(option.label)}"${option.recommended ? ' data-recommended' : ''}${draft?.picked.includes(option.label) ? ' checked' : ''}><span class="q-label">${esc(option.label)}</span>${option.recommended ? '<span class="tag good">Recommended</span>' : ''}</label>`).join('');
+  return `<div class="q"${multiple ? ' data-multiple' : ''}>
+    <label for="q-${index}" id="q-text-${index}">${index + 1}. ${esc(text)}</label>
+    ${options.length ? `<div class="q-hint">${multiple ? 'Pick any' : 'Pick one'}${multiple ? '' : '<button type="button" class="q-clear" data-clear-pick>Clear</button>'}</div><div class="q-opts" role="${multiple ? 'group' : 'radiogroup'}" aria-labelledby="q-text-${index}">${rows}</div>` : ''}
+    <textarea id="q-${index}" name="answer" rows="2"${options.length ? ` placeholder="${multiple ? 'Add another answer' : 'Type a different answer'}"` : ''} data-shots="${esc(`${key}:${index}`)}">${esc(draft?.text || '')}</textarea>${shotsHtml(`${key}:${index}`)}
+    <div class="q-send"></div>
+  </div>`;
+}
+
+const pickedIn = (question) => [...question.querySelectorAll('input:checked')].map((input) => input.value);
+/** What a question's picks and typed text add up to: typed text replaces a single pick and joins several. */
+function answerOf(question) {
+  const typed = question.querySelector('[name=answer]').value.trim();
+  const picked = pickedIn(question);
+  return 'multiple' in question.dataset ? [...picked, typed].filter(Boolean).join('; ') : typed || picked[0] || '';
+}
+const recommendedOf = (question) => [...question.querySelectorAll('input[data-recommended]')].map((input) => input.value).join('; ');
+
+/** Says under a question what goes to the agent, and offers Clear while a single pick is set. */
+function drawWillSend(question) {
+  const count = (shots.get(question.querySelector('[name=answer]').dataset.shots) || []).length;
+  const parts = [answerOf(question), count ? plural(count, 'picture') : ''].filter(Boolean);
+  question.querySelector('.q-send').textContent = `Will send: ${parts.join(' + ') || 'nothing, left to the agent'}`;
+  const clear = question.querySelector('[data-clear-pick]');
+  if (clear) clear.hidden = !pickedIn(question).length;
+}
+
+/** The questions of a run, in a pop-up. When it opens by itself, no option gets the focus: a key typed elsewhere would pick it. */
+function openQuestions(run, byItself = false) {
   const round = run.rounds.at(-1);
   const key = `${run.id}:${run.rounds.length}`;
   const draft = wfDrafts.get(key) || [];
   dialog.className = 'wide';
   dialog.innerHTML = `<form data-form="wf-answer" data-id="${esc(run.id)}" data-draft="${esc(key)}">
-    <h2>Questions before building</h2>
+    <h2 tabindex="-1">Questions before building</h2>
     <p class="dim">${esc(run.title)}</p>
-    ${round.questions.map((question, index) => `<label for="q-${index}">${index + 1}. ${esc(question)}</label><textarea id="q-${index}" name="answer" rows="2" data-shots="${esc(`${key}:${index}`)}">${esc(draft[index] || '')}</textarea>${shotsHtml(`${key}:${index}`)}`).join('')}
-    <div class="foot"><span class="dim">Leave one empty and the agent uses its judgement. Paste or drop pictures into any answer.</span><button type="button" class="btn" data-close>Later</button><button class="btn primary">Send answers</button></div>
+    ${round.questions.map((question, index) => questionHtml(question, index, key, draft[index])).join('')}
+    <div class="foot"><span class="dim">Leave one empty and the agent uses its judgement. Paste or drop pictures into any answer.</span><button type="button" class="btn" data-close>Later</button>${round.questions.some((question) => question.options?.some((option) => option.recommended)) ? '<button class="btn" data-go-recommended title="Sends the recommended options only, without your picks, text and pictures">Go with recommended options</button>' : ''}<button class="btn primary">Send answers</button></div>
   </form>`;
+  dialog.querySelectorAll('.q').forEach(drawWillSend);
   dialog.showModal();
-  dialog.querySelector('textarea')?.focus();
+  dialog.querySelector(byItself ? 'h2' : '.q input, .q textarea')?.focus();
 }
 
 // ---- the split of a task, to edit and decide on ----
@@ -1932,13 +1966,28 @@ function askNewQuestions() {
     const key = `${run.id}:${run.rounds?.length}`;
     if (run.stage !== 'questions' || wfAsked.has(key)) continue;
     wfAsked.add(key);
-    return openQuestions(run);
+    return openQuestions(run, true);
   }
 }
 
 dialog.addEventListener('input', (event) => {
   const form = event.target.closest('form[data-draft]');
-  if (form) wfDrafts.set(form.dataset.draft, [...form.querySelectorAll('[name=answer]')].map((field) => field.value));
+  if (!form) return;
+  const questions = [...form.querySelectorAll('.q')];
+  wfDrafts.set(form.dataset.draft, questions.map((question) => ({ picked: pickedIn(question), text: question.querySelector('[name=answer]').value })));
+  questions.forEach(drawWillSend);
+});
+dialog.addEventListener('click', (event) => {
+  const question = event.target.closest('[data-clear-pick]')?.closest('.q');
+  if (!question) return;
+  const input = question.querySelector('input:checked');
+  input.checked = false;
+  input.focus();
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+});
+// Enter on an option would send the whole form with the other questions still open.
+dialog.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && event.target.matches('.q input')) event.preventDefault();
 });
 dialog.addEventListener('close', () => {
   dialog.className = '';
@@ -2485,7 +2534,11 @@ document.addEventListener('submit', async (event) => {
     } else if (form.dataset.form === 'wf-plan') {
       ok = await act('workflow.planChange', { id: form.dataset.id, change: form.change.value }, 'Sent to the agent');
     } else if (form.dataset.form === 'wf-answer') {
-      ok = await act('workflow.answer', { id: form.dataset.id, answers: [...form.querySelectorAll('[name=answer]')].map(withShots) }, 'Answers sent');
+      const recommend = form.querySelector('[data-go-recommended]');
+      const answers = [...form.querySelectorAll('.q')].map((question) => (recommend && event.submitter === recommend ? recommendedOf(question) : withShots(question.querySelector('[name=answer]'), answerOf(question))));
+      if (recommend) recommend.disabled = true;
+      ok = await act('workflow.answer', { id: form.dataset.id, answers }, 'Answers sent');
+      if (recommend) recommend.disabled = false;
       if (ok) form.querySelectorAll('[name=answer]').forEach((field) => shots.delete(field.dataset.shots));
     } else {
       ok = await act('workflow.reportProblem', { id: form.dataset.id, problem: withShots(form.problem) }, 'Sent back to the builder');

@@ -22,7 +22,7 @@ const finished = () => ({
   plan: { files: ['lib/cart.js: round per line'], steps: ['test first'], risks: [], proof: ['node --test passes'] },
   planApprovedAt: T0 + 0.5 * H,
   planChanges: [{ text: 'cover the empty cart', at: T0 + 0.3 * H }],
-  rounds: [{ questions: ['Which currency?'], answers: ['EUR only'] }],
+  rounds: [{ questions: ['Which currency?', { text: 'Which rounding?', multiple: false, options: [{ label: 'Half up', recommended: true }] }], answers: ['EUR only', 'Half up'] }],
   worktree: { name: 'cart', branch: 'fix/cart' },
   builds: [{ summary: 'Rounded per line', at: T0 + H }],
   failingTest: { commit: 'abc1234', files: ['test/cart.test.js'] },
@@ -70,7 +70,7 @@ test('a finished run has a file per step, with its result on the first line', ()
   assert.match(files['README.md'], /^RESULT: MERGED/);
   assert.match(files['README.md'], /\| Time \| 4h 00m working, plus 1h 00m in manual testing \|/);
   assert.match(files['01-understand.md'], /^STATUS: UNDERSTOOD/);
-  assert.match(files['01-understand.md'], /\*\*Q1\.\*\* Which currency\?\n\n> EUR only/);
+  assert.match(files['01-understand.md'], /\*\*Q1\.\*\* Which currency\?\n\n> EUR only\n\n\*\*Q2\.\*\* Which rounding\?\n\n> Half up/);
   assert.match(files['02-plan.md'], /^STATUS: APPROVED[\s\S]*cover the empty cart/);
   assert.match(files['03-build.md'], /Commit `abc1234`: `test\/cart.test.js`\. The test was not changed afterwards\./);
   assert.match(files['05-manual.md'], /1 of 1 tests ticked[\s\S]*\*\*You:\*\* Why 0\.31\?/);

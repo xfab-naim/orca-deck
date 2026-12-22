@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cleanPlan, MAX_NITS, MAX_ROUNDS, needsReapproval, parseNumstat, planText, PROMPTS, riskTier, sensitiveMatchers, sortFindings, weakenedFiles, Workflows } from '../lib/workflow.mjs';
+import { cleanPlan, MAX_NITS, MAX_ROUNDS, needsReapproval, normalizeQuestion, parseNumstat, planText, PROMPTS, questionText, riskTier, sensitiveMatchers, sortFindings, weakenedFiles, Workflows } from '../lib/workflow.mjs';
 
 /** An engine with no Orca, GitHub or git behind it: agents and messages are only recorded, git answers what the test says. */
 function engine({ git = {}, statuses = [], settings = {} } = {}) {
@@ -243,4 +243,41 @@ test('prompts: the bug builder starts with a failing test, the pull request asks
   assert.match(review, /two subagents side by side/);
   assert.match(review, /"severity"/);
   assert.match(PROMPTS.review(inReview({ options: { agent: 'codex' } })), /Do two passes yourself/);
+});
+
+test('normalizeQuestion gives every question one shape', () => {
+  assert.deepEqual(normalizeQuestion({ text: 'Where?', multiple: false, options: [{ label: 'Header', recommended: true }, { label: 'Footer' }] }), { text: 'Where?', multiple: false, options: [{ label: 'Header', recommended: true }, { label: 'Footer', recommended: false }] });
+  const several = normalizeQuestion({ text: 'Which?', multiple: true, options: [{ label: 'CSV', recommended: true }, { label: 'PDF', recommended: true }, { label: ' ' }, { label: 3 }, null] });
+  assert.equal(several.multiple, true);
+  assert.deepEqual(several.options, [{ label: 'CSV', recommended: true }, { label: 'PDF', recommended: true }, { label: '3', recommended: false }], 'empty labels are dropped');
+  const free = { text: 'Why?', multiple: false, options: [] };
+  assert.deepEqual(normalizeQuestion('Why?'), free, 'a plain string');
+  assert.deepEqual(normalizeQuestion({ text: 'Why?' }), free, 'no options, and no "multiple"');
+  const one = normalizeQuestion({ text: 'Which?', options: [{ label: 'a' }, { label: 'b', recommended: true }, { label: 'c', recommended: true }] });
+  assert.deepEqual(one.options.map((option) => option.recommended), [false, true, false], 'a single choice keeps only the first recommendation');
+  assert.equal(questionText('Old one?'), 'Old one?');
+  assert.equal(questionText(one), 'Which?');
+});
+
+test('questions are stored in one shape, and the answers go back with the text of each question', async () => {
+  const runs = engine();
+  const run = baseRun();
+  runs.runs = [run];
+  await runs.handle(run, { event: 'questions', questions: [{ text: 'Which formats?', multiple: true, options: [{ label: 'CSV', recommended: true }, { label: 'PDF' }] }, 'Anything else?'] });
+  assert.equal(run.stage, 'questions');
+  assert.deepEqual(run.rounds[0].questions[1], { text: 'Anything else?', multiple: false, options: [] });
+  await runs.answer({ id: run.id, answers: ['CSV; PDF', ''] });
+  assert.equal(run.stage, 'understand');
+  assert.match(runs.told.at(-1).text, /Q: Which formats\?\nA: CSV; PDF\n\nQ: Anything else\?\nA: \(no answer;/);
+
+  Object.assign(run, { stage: 'questions', rounds: [{ questions: ['Saved before options?'], answers: null }] });
+  await runs.answer({ id: run.id, answers: ['Yes'] });
+  assert.match(runs.told.at(-1).text, /Q: Saved before options\?\nA: Yes/);
+});
+
+test('both prompts that may ask questions show the format with options', () => {
+  for (const prompt of [PROMPTS.understand(baseRun()), PROMPTS.planChange('smaller')]) {
+    assert.match(prompt, /"options":\[\{"label":"<answer>","recommended":true\}/);
+    assert.match(prompt, /offer 2 to 4 short answers/);
+  }
 });
