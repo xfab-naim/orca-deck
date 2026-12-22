@@ -1758,21 +1758,21 @@ function drawWillSend(question) {
   if (clear) clear.hidden = !pickedIn(question).length;
 }
 
-/** The questions of a run, in a pop-up. */
-function openQuestions(run) {
+/** The questions of a run, in a pop-up. When it opens by itself, no option gets the focus: a key typed elsewhere would pick it. */
+function openQuestions(run, byItself = false) {
   const round = run.rounds.at(-1);
   const key = `${run.id}:${run.rounds.length}`;
   const draft = wfDrafts.get(key) || [];
   dialog.className = 'wide';
   dialog.innerHTML = `<form data-form="wf-answer" data-id="${esc(run.id)}" data-draft="${esc(key)}">
-    <h2>Questions before building</h2>
+    <h2 tabindex="-1">Questions before building</h2>
     <p class="dim">${esc(run.title)}</p>
     ${round.questions.map((question, index) => questionHtml(question, index, key, draft[index])).join('')}
-    <div class="foot"><span class="dim">Leave one empty and the agent uses its judgement. Paste or drop pictures into any answer.</span><button type="button" class="btn" data-close>Later</button>${round.questions.some((question) => question.options?.some((option) => option.recommended)) ? '<button class="btn" data-go-recommended title="Sends the recommended options only, without your picks and text">Go with recommended options</button>' : ''}<button class="btn primary">Send answers</button></div>
+    <div class="foot"><span class="dim">Leave one empty and the agent uses its judgement. Paste or drop pictures into any answer.</span><button type="button" class="btn" data-close>Later</button>${round.questions.some((question) => question.options?.some((option) => option.recommended)) ? '<button class="btn" data-go-recommended title="Sends the recommended options only, without your picks, text and pictures">Go with recommended options</button>' : ''}<button class="btn primary">Send answers</button></div>
   </form>`;
   dialog.querySelectorAll('.q').forEach(drawWillSend);
   dialog.showModal();
-  dialog.querySelector('.q input, .q textarea')?.focus();
+  dialog.querySelector(byItself ? 'h2' : '.q input, .q textarea')?.focus();
 }
 
 // ---- the split of a task, to edit and decide on ----
@@ -1880,7 +1880,7 @@ function askNewQuestions() {
     const key = `${run.id}:${run.rounds?.length}`;
     if (run.stage !== 'questions' || wfAsked.has(key)) continue;
     wfAsked.add(key);
-    return openQuestions(run);
+    return openQuestions(run, true);
   }
 }
 
