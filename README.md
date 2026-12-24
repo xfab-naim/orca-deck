@@ -321,6 +321,37 @@ A piece marked `free` starts from main as soon as the limits on agents and memor
 
 The parent's card shows how many pieces are merged and one row a piece with its step and state; **Show run** jumps to the piece. **Cancel all** cancels every piece that is not finished. When the task came from a Jira ticket, the pop-up offers to create a sub-task under it for each piece; the piece then uses its sub-task's key in the pull request title.
 
+### Run records
+
+Every run keeps a record in the data folder, under `runs/<run id>/`: a Markdown file per step, a folder per bug-hunt round, and a copy of each agent's Claude Code session. The dashboard writes it as the run goes, from what it already knows, so the agents spend no extra tokens on it. Each file starts with a status line (`STATUS:`, `VERDICT:` or `RESULT:`), so a script or another agent can read the outcome without parsing the rest.
+
+```
+runs/wf-1a2b3c/
+  README.md            RESULT, links, time per step, agents and tokens, the task
+  01-understand.md     the task as given, questions and answers, the spec
+  02-plan.md           the plan and its approval (only when the plan was shown to you)
+  03-build.md          what was built, the failing test for a bug
+  04-selftest.md       the agent's own end-to-end test
+  05-manual.md         the manual tests and what went back and forth
+  06-pr.md             the pull request and its risk tier
+  round-1/review.md    VERDICT, findings by severity, the commit reviewed
+  round-1/fix.md       what the fixer did
+  07-finish.md         nits fixed at the end, bugs found but not fixed here
+  08-merge.md          review and merge checks, fixes after approval
+  history.md           every event of the run
+  sessions/            one file per agent: title, workspace, model, tokens, last report,
+                       and its transcript (builder.jsonl) when it ran in Claude Code
+  run.json             the run as the dashboard keeps it
+```
+
+**Record** on a run opens it on the page: the files on the left with their status, the file on the right, transcripts shown as what the agent was told, what it said and the tools it used. **Records** next to Projects lists every record, newest first. Removing a run from the list keeps its record.
+
+<img src="docs/screenshots/records/summary.png" alt="A run's record: the files on the left with their status, the summary on the right with the pull request, risk, time and tokens" width="720">
+
+<img src="docs/screenshots/records/review.png" alt="Bug hunt round 1 in a run's record: the important finding, a nit and a pre-existing bug" width="720">
+
+<img src="docs/screenshots/records/transcript.png" alt="The builder's transcript in a run's record: what it was told, what it said and the tools it ran" width="720">
+
 ## Projects
 
 A workflow runs in one Orca project, chosen in the **Project** list of the New task form and of a Jira ticket's
@@ -440,6 +471,7 @@ lib/stats.mjs       Tokens, memory and CPU per agent
 lib/jira.mjs        Jira tickets assigned to you
 lib/models.mjs      Model names to suggest for each agent
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
+lib/record.mjs      Run records: a Markdown file per step and the agents' transcripts
 lib/projects.mjs    Project settings, and what the agents are told about a project
 lib/review-loop.mjs The review loop: the queue, the agent pool and the pass timer
 lib/explain.mjs     The PR explainer: the agent's prompt, the file, posting it

@@ -12,6 +12,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ### Added
 
+- **Run records.** Every task workflow run keeps a record in the data folder under `runs/<run id>/`: a Markdown file per step (understand, plan, build, self-test, manual tests, pull request, each bug-hunt round's findings and fixes, finish, merge), the history, and a copy of each agent's Claude Code transcript, so nothing is lost when an agent session is replaced or closed. Each file starts with a status line. **Record** on a run, and **Records** next to Projects, show them on the page, also after the run is done or removed from the list.
 - The first agent's questions come with answers to pick, one or several per question, with the recommended ones tagged. You can still type your own answer, a line under each question shows what will be sent, and **Go with recommended options** accepts every recommendation in one click.
 - The task workflow follows more of the AI-native development playbook ([plan](docs/sdlc-plan.md)):
   - **A plan before the build.** The first agent writes a plan with the spec: the files that change, the order of work, the risks and how the work will be proven. The builder follows it. Tick "Show me the plan before anything is built" (per task, or as a project default) and the run waits for **Approve plan and build** or **Ask for changes**.
