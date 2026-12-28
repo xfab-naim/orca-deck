@@ -56,6 +56,7 @@
       <label class="check"><input type="checkbox" name="skipManual"> Skip manual testing: open the pull request after the agent's own test</label>
       <label class="check"><input type="checkbox" name="approvePlan"> Show me the plan before anything is built</label>
       <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
+      <div class="runner"><label>Priority<select name="priority"><option value="">From the task</option><option value="incident">Incident: goes first</option><option value="bug">Bug</option><option value="feature">Feature</option><option value="chore">Chore</option></select></label><label>Autonomy for this run<select name="autonomyLevel"><option value="">The project's</option><option value="1">1. Assisted</option><option value="2">2. Routine</option><option value="3">3. Ordinary code</option><option value="4">4. Proof</option><option value="5">5. Hands-off</option></select></label></div>
       <p class="dim">An agent first asks you questions here, then a new worktree and branch are created in the project from its latest default branch.</p>
       <div class="foot"><button type="button" class="btn" data-wf="new">Cancel</button><button class="btn primary">Start</button></div>
     </form>

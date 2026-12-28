@@ -948,3 +948,15 @@ form[data-form="wf-answer"] .foot > .dim { flex: 1 0 100%; } /* the hint above, 
 .dl-measures .dl-bad { font-size: inherit; color: var(--bad); }
 .dl-types { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 10px; }
 .dl-types select { padding: 3px 6px; font-size: 12.5px; }
+.dl-full { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.dl-full > summary { cursor: pointer; font-weight: 600; }
+.dl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 12px; margin: 8px 0; }
+.dl-grid label { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.dl-grid .dim { font-size: 11.5px; }
+.dl-held { border-left-color: var(--warn); }
+.dl-resume, .dl-approve { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin-top: 8px; }
+.dl-resume label { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.dl-org { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.dl-org label { display: flex; flex-direction: column; gap: 2px; }
+.dl-org label.check { flex-direction: row; }
+.dl-board li { line-height: 1.7; }

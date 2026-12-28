@@ -889,6 +889,7 @@ function openTicketWorkflow(ticket) {
     <label class="check"><input type="checkbox" name="skipManual"> Skip manual testing: open the pull request after the agent's own test</label>
     <label class="check"><input type="checkbox" name="approvePlan"> Show me the plan before anything is built</label>
     <label class="check"><input type="checkbox" name="skipPermissions"> Let the agents run tools without asking me each time</label>
+    <div class="runner"><label>Priority<select name="priority"><option value="">From the task</option><option value="incident">Incident: goes first</option><option value="bug">Bug</option><option value="feature">Feature</option><option value="chore">Chore</option></select></label><label>Autonomy for this run<select name="autonomyLevel"><option value="">The project's</option><option value="1">1. Assisted</option><option value="2">2. Routine</option><option value="3">3. Ordinary code</option><option value="4">4. Proof</option><option value="5">5. Hands-off</option></select></label></div>
     <div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Start</button></div>
   </form>`;
   dialog.showModal();
@@ -1009,10 +1010,14 @@ function laneBox(run) {
   const after = run.stage === 'done' && run.pr?.state === 'MERGED';
   const verdict = d.escape ? `<p class="error">Marked as an escape${d.escape.note ? `: ${esc(d.escape.note.replace(/[.\s]+$/, ''))}` : ''}. Turn it into a test or a rule, and a task to fix the cause.</p>`
     : d.spotCheck && !d.spotChecked ? `<p class="dl-spot">Spot check: one in twenty changes rated safe is looked at by a person. Was this one fine?</p>` : '';
-  const buttons = after && !d.escape ? `<div class="foot">${d.spotCheck && !d.spotChecked ? `<button class="btn" data-dl="spot" data-id="${esc(run.id)}">Looked at it, fine</button>` : ''}<button class="btn" data-dl="escape" data-id="${esc(run.id)}" title="A bad change that merged without anyone noticing">Mark as escape</button></div>` : '';
+  const revertable = after && run.options?.pipeline && !run.release?.revert && run.stage !== 'release';
+  const buttons = after && !d.escape ? `<div class="foot">${d.spotCheck && !d.spotChecked ? `<button class="btn" data-dl="spot" data-id="${esc(run.id)}">Looked at it, fine</button>` : ''}<button class="btn" data-dl="escape" data-id="${esc(run.id)}" title="A bad change that merged without anyone noticing">Mark as escape</button>${revertable ? `<button class="btn danger" data-dl="revert" data-id="${esc(run.id)}">Revert it</button>` : ''}</div>` : '';
+  const merged = d.merge ? `<p class="${d.merge.outcome === 'failed' ? 'error' : 'dim'}">${d.merge.outcome === 'failed' ? `Could not go to the merge queue: ${esc(d.merge.error || '')}` : `Sent to the merge queue ${ago(d.merge.at)} ago (${esc(d.merge.method)}, commit ${esc(String(d.merge.commit).slice(0, 9))})`}</p>` : '';
+  const handed = d.handoff ? `<p class="dim">Handed to ${esc(d.handoff.owner)} ${ago(d.handoff.at)} ago${d.handoff.backupAt ? `; the backup owner was asked ${ago(d.handoff.backupAt)} ago` : ''}.</p>` : '';
+  const gated = d.gateNote && !d.merge ? `<p class="dim">Not merged by itself yet: ${esc(d.gateNote)}.</p>` : '';
   return `<details class="dl-box dl-${esc(r.lane)}"${after ? '' : ' open'}>
-    <summary><span class="tag ${tone}">${esc(word)}</span> <span class="dim">Pipeline, report only${r.commit ? ` · ${esc(r.commit.slice(0, 9))}` : ''} · rules ${esc(r.ruleVersion)} · level ${esc(r.level)}</span></summary>
-    <p class="dim">${esc(about)} Nothing merges by itself yet: this is what the pipeline would do.</p>
+    <summary><span class="tag ${tone}">${esc(word)}</span> <span class="dim">Pipeline${run.options?.pipeline ? '' : ', report only'}${r.commit ? ` · ${esc(r.commit.slice(0, 9))}` : ''} · rules ${esc(r.ruleVersion)} · level ${esc(r.level)}</span></summary>
+    <p class="dim">${esc(about)} ${run.options?.pipeline ? '' : 'Nothing merges by itself yet: this is what the pipeline would do.'}</p>${merged}${handed}${gated}
     ${r.lane === 'auto' ? '' : `<ul class="dl-reasons">${r.reasons.map((reason) => `<li>${esc(reason)}</li>`).join('')}</ul>`}
     ${types ? `<div class="tags">${types}</div>` : ''}
     <ul class="dl-checks">${checks}</ul>${proof}
@@ -1040,22 +1045,42 @@ async function openPipeline() {
   const tightened = Object.entries(st.tightened || {}).flatMap(([remote, types]) => Object.keys(types).map((type) => ({ remote, type })));
   dialog.className = 'wide';
   dialog.innerHTML = `<div class="dl-page">
-    <h2>Delivery pipeline <span class="tag info">report only</span></h2>
-    <p class="dim">When a task's pull request is ready for review, a classifier runs its own checks on the exact commit and picks the lane it would take if merging were automatic. People still merge. This builds the record that automatic merging has to earn first.</p>
+    <h2>Delivery pipeline ${st.gates.some((item) => item.autoMerge) ? '<span class="tag good">merging by itself</span>' : st.gates.some((item) => item.enabled) ? '<span class="tag info">on, people merge</span>' : '<span class="tag info">report only</span>'}</h2>
+    <p class="dim">When a task's pull request is ready for review, a classifier runs its own checks on the exact commit and picks its lane: merge by itself, merge with proof, a person, or back to the builder. Projects with the whole pipeline on also get acceptance criteria, hidden acceptance tests, scheduling, limits, hand-off to owners, release and watch. Merging by itself is earned: 300 changes rated safe with no serious miss first.</p>
     <div class="dl-stop ${st.stopped ? 'on' : ''}">
       <div><b>${st.stopped ? 'All automatic merging and approving is stopped.' : 'Automatic approving is allowed.'}</b>
       <p class="dim">${st.stopped ? 'The review loop approves nothing, and every change is rated as needing a person.' : 'Stop it to halt the review loop’s automatic approvals at once and rate every change as needing a person.'}</p></div>
       <button class="btn ${st.stopped ? 'primary' : 'danger'}" data-dl="stop" data-stopped="${st.stopped ? '' : '1'}">${st.stopped ? 'Resume' : 'Stop all merging'}</button>
     </div>
+    ${st.pending.length ? `<h3>Waiting for a second admin</h3><ul class="dl-list">${st.pending.map((item) => `<li><b>${esc(item.scope === 'org' ? 'Organisation' : item.scope)}</b>: looser settings proposed by ${esc(item.by)} ${ago(item.at)} ago <span class="dim">(level ${esc(item.settings.autonomyLevel || '–')}${item.settings.pipeline?.autoMerge ? ', merges by itself' : ''})</span>
+      <form class="dl-approve" data-dl-form="approve" data-id="${esc(item.id)}"><input name="approver" placeholder="Second admin's name" required><button class="btn primary">Approve</button><button type="button" class="btn" data-dl="reject" data-id="${esc(item.id)}">Reject</button></form></li>`).join('')}</ul><p class="dim">A local dashboard can't check who is at the keyboard; the name is recorded with the change.</p>` : ''}
     <h3>Measures</h3>
     ${measureRows(st.overall)}
+    <p class="dim">Cost per merged change: ${st.cost.perMerged == null ? '–' : `about $${st.cost.perMerged.toFixed(2)}`} (${st.cost.merged} merged) · tasks queued because another task edited the same files: ${st.collisions}</p>
+    ${st.gates.length ? `<h3>Projects</h3><ul class="dl-list">${st.gates.map((item) => `<li><b>${esc(item.remote)}</b> ${item.enabled ? '<span class="tag good">pipeline on</span>' : '<span class="tag">report only</span>'}${item.autoMerge ? ' <span class="tag info">merges by itself</span>' : ''}<br><span class="dim">Merge by itself: ${item.auto.open ? 'allowed' : esc(item.auto.why)}. With proof: ${item.proof.open ? 'allowed' : esc(item.proof.why)}. This month about $${item.month.toFixed(2)}${item.monthLimit ? ` of $${item.monthLimit}` : ''}.</span></li>`).join('')}</ul>` : ''}
+    ${st.queued.length || st.held.length || st.merging.length || st.releases.length ? `<h3>In the pipeline</h3><ul class="dl-list">
+      ${st.queued.map((item) => `<li><span class="tag">queued</span> <a href="#" data-dl="show" data-id="${esc(item.id)}">${esc(item.title)}</a> <span class="dim">${esc(item.priority || '')} · ${esc(item.reason || '')}</span></li>`).join('')}
+      ${st.held.map((item) => `<li><span class="tag warn">stopped</span> <a href="#" data-dl="show" data-id="${esc(item.id)}">${esc(item.title)}</a> <span class="dim">${esc(item.why)}</span></li>`).join('')}
+      ${st.merging.map((item) => `<li><span class="tag ${item.outcome === 'failed' ? 'bad' : 'info'}">merge queue</span> <a href="#" data-dl="show" data-id="${esc(item.id)}">${esc(item.title)}</a> <span class="dim">${esc(item.outcome)}${item.error ? `: ${esc(item.error)}` : ''}</span></li>`).join('')}
+      ${st.releases.map((item) => `<li><span class="tag ${item.state === 'released' ? 'good' : ['regressed', 'failed'].includes(item.state) ? 'bad' : 'info'}">${esc(item.state)}</span> <a href="#" data-dl="show" data-id="${esc(item.id)}">${esc(item.title)}</a>${item.revert ? ` <a class="dim" href="${esc(item.revert.pr)}" target="_blank" rel="noopener">revert ↗</a>` : ''}</li>`).join('')}
+    </ul>` : ''}
     ${st.projects.length > 1 ? st.projects.map((item) => `<details><summary>${esc(item.remote)}</summary>${measureRows(item.measures)}</details>`).join('') : ''}
     ${st.spotChecks.length ? `<h3>Spot checks waiting</h3><ul class="dl-list">${st.spotChecks.map((item) => `<li><a href="#" data-dl="show" data-id="${esc(item.id)}">${esc(item.title)}</a>${item.pr ? ` <a href="${esc(item.pr)}" target="_blank" rel="noopener" class="dim">pull request ↗</a>` : ''}</li>`).join('')}</ul>` : ''}
     <h3>Escapes</h3>
-    ${st.escapes.length ? `<ul class="dl-list">${st.escapes.map((item) => `<li><b>${esc(item.title)}</b> <span class="dim">${esc(when(item.at))}, rated ${esc(LANE_WORDS[item.lane]?.[1] || item.lane)}</span>${item.note ? `<br>${esc(item.note)}` : ''}</li>`).join('')}</ul>` : '<p class="dim">None marked. Mark a merged change as an escape from its run when it turns out bad.</p>'}
+    ${st.escapes.length ? `<ul class="dl-list">${st.escapes.map((item) => `<li><b>${esc(item.title)}</b> <span class="dim">${esc(when(item.at))}, rated “${esc((LANE_WORDS[item.lane]?.[1] || item.lane).toLowerCase())}”</span>${item.note ? `<br>${esc(item.note)}` : ''}</li>`).join('')}</ul>` : '<p class="dim">None marked. Mark a merged change as an escape from its run when it turns out bad.</p>'}
     ${tightened.length ? `<h3>Made stricter after escapes</h3><ul class="dl-list">${tightened.map((item) => `<li>${esc(LANE_TYPES[item.type] || item.type)} in ${esc(item.remote)} <button class="btn" data-dl="untighten" data-remote="${esc(item.remote)}" data-type="${esc(item.type)}">Move back</button></li>`).join('')}</ul>` : ''}
     ${st.log.length ? `<details><summary>Pipeline log</summary><ul class="dl-list">${st.log.map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>` : ''}
-    <p class="dim">The autonomy level, per-type lanes and rules are set per project in Projects.</p>
+    <h3>Work board</h3>
+    ${st.board.length ? `<ul class="dl-list dl-board">${st.board.map((note) => `<li><span class="tag ${note.type === 'finding' ? 'warn' : note.type === 'blocked' ? 'bad' : 'info'}">${esc({ claim: 'Claim', contract: 'Contract change', finding: 'Finding', blocked: 'Blocked', handoff: 'Hand-off' }[note.type])}</span>${note.domain ? ` <span class="tag">${esc(note.domain)}</span>` : ''} ${esc(note.content)} <span class="dim">${esc(note.author)}, ${ago(note.at)} ago${note.expires && !note.confirmed ? `, expires in ${dur(Math.max(0, note.expires - Date.now()))}` : ''}</span>${note.type === 'finding' && !note.confirmed ? ` <button class="btn" data-dl="confirm" data-note="${esc(note.id)}">Confirm</button>` : ''} <button class="btn" data-dl="closeNote" data-note="${esc(note.id)}">Close</button></li>`).join('')}</ul>` : '<p class="dim">No notes. Tasks claim their files here, and post findings, contract changes, hand-offs and what blocks them. Notes are information only.</p>'}
+    <h3>Organisation settings</h3>
+    <form class="dl-org" data-dl-form="org">
+      <p class="dim">The default for every project. A project or a run may be stricter; looser only if allowed below.</p>
+      <label>Level<select name="autonomyLevel"><option value="">None (each project's own)</option>${Object.entries(LEVEL_WORDS).map(([key, words]) => `<option value="${key}"${Number(key) === Number(st.org.autonomyLevel) ? ' selected' : ''}>${key}. ${esc(words)}</option>`).join('')}</select></label>
+      <label>Rules for every project<textarea name="rules" rows="2" placeholder="lane person: **/migrations/** # owner=platform, reason=data, review=2027-06-01">${esc(st.org.rules || '')}</textarea></label>
+      <label class="check"><input type="checkbox" name="allowLooser"${st.org.allowLooser ? ' checked' : ''}> Projects and runs may be looser than this</label>
+      <div class="foot"><button class="btn primary">Save organisation settings</button></div>
+    </form>
+    <p class="dim">The autonomy level, per-type lanes, rules and the whole pipeline are set per project in Projects.</p>
     <div class="foot"><button type="button" class="btn" data-projects>Projects</button><button type="button" class="btn" data-close>Close</button></div>
   </div>`;
   if (!dialog.open) dialog.showModal();
@@ -1065,8 +1090,8 @@ async function openPipeline() {
 function pipelineSettings(set) {
   const level = set.autonomyLevel || 4;
   const over = set.laneOverrides || {};
-  return `<fieldset class="dl-settings"><legend>Delivery pipeline (report only)</legend>
-    <p class="dim pj-hint">What may merge without a person once merging is automatic. For now the classifier only rates each pull request; people still merge.</p>
+  return `<fieldset class="dl-settings"><legend>Delivery pipeline</legend>
+    <p class="dim pj-hint">What may merge without a person. Every pull request is rated by these settings; nothing merges by itself until "Merge by itself" is on below and the project's record allows it.</p>
     <label>Autonomy level<select name="autonomyLevel">${Object.entries(LEVEL_WORDS).map(([key, words]) => `<option value="${key}"${Number(key) === level ? ' selected' : ''}>${key}. ${esc(words)}</option>`).join('')}</select></label>
     <details><summary>A lane per type of change</summary>
       <div class="dl-types">${Object.entries(LANE_TYPES).map(([type, words]) => `<label>${esc(words)}<select name="lane-${type}"><option value="">From the level</option>${['auto', 'proof', 'person'].map((lane) => `<option value="${lane}"${over[type] === lane ? ' selected' : ''}>${{ auto: 'Merges by itself', proof: 'Needs proof', person: 'A person approves' }[lane]}</option>`).join('')}</select></label>`).join('')}</div>
@@ -1076,14 +1101,52 @@ function pipelineSettings(set) {
     <p class="dim pj-hint">One per line. <code>lane person: src/payments/**</code> or <code>lane proof: api/**</code> picks a stricter lane, <code>limit 300: src/legacy/</code> caps the size, <code>judgement: …</code> tells the bug hunter what to check, <code>guidance: …</code> tells the builder. Put <code>report</code> in front to try a rule without applying it. After <code>#</code>: <code>owner=…, reason=…, review=2027-06-01</code>. The repository's <code>.orca-deck/rules</code> on the main branch is read too.</p>
     <textarea id="pj-rules" name="rules" rows="4" placeholder="lane person: src/payments/** # owner=payments, reason=money moves, review=2027-06-01">${esc(set.rules || '')}</textarea>
     <div class="dl-preview-row"><button type="button" class="btn" data-dl="preview">Show the effect on past changes</button><span class="dl-preview dim"></span></div>
+    ${pipelineFields(set.pipeline || {})}
   </fieldset>`;
+}
+
+/** The whole pipeline: on or off, what it may do outside the dashboard, owners, domains, commands and limits. */
+function pipelineFields(p) {
+  const input = (name, label, hint, placeholder = '', type = 'text') => `<label>${label}<input name="pl-${name}" type="${type}" value="${esc(p[name] ?? '')}" placeholder="${esc(placeholder)}" autocomplete="off">${hint ? `<span class="dim">${hint}</span>` : ''}</label>`;
+  const check = (name, words) => `<label class="check"><input type="checkbox" name="pl-${name}"${p[name] ? ' checked' : ''}> ${words}</label>`;
+  return `<details class="dl-full"${p.enabled ? ' open' : ''}><summary>The whole pipeline${p.enabled ? ' <span class="tag good">on</span>' : ''}</summary>
+    ${check('enabled', 'Turn on the pipeline for new tasks: acceptance criteria, a person approves specs for new behaviour, hidden acceptance tests, scheduling, limits and the work board')}
+    ${check('autoMerge', 'Merge by itself: changes rated safe go to the merge queue once the record allows (looser: a second admin approves)')}
+    ${check('notifyOwners', 'Hand changes that need a person to their owner: a one-page summary on the pull request and a review request')}
+    ${check('skipGates', "Skip the phase gates (merge by itself before 300 changes are rated safe; looser: a second admin approves)")}
+    <div class="dl-grid">
+      ${input('owner', 'Owner', 'GitHub login asked when a change needs a person', 'alice')}
+      ${input('backupOwner', 'Backup owner', `asked after ${4} working hours`, 'bob')}
+      <label>Merge method<select name="pl-mergeMethod">${['squash', 'merge', 'rebase'].map((key) => `<option${(p.mergeMethod || 'squash') === key ? ' selected' : ''}>${key}</option>`).join('')}</select></label>
+      <label>Bug hunter's model<select name="pl-reviewerModel"><option value="">Same as the builder</option>${['sonnet', 'opus', 'haiku', 'fable'].map((key) => `<option${p.reviewerModel === key ? ' selected' : ''}>${key}</option>`).join('')}</select></label>
+    </div>
+    <label for="pl-domains">Domains</label>
+    <p class="dim pj-hint">One per line: <code>checkout: src/checkout/**, test/checkout/** # owner=alice, backup=bob</code>. A change should stay inside one; its owner is asked first.</p>
+    <textarea id="pl-domains" name="pl-domains" rows="2" placeholder="checkout: src/checkout/** # owner=alice, backup=bob">${esc(p.domains || '')}</textarea>
+    <div class="dl-grid">
+      ${input('testCommand', 'Acceptance test command', '<code>{files}</code> is replaced by the hidden test files', 'npx vitest run {files}')}
+      ${input('coverageCommand', 'Coverage command', 'prints the % of changed lines covered; gets ORCA_CHANGED_FILES', 'npm run coverage:changed')}
+      ${input('mutationCommand', 'Mutation test command', 'exit 0 when breaking a changed line makes a test fail', 'npx stryker run --incremental')}
+      ${input('releaseCommand', 'Release to a small group', 'gets ORCA_COMMIT; empty: merged means done', './deploy.sh canary $ORCA_COMMIT')}
+      ${input('promoteCommand', 'Release to everyone', 'after the healthy period', './deploy.sh all $ORCA_COMMIT')}
+      ${input('watchCommand', 'Watch command', 'prints {"errors":0,"crashes":0,"latency":120}; exit 2 means regression', './health.sh $ORCA_COMMIT')}
+      ${input('healthyDays', 'Healthy period, days', '', '3', 'number')}
+      ${input('regression', 'Regression threshold', 'a rise of this share is a clear regression', '0.2', 'number')}
+      ${input('maxParallel', 'Tasks at once in this project', '', 'no limit', 'number')}
+      ${input('maxPerDomain', 'Tasks at once per domain', '', 'no limit', 'number')}
+      ${input('costLimitTask', 'Cost limit per task, $', 'a task over it stops and waits for you', 'none', 'number')}
+      ${input('costLimitMonth', 'Cost limit per month, $', 'no new build starts once reached', 'none', 'number')}
+    </div>
+  </details>`;
 }
 
 /** The pipeline fields of a project settings form, as project.save takes them. */
 function pipelineSettingsOf(form) {
   const laneOverrides = {};
   for (const type of Object.keys(LANE_TYPES)) if (form[`lane-${type}`]?.value) laneOverrides[type] = form[`lane-${type}`].value;
-  return { autonomyLevel: Number(form.autonomyLevel.value), laneOverrides, rules: form.rules.value };
+  const pipeline = {};
+  for (const element of form.querySelectorAll('[name^="pl-"]')) pipeline[element.name.slice(3)] = element.type === 'checkbox' ? element.checked : element.value;
+  return { autonomyLevel: Number(form.autonomyLevel.value), laneOverrides, rules: form.rules.value, pipeline };
 }
 
 document.addEventListener('click', async (event) => {
@@ -1108,6 +1171,26 @@ document.addEventListener('click', async (event) => {
     if (note === null) return;
     if (await act('delivery.escape', { id: button.dataset.id, note }, 'Marked as an escape')) return readLive();
   }
+  if (kind === 'spec') {
+    const run = S.workflows.find((item) => item.id === button.dataset.id);
+    const spec = prompt('The new spec (the agent at work gets it, and the change is classified again):', run?.spec || '');
+    if (spec && (await act('workflow.changeSpec', { id: button.dataset.id, spec }, 'Spec changed'))) return readLive();
+    return;
+  }
+  if (kind === 'revert') {
+    const why = prompt('Why revert it? A revert pull request is opened, after reverting what depends on it.');
+    if (why === null) return;
+    if (await act('delivery.revert', { id: button.dataset.id, why }, 'Reverting')) return readLive();
+    return;
+  }
+  if (kind === 'cleanup') {
+    if (!confirm('Cancel this request? Open pieces stop, and each merged piece gets a revert pull request, newest first.')) return;
+    if (await act('delivery.cleanup', { id: button.dataset.id }, 'Cleaning up')) return readLive();
+    return;
+  }
+  if (kind === 'reject' && (await act('delivery.reject', { id: button.dataset.id }, 'Rejected'))) return openPipeline();
+  if (kind === 'confirm' && (await act('delivery.noteConfirm', { id: button.dataset.note }, 'Confirmed'))) return openPipeline();
+  if (kind === 'closeNote' && (await act('delivery.noteClose', { id: button.dataset.note }, 'Closed'))) return openPipeline();
   if (kind === 'show') {
     dialog.close();
     return showRun(button.dataset.id);
@@ -1124,10 +1207,27 @@ document.addEventListener('click', async (event) => {
   }
 }, true);
 
+// Forms of the pipeline: resume a stopped run, approve looser settings, the organisation's settings.
+document.addEventListener('submit', async (event) => {
+  const form = event.target.closest('[data-dl-form]');
+  if (!form) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const kind = form.dataset.dlForm;
+  if (kind === 'resume' && (await act('workflow.resume', { id: form.dataset.id, more: Number(form.more.value) || null }, 'Resumed'))) return readLive();
+  if (kind === 'approve' && (await act('delivery.approve', { id: form.dataset.id, approver: form.approver.value }, 'Approved'))) return openPipeline();
+  if (kind === 'org') {
+    const result = await act('delivery.org', { settings: { autonomyLevel: Number(form.autonomyLevel.value) || null, rules: form.rules.value, allowLooser: form.allowLooser.checked } }, 'Saved');
+    if (result?.pending) toast('Looser organisation settings wait for a second admin');
+    if (result) return openPipeline();
+  }
+}, true);
+
 // ---- task workflow ----------------------------------------------------------
 
 const WF_DOING = {
   understand: () => 'Reading the code to understand the task',
+  acceptance: () => 'Writing the hidden acceptance tests from the spec (the builder will not see them)',
   setup: () => 'Creating the worktree and branch from the latest main',
   build: (run) => (run.problem ? 'Working on what you sent back' : 'Building'),
   selftest: () => 'Testing end to end',
@@ -1141,7 +1241,7 @@ const WF_DOING = {
 // The graph: one node per step, in the order they run. Bug hunt and Fix bugs form the loop.
 const WF_NODES = [
   ['Understand', ['understand', 'questions', 'plan'], 'understand'],
-  ['Set up', ['setup'], null],
+  ['Set up', ['acceptance', 'queued', 'setup'], 'tester'],
   ['Build', ['build'], 'builder'],
   ['Self-test', ['selftest'], 'builder'],
   ['Manual test', ['manual'], null],
@@ -1149,7 +1249,7 @@ const WF_NODES = [
   ['Bug hunt', ['review'], 'reviewer'],
   ['Fix bugs', ['fix', 'reconsider'], 'fixer'],
   ['Ready for review', ['finish'], 'finisher'],
-  ['Review & merge', ['merge', 'prfix'], 'prfixer'],
+  ['Review & merge', ['merge', 'prfix', 'release'], 'prfixer'],
 ];
 const WF_ROUNDS = 3;
 // Stages where the run waits for the user, not an agent.
@@ -1177,7 +1277,7 @@ function wfProgress(run) {
   const inLoop = ['review', 'fix', 'reconsider'].includes(stage) ? Math.min((Math.max(run.round, 1) - 1 + (stage === 'review' ? 0 : 0.5)) / WF_ROUNDS, 1) : 0;
   const percent = Math.round(((step + inLoop) / total) * 100);
   const label = stage === 'done' ? `All ${total} steps done` : `Step ${step + 1} of ${total}: ${WF_NODES[Math.max(node, 0)][0]}${['review', 'fix'].includes(stage) ? `, round ${run.round} of ${WF_ROUNDS}` : ''}`;
-  const lost = !run.live && !['done', 'failed', 'cancelled', 'setup', 'merge', ...WF_YOU].includes(run.stage);
+  const lost = !run.live && !run.held && !['done', 'failed', 'cancelled', 'setup', 'merge', 'queued', 'release', ...WF_YOU].includes(run.stage);
   const idle = !lost && run.live && run.live.state !== 'working' && !['done', 'failed', 'cancelled', 'setup', 'merge', ...WF_YOU].includes(run.stage) && run.stuck;
   const state = run.stage === 'done' ? 'done' : run.stage === 'failed' ? 'failed' : run.stage === 'cancelled' ? 'stopped' : lost || idle ? 'failed' : WF_YOU.includes(run.stage) ? 'you' : 'running';
   const word = idle ? 'Stopped: the agent is not working' : lost ? 'Not running: agent session lost' : { done: 'Finished', failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
@@ -1366,6 +1466,29 @@ document.addEventListener('click', (event) => {
 /** What the run needs right now: an agent's progress, or something for the user to do. */
 function wfNow(run) {
   const id = esc(run.id);
+  const specButton = run.options?.pipeline && !['done', 'cancelled', 'failed', 'release'].includes(run.stage) ? `<button class="btn" data-dl="spec" data-id="${id}" title="The spec changed: the agent at work gets the new one, and the change is classified again">Change the spec</button>` : '';
+  if (run.held) {
+    return `<div class="wf-box dl-held"><b>Stopped at a limit</b>
+      <p>${esc(run.held.why)}. It waits for you; other tasks go on.</p>
+      <form class="dl-resume" data-dl-form="resume" data-id="${id}"><label>Add to its budget, in dollars <input name="more" type="number" min="1" step="1" placeholder="5"></label><button class="btn primary">Resume</button>${specButton}<button type="button" class="btn" data-wf="cancel" data-id="${id}">Cancel the task</button></form>
+    </div>`;
+  }
+  if (run.stage === 'queued') {
+    return `<div class="wf-box"><b>Queued</b> <span class="tag">${esc(run.priority || run.kind || 'task')}</span>
+      <p class="dim">${esc((run.queued?.reason || 'waiting for room').replace(/^./, (c) => c.toUpperCase()))}. It starts by itself when there is room; incidents go first, and waiting raises a task's place over time.</p>
+      <div class="foot"><span class="dim">Queued ${run.queued?.at ? `${ago(run.queued.at)} ago` : ''}</span>${specButton}</div></div>`;
+  }
+  if (run.stage === 'release') {
+    const rel = run.release || {};
+    const words = { pending: 'Starting the release', canary: 'Released to a small group, being watched', regressed: 'Regressed: being reverted', failed: 'The release needs a person', released: 'Released to everyone' }[rel.state] || rel.state;
+    return `<div class="wf-box"><b>Merged. ${esc(words)}</b>
+      ${rel.commit ? `<p class="dim">Commit ${esc(rel.commit.slice(0, 9))}${rel.startedAt ? ` · released ${ago(rel.startedAt)} ago` : ''}${rel.watchedAt ? ` · last watched ${ago(rel.watchedAt)} ago` : ''}</p>` : ''}
+      ${rel.last ? `<p>Last watch: ${esc(Object.entries(rel.last).map(([key, value]) => `${key} ${value}`).join(', '))}</p>` : ''}
+      ${rel.error ? `<p class="error">${esc(rel.error)}</p>` : ''}${rel.why ? `<p class="error">${esc(rel.why)}</p>` : ''}
+      ${rel.revert ? `<p>Reverted with <a href="${esc(rel.revert.pr)}" target="_blank" rel="noopener">${esc(rel.revert.pr)}</a>: ${esc(rel.revert.why)}</p>` : ''}
+      ${laneBox(run)}
+      <div class="foot">${run.pr?.url ? `<a class="btn" href="${esc(run.pr.url)}" target="_blank" rel="noopener">Pull request ↗</a>` : ''}${rel.revert ? '' : `<button class="btn danger" data-dl="revert" data-id="${id}">Revert it</button>`}</div></div>`;
+  }
   if (run.stage === 'questions') {
     const round = run.rounds.at(-1);
     return `<div class="wf-box">
@@ -1434,7 +1557,7 @@ function wfNow(run) {
       ${run.risk ? `<p class="dim">${riskTag(run)} ${esc(run.risk.reasons.join('; '))}.${run.risk.tier === 'high' ? ' High risk: it should get two approvals before it is merged.' : ''}</p>` : ''}
       ${laneBox(run)}
       <div class="foot"><span class="dim">${m.checkedAt ? `Last checked ${ago(m.checkedAt)} ago, next ${next ? `in ${dur(next)}` : 'now'}` : 'Not checked yet'}${m.fixes ? ` · ${plural(m.fixes, 'fixing round')} so far` : ''}</span>
-        ${run.pr?.url ? `<a class="btn" href="${esc(run.pr.url)}" target="_blank" rel="noopener">Open pull request ↗</a>` : ''}<button class="btn" data-wf="checkMerge" data-id="${id}">Check now</button></div>
+        ${run.pr?.url ? `<a class="btn" href="${esc(run.pr.url)}" target="_blank" rel="noopener">Open pull request ↗</a>` : ''}${specButton}<button class="btn" data-wf="checkMerge" data-id="${id}">Check now</button></div>
     </div>`;
   }
   if (run.stage === 'done') return `<div class="wf-box"><span class="word good">${run.pr?.state === 'MERGED' ? 'Merged.' : 'Ready for review.'}</span> <a href="${esc(run.pr?.url)}" target="_blank" rel="noopener">${esc(run.pr?.url)}</a>${laneBox(run)}</div>`;
@@ -1442,7 +1565,7 @@ function wfNow(run) {
   if (run.stage === 'failed') return `<div class="wf-box"><div class="error">${esc(run.error)}${run.parent && !run.worktree ? ` <button class="btn" data-wf="startPiece" data-id="${id}">Try again</button>` : ''}${run.worktree && run.lastStage ? ` <button class="btn" data-wf="retry" data-id="${id}" title="Go back to the ${esc(run.lastStage)} step: its instructions are sent again, or a new agent continues from what is in the worktree">Try again</button>` : ''}</div></div>`;
 
   const live = run.live;
-  const watch = live ? `<button class="btn" data-focus="${esc(live.agentId)}">Watch in Orca</button>` : '';
+  const watch = `${live ? `<button class="btn" data-focus="${esc(live.agentId)}">Watch in Orca</button>` : ''}${specButton}`;
   let trouble = '';
   if (run.waitingOn?.length && !run.stuck) {
     const names = run.waitingOn.map((item) => `<b>${esc(item.name)}</b>${item.since ? `<span class="dim"> · running ${dur(Date.now() - item.since)}</span>` : ''}`).join(', ');
@@ -1555,7 +1678,7 @@ function wfParentCard(run) {
       ${run.ticket ? `<a class="tag info" href="${esc(run.ticket.url)}" target="_blank" rel="noopener">${esc(run.ticket.key)}</a>` : ''}
       <span class="spacer"></span>
       <button class="btn quiet" data-record="${id}" title="The run's record: a file per step and each agent's transcript">Record</button>
-      <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}" title="${ended ? 'Removes this card; the pieces stay' : 'Cancels every piece that is not finished'}">${ended ? 'Remove' : 'Cancel all'}</button>
+      <button class="btn quiet" data-wf="${ended ? 'remove' : 'cancel'}" data-id="${id}" title="${ended ? 'Removes this card; the pieces stay' : 'Cancels every piece that is not finished'}">${ended ? 'Remove' : 'Cancel all'}</button>${!ended && run.options?.pipeline && merged ? `<button class="btn quiet" data-dl="cleanup" data-id="${id}" title="Cancels the request: open pieces stop, and merged pieces are removed with revert pull requests">Cancel and remove merged pieces</button>` : ''}
     </div>
     <div class="progress ${run.stage === 'done' ? 'done' : run.stage === 'cancelled' ? 'stopped' : 'running'}">
       <div class="progress-text"><b>${merged} of ${total}</b><span>pieces merged</span><span class="dim">${run.stage === 'done' ? 'Finished' : run.stage === 'cancelled' ? 'Cancelled' : `${pieces.filter((piece) => pieceState(piece)[0] === 'run').length} at work · ${pieces.filter((piece) => piece.stage === 'waiting').length} waiting`}${tokens ? ` · ${short(tokens)} tokens` : ''}</span></div>
@@ -1699,14 +1822,14 @@ function renderWorkflows() {
 
 let wfView = localStorage.getItem('deck-wf-view') === 'board' ? 'board' : 'list';
 const TB_COLUMNS = [
-  { key: 'plan', title: 'Planning', stages: ['understand', 'questions', 'plan', 'split', 'setup', 'waiting'] },
+  { key: 'plan', title: 'Planning', stages: ['understand', 'questions', 'plan', 'split', 'acceptance', 'queued', 'setup', 'waiting'] },
   { key: 'build', title: 'In progress', stages: ['build'] },
   { key: 'test', title: 'Testing', stages: ['selftest', 'manual'] },
-  { key: 'review', title: 'In review', stages: ['pr', 'review', 'fix', 'reconsider', 'finish', 'merge', 'prfix'] },
+  { key: 'review', title: 'In review', stages: ['pr', 'review', 'fix', 'reconsider', 'finish', 'merge', 'prfix', 'release'] },
   { key: 'done', title: 'Done', stages: ['done'] },
 ];
 const TB_DONE_SHOWN = 8;
-const TB_WORDS = { understand: 'Reading the code', questions: 'Questions for you', plan: 'Plan to approve', reconsider: 'Reconsider the approach', split: 'Split to approve', setup: 'Setting up', waiting: 'Waiting for earlier pieces', build: 'Building', selftest: 'Agent is testing', manual: 'Your turn to test', pr: 'Opening the pull request', review: 'Being reviewed', fix: 'Fixing review notes', finish: 'Finishing', merge: 'Waiting for review and merge', prfix: 'Fixing what reviewers found', done: 'Done' };
+const TB_WORDS = { acceptance: 'Writing hidden tests', queued: 'Queued', release: 'Releasing', understand: 'Reading the code', questions: 'Questions for you', plan: 'Plan to approve', reconsider: 'Reconsider the approach', split: 'Split to approve', setup: 'Setting up', waiting: 'Waiting for earlier pieces', build: 'Building', selftest: 'Agent is testing', manual: 'Your turn to test', pr: 'Opening the pull request', review: 'Being reviewed', fix: 'Fixing review notes', finish: 'Finishing', merge: 'Waiting for review and merge', prfix: 'Fixing what reviewers found', done: 'Done' };
 const TB_NEEDS_YOU = new Set(['questions', 'plan', 'split', 'manual', 'reconsider', 'failed']);
 
 /** The stage a run counts as on the board: for a failed run, the step it failed at. */
@@ -2670,7 +2793,7 @@ document.addEventListener('submit', async (event) => {
         dialog.close();
       }
     } else if (form.dataset.form === 'wf-start') {
-      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, approvePlan: form.approvePlan.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will appear here.');
+      ok = await act('workflow.start', { task: withShots(form.task), askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, approvePlan: form.approvePlan.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form), priority: form.priority?.value || null, autonomyLevel: Number(form.autonomyLevel?.value) || null }, 'Started. Questions will appear here.');
       if (ok) {
         shots.delete('task');
         drawShots('task');
@@ -2707,7 +2830,9 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (form.dataset.form === 'project') {
-    if (await act('project.save', { remote: form.dataset.remote, settings: projectSettingsOf(form) }, 'Project settings saved')) {
+    const saved = await act('project.save', { remote: form.dataset.remote, settings: projectSettingsOf(form) }, 'Project settings saved');
+    if (saved?.pending) toast('Looser pipeline settings wait for a second admin on the Pipeline page');
+    if (saved) {
       await refresh('agents');
       openProjects();
     }
@@ -2724,7 +2849,7 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (form.dataset.form === 'ticket') {
-    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, approvePlan: form.approvePlan.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form) }, 'Started. Questions will pop up here.')) {
+    if (await act('workflow.startFromTicket', { key: form.dataset.key, askBeforePr: form.askBeforePr.checked, skipManual: form.skipManual.checked, approvePlan: form.approvePlan.checked, skipPermissions: form.skipPermissions.checked, runner: runnerOf(form), project: projectOf(form), priority: form.priority?.value || null, autonomyLevel: Number(form.autonomyLevel?.value) || null }, 'Started. Questions will pop up here.')) {
       dialog.close();
       readLive();
       scrollTo({ top: 0, behavior: 'smooth' });

@@ -10,7 +10,9 @@ import { HOME, VERSION, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { Projects } from './lib/projects.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
-import { DeliveryState, LEVELS, TYPES, measures, policyOf, preview } from './lib/delivery.mjs';
+import { DeliveryState, LEVELS, TYPES, gate, isLooser, measures, policyOf, preview } from './lib/delivery.mjs';
+import { Board } from './lib/board.mjs';
+import { Pipeline } from './lib/pipeline.mjs';
 import { GH, approve, latestReviewFindings, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
@@ -263,9 +265,12 @@ const projects = new Projects(join(HOME, 'projects.json'));
 const records = new Records(join(HOME, 'runs'));
 // The delivery pipeline's stop switch and escape tightening (lib/delivery.mjs).
 const delivery = new DeliveryState(join(HOME, 'delivery.json'));
+// The work board: typed notes tasks share (lib/board.mjs).
+const board = new Board(join(HOME, 'board.json'));
 const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca, () => refresh('orca'), {
   projects,
   delivery,
+  board,
   record: records,
   // A piece of a split task starts only when the limits leave room for one more agent.
   room() {
@@ -283,6 +288,22 @@ const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca,
     return pr && reviews.some((review) => review.key === pr.key && review.status === 'running') ? 'an agent started from the dashboard is working on this pull request' : null;
   },
 });
+
+// The delivery pipeline after the classifier: queue, limits, merge queue, hand-off, release, watch, revert.
+const pipeline = new Pipeline({ workflows, delivery, board, projects, home: HOME });
+workflows.hooks.pipeline = pipeline;
+
+/**
+ * Saves settings, holding back what makes them looser: that waits for a second admin. scope: "org" or a
+ * project's remote. Returns what was saved and what waits.
+ */
+function saveDelivery(scope, before, after, by, apply) {
+  if (!isLooser(before, after)) return { saved: apply(after), pending: null };
+  const kept = { ...after, autonomyLevel: before.autonomyLevel, laneOverrides: before.laneOverrides, rules: before.rules };
+  if (scope !== 'org') kept.pipeline = { ...(after.pipeline || {}), autoMerge: !!before.pipeline?.autoMerge, skipGates: !!before.pipeline?.skipGates };
+  const saved = apply(kept);
+  return { saved, pending: delivery.propose(scope, after, by) };
+}
 
 // ---- actions ---------------------------------------------------------------
 
@@ -321,20 +342,21 @@ const actions = {
     const pr = need(findPr(key), 'Unknown pull request');
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
-  'workflow.start': ({ task, askBeforePr, skipManual, approvePlan, skipPermissions, runner, project }) => (needRoom(), workflows.start({ task, askBeforePr, skipManual, approvePlan, skipPermissions, project, runner: runnerFrom(runner, installedAgents) })),
+  'workflow.start': ({ task, askBeforePr, skipManual, approvePlan, skipPermissions, runner, project, priority, autonomyLevel }) => (needRoom(), workflows.start({ task, askBeforePr, skipManual, approvePlan, skipPermissions, project, priority, autonomyLevel, runner: runnerFrom(runner, installedAgents) })),
   /** Saves what the user set for a project (by its GitHub remote); the workflow's agents read it at every step. */
-  'project.save'({ remote, settings }) {
+  'project.save'({ remote, settings, by }) {
     need(workflows.projects(slices.orca).some((item) => item.remote === remote), 'Orca has no project with that remote');
-    const saved = projects.set(remote, settings);
+    // Looser pipeline settings wait for a second admin; the rest is saved at once.
+    const { saved, pending } = saveDelivery(remote, projects.get(remote), settings, by || slices.github.viewer, (value) => projects.set(remote, value));
     slices.orca.projects = workflows.projects(slices.orca);
-    return saved;
+    return pending ? { ...saved, pending: true } : saved;
   },
   'project.forget'({ remote }) {
     projects.remove(remote);
     slices.orca.projects = workflows.projects(slices.orca);
   },
   /** A workflow run of its own for one Jira ticket: the ticket's text is the task. */
-  'workflow.startFromTicket'({ key, askBeforePr, skipManual, approvePlan, skipPermissions, runner, project }) {
+  'workflow.startFromTicket'({ key, askBeforePr, skipManual, approvePlan, skipPermissions, runner, project, priority, autonomyLevel }) {
     const ticket = need(slices.jira.tickets.find((item) => item.key === key), 'Unknown ticket; refresh the Jira list');
     need(!workflows.list().some((run) => run.ticket?.key === key && !['done', 'cancelled', 'failed'].includes(run.stage)), `A workflow for ${key} is already running`);
     needRoom();
@@ -347,7 +369,7 @@ const actions = {
       '',
       `Put the ticket key ${ticket.key} in the pull request title.`,
     ].join('\n');
-    return workflows.start({ task, askBeforePr, skipManual, approvePlan, skipPermissions, project, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
+    return workflows.start({ task, askBeforePr, skipManual, approvePlan, skipPermissions, project, priority, autonomyLevel, runner: runnerFrom(runner, installedAgents), title: `${ticket.key} ${ticket.title}`, ticket: { key: ticket.key, url: ticket.url } });
   },
   // These put a waiting run's agent back to work, so they need a free place too.
   'workflow.answer': (body) => (needSlot(), workflows.answer(body)),
@@ -384,7 +406,12 @@ const actions = {
   'workflow.split': (body) => workflows.splitApprove(body).then((run) => ({ id: run.id })),
   'workflow.keepWhole': (body) => (needSlot(), workflows.splitDecline(body)),
   'workflow.startPiece': (body) => workflows.startPiece(body),
-  'workflow.cancel': (body) => workflows.cancel(body),
+  'workflow.cancel': async (body) => {
+    await workflows.cancel(body);
+    board.endTask(body.id);
+  },
+  'workflow.resume': (body) => workflows.resume(body),
+  'workflow.changeSpec': (body) => workflows.changeSpec(body),
   'workflow.remove': (body) => workflows.remove(body),
   // The delivery pipeline, report only: what the classifier decided, the measures, the stop switch.
   'delivery.status'() {
@@ -398,7 +425,58 @@ const actions = {
       projects: remotes.map((remote) => ({ remote, measures: measures(runs.filter((run) => run.project?.remote === remote)) })),
       escapes: runs.filter((run) => run.delivery?.escape).map((run) => ({ id: run.id, title: run.title, pr: run.pr?.url || null, at: run.delivery.escape.at, note: run.delivery.escape.note, lane: run.delivery.result?.lane })),
       spotChecks: runs.filter((run) => run.delivery?.spotCheck && !run.delivery.spotChecked && !run.delivery.escape).map((run) => ({ id: run.id, title: run.title, pr: run.pr?.url || null })),
+      queued: runs.filter((run) => run.stage === 'queued').map((run) => ({ id: run.id, title: run.title, priority: run.priority || run.kind || null, reason: run.queued?.reason, at: run.queued?.at })),
+      held: runs.filter((run) => run.held).map((run) => ({ id: run.id, title: run.title, why: run.held.why })),
+      merging: runs.filter((run) => run.delivery?.merge && run.stage === 'merge').map((run) => ({ id: run.id, title: run.title, pr: run.pr?.url, ...run.delivery.merge })),
+      releases: runs.filter((run) => run.release && (run.stage === 'release' || Date.now() - (run.release.at || 0) < 14 * 86_400_000)).map((run) => ({ id: run.id, title: run.title, pr: run.pr?.url, ...run.release })),
+      board: board.list(),
+      gates: remotes.map((remote) => {
+        const own = runs.filter((run) => run.project?.remote === remote);
+        const skip = !!projects.get(remote).pipeline?.skipGates;
+        return { remote, enabled: !!projects.get(remote).pipeline?.enabled, autoMerge: !!projects.get(remote).pipeline?.autoMerge, auto: gate(own, 'auto', skip), proof: gate(own, 'proof', skip), month: pipeline.monthCost(remote), monthLimit: projects.get(remote).pipeline?.costLimitMonth || null };
+      }),
+      cost: (() => {
+        const merged = runs.filter((run) => run.pr?.state === 'MERGED');
+        const total = merged.reduce((sum, run) => sum + pipeline.costOf(run), 0);
+        return { perMerged: merged.length ? total / merged.length : null, merged: merged.length };
+      })(),
+      collisions: runs.filter((run) => (run.log || []).some((entry) => /^Queued: another task is editing the same files/.test(entry.text))).length,
     };
+  },
+  /** The organisation's settings, the default for every project. Looser ones wait for a second admin. */
+  'delivery.org'({ settings, by }) {
+    return saveDelivery('org', delivery.org, settings || {}, by || slices.github.viewer, (value) => delivery.setOrg(value));
+  },
+  /** A second admin approves looser settings someone else proposed. */
+  'delivery.approve'({ id, approver }) {
+    const change = delivery.approve(id, approver);
+    if (change.scope === 'org') delivery.setOrg(change.settings);
+    else {
+      projects.set(change.scope, change.settings);
+      slices.orca.projects = workflows.projects(slices.orca);
+    }
+    return delivery.status();
+  },
+  'delivery.reject'({ id }) {
+    delivery.reject(id);
+    return delivery.status();
+  },
+  'delivery.noteConfirm': ({ id }) => board.confirm(id),
+  'delivery.noteClose': ({ id }) => board.close(id),
+  /** A person reverts a merged change (and what depends on it) with revert pull requests. */
+  async 'delivery.revert'({ id, why }) {
+    const run = need(workflows.list().find((item) => item.id === id), 'Unknown workflow run');
+    need(run.pr?.state === 'MERGED', 'Only a merged change can be reverted');
+    await pipeline.revert(workflows.get(id), typeof why === 'string' && why.trim() ? why.trim().slice(0, 300) : 'reverted by a person');
+    return workflows.get(id).release?.revert || null;
+  },
+  /** A cancelled request: its open pieces stop and its merged pieces are reverted. */
+  async 'delivery.cleanup'({ id }) {
+    const run = workflows.get(id);
+    need(run.stage === 'parent' || workflows.piecesOf(run).length, 'Only a split request has pieces to clean up');
+    const reverted = await pipeline.cleanUp(run);
+    await workflows.cancel({ id }).catch(() => null);
+    return { reverted };
   },
   'delivery.stop'({ stopped, why }) {
     delivery.setStopped(!!stopped, typeof why === 'string' ? why.trim().slice(0, 300) : '');
@@ -791,6 +869,7 @@ server.listen(PORT, HOST, () => {
     const began = Date.now();
     await refresh('orca');
     workflows.tick().catch((error) => console.error(`workflow: ${error.message}`));
+    pipeline.tick().catch((error) => console.error(`pipeline: ${error.message}`));
     reviewLoop.tick().catch((error) => console.error(`review loop: ${error.message}`));
     // A slow answer means Orca is busy; ask it less often instead of piling on, but never wait
     // more than 30 s: one slow answer once put the next look minutes away and runs sat still.
