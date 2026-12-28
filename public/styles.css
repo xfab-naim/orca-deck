@@ -960,3 +960,70 @@ form[data-form="wf-answer"] .foot > .dim { flex: 1 0 100%; } /* the hint above, 
 .dl-org label { display: flex; flex-direction: column; gap: 2px; }
 .dl-org label.check { flex-direction: row; }
 .dl-board li { line-height: 1.7; }
+
+/* ---- the step bar of a pipeline run ----
+   Two rows on one grid of six columns, so the arrow from Classify (column 1) back to Build (column 4) finds
+   both by CSS alone. --pb-half is half a column of a box four columns wide: from its edge to a node's middle. */
+.pb { --pb-gap: 14px; --pb-half: calc((100% - 3 * var(--pb-gap)) / 8); display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); column-gap: var(--pb-gap); margin: 12px 0; padding-bottom: 14px; }
+.pb-group { display: contents; }
+.pb-title { margin: 0 0 6px; color: var(--dim); font-size: 11px; font-weight: 600; }
+.pb-t1 { grid-area: 1 / 1 / 2 / -1; }
+.pb-t2 { grid-area: 4 / 1; }
+.pb-t3 { grid-area: 4 / 2 / 5 / -1; }
+.pb .node { position: relative; flex: 1 1 0; min-width: 0; align-self: start; }
+.pb-intake, .pb-plan, .pb-schedule, .pb-build, .pb .loop { grid-row: 2; }
+.pb .pb-build { align-self: stretch; } /* the arrow below starts at its bottom edge */
+.pb .loop { grid-column: 5 / 7; min-width: 0; align-self: start; }
+.pb-classify, .pb-merge, .pb-small, .pb-everyone, .pb-watch, .pb-learn { grid-row: 5; }
+.pb-classify { grid-column: 1; }
+.pb-group > .node::after { content: ''; position: absolute; left: calc(100% + 1px); top: 16px; width: var(--pb-gap); height: 2px; background: var(--line); }
+.pb-group > .node.done::after { background: var(--good); }
+.pb-group > .pb-watch:last-child::after, .pb-group > .pb-learn::after { display: none; }
+.pb-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin-top: 3px; font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
+.pb .node small { white-space: normal; }
+.pb .node small:empty { display: none; }
+.pb-parts { list-style: none; margin: 5px 0 0; padding: 0; font-size: 11px; line-height: 1.5; color: var(--dim); }
+.pb-parts span { display: inline-block; width: 14px; font-weight: 700; }
+.pb-parts .done span { color: var(--good); }
+.pb-parts .running, .pb-parts .you, .pb-parts .failed { color: var(--text); font-weight: 600; }
+.pb-parts .running span { color: var(--warn); }
+.pb-parts .you span { color: var(--attn); }
+.pb-parts .failed span { color: var(--bad); }
+.pb-lane { border-left-width: 3px; }
+.pb-lane.dl-auto, .pb-lane.dl-proof { border-left-color: var(--good); }
+.pb-lane.dl-person { border-left-color: var(--warn); }
+.pb-lane.dl-back { border-left-color: var(--bad); }
+.pb-lane.dl-waiting { border-left-color: var(--working); }
+/* Up from Classify, along the strip between the rows, and up into Build. */
+.pb-back { --pb-arrow: var(--btn-line); position: relative; grid-area: 3 / 1 / 5 / 5; min-height: 46px; margin: 0 var(--pb-half); pointer-events: none; background: repeating-linear-gradient(var(--pb-arrow) 0 5px, transparent 5px 9px) 0 20px / 2px 100% no-repeat; }
+.pb-back.on { --pb-arrow: var(--warn); }
+.pb-back.used { --pb-arrow: var(--good); }
+.pb-back::before { content: ''; position: absolute; inset: 4px 0 auto; height: 16px; border: 2px dashed var(--pb-arrow); border-width: 0 2px 2px 0; }
+.pb-back::after { content: ''; position: absolute; right: -4px; top: 0; border: 5px solid transparent; border-bottom-color: var(--pb-arrow); border-top-width: 0; }
+.pb-back span { position: absolute; left: 50%; top: 11px; transform: translateX(-50%); padding: 0 6px; background: var(--panel); color: var(--dim); font-size: 11px; white-space: nowrap; }
+.pb-back.on span, .pb-revert.on span { color: var(--text); font-weight: 600; }
+.pb .pb-revert { grid-area: 6 / 2 / 7 / 6; margin: 5px var(--pb-half) 0; border-style: dashed; border-top: 0; }
+.pb .pb-revert.on { border-color: var(--bad); }
+.pb .pb-revert.on::before { border-bottom-color: var(--bad); }
+/* Too narrow for six columns: the nodes wrap inside their group, and the arrows become words. */
+@container (max-width: 860px) {
+  .pb { display: block; }
+  .pb-group { display: flex; flex-wrap: wrap; gap: 8px var(--pb-gap); margin-top: 12px; }
+  .pb-title { flex: 1 0 100%; margin: 0; }
+  .pb-group > .node { flex: 1 1 140px; max-width: 220px; }
+  .pb-group > .node::after { display: none; }
+  .pb .loop { flex: 2 1 260px; }
+  .pb-back, .pb .pb-revert { min-height: 0; height: auto; margin: 8px 0 0; border: 0; background: none; }
+  .pb-back::before, .pb-back::after, .pb .pb-revert::before { display: none; }
+  .pb-back span, .pb-revert span { position: static; transform: none; padding: 0; font-size: 11px; }
+  .pb-back span::before, .pb-revert span::before { content: '↑ '; }
+  .pb-back.used span { color: var(--good); }
+  .pb-revert.on span { color: var(--bad); }
+}
+@media (max-width: 700px) {
+  .pb-group { flex-direction: column; flex-wrap: nowrap; gap: 10px; }
+  .pb-group > .node { flex: none; max-width: none; }
+  .pb-group > .node:not(:last-child)::after { display: block; left: 16px; top: calc(100% + 1px); width: 2px; height: 10px; }
+  .pb .loop { flex: none; }
+  .pb .loop .node { flex: none; }
+}
