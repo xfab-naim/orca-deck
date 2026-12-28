@@ -92,6 +92,14 @@ test('accepting a split makes a run per piece; a dependent piece waits until the
   assert.equal(run.stage, 'done');
 });
 
+test("pieces whose branches become the same with the project's prefix get their number", async () => {
+  const projects = { get: () => ({ branchPrefix: 'feat/' }) };
+  const runs = engine({ projects });
+  const run = proposed(runs, [piece('A', [], { branch: 'feat/cart' }), piece('B', [], { branch: 'fix/cart' }), piece('C', [], { branch: 'fix/login' })], { project: { id: 'r1', name: 'shop', remote: 'github.com/acme/shop' } });
+  await runs.splitApprove({ id: run.id });
+  assert.deepEqual(runs.runs.slice(1).map((item) => item.branchWanted), ['feat/cart', 'feat/cart-2', 'feat/login']);
+});
+
 test('a piece whose earlier piece is already merged starts from main; with two open ones it stacks on the last and merges the other', async () => {
   const runs = engine();
   const run = proposed(runs, [piece('A'), piece('B'), piece('C', [1, 2])]);
