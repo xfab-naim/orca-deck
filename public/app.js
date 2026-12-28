@@ -1385,7 +1385,8 @@ function pipeStepper(run) {
     const cancelled = current && ended && state === 'skipped';
     const word = cancelled ? WF_STATE_WORD.cancelled : WF_STATE_WORD[state];
     // The merge stage's time is Classify's until the change has a lane that can merge.
-    const spent = wfSpent(run, current && !stages.includes(view.stage) ? [...stages, view.stage] : stages);
+    // The release's time stays with Small group, and the wait for the manual test is left out, as in the total.
+    const spent = wfSpent(run, (current && view.stage !== 'release' ? [...stages, view.stage] : stages).filter((stage) => stage !== 'manual'));
     const time = ['pending', 'skipped'].includes(state) && !cancelled ? '' : spent ? (state === 'running' ? clock : dur)(spent) : '';
     // Fixing rounds after review can be days apart, so only the one going on counts against the budget.
     const limit = run.budgets?.[view.stage];

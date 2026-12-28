@@ -173,6 +173,14 @@ test('ended runs, with and without lastStage', () => {
   assert.equal(pipeStage(sample('cancelled', { lastStage: 'build' }, ['build', 'failed', 'build', 'review', 'merge'])), 'merge');
 });
 
+test('a run that ended does not say its step is still going on', () => {
+  const release = { state: 'pending' };
+  for (const [stage, key] of [['queued', 'schedule'], ['setup', 'schedule'], ['finish', 'classify'], ['release', 'small']]) {
+    assert.ok(pipeView(sample(stage, { release })).nodes[key].line, stage);
+    for (const end of ['cancelled', 'failed']) assert.equal(pipeView(sample(end, { lastStage: stage, release }, [stage])).nodes[key].line, '', `${end} at ${stage}`);
+  }
+});
+
 test('Learn: an escape wins over the spot check', () => {
   const learn = (delivery) => pipeView(merged({ delivery: { ...lane('auto'), ...delivery } })).learn;
   assert.equal(learn({}), null);

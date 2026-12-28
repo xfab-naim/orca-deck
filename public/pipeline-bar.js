@@ -100,8 +100,9 @@ export function pipeView(run) {
   else if (past('plan')) set('plan', 'skipped', 'Not needed');
   else set('plan', 'pending', run.planChanges?.length ? 'You asked for changes' : '');
 
-  if (stage === 'queued') set('schedule', now, because('Queued', run.queued?.reason));
-  else if (stage === 'setup') set('schedule', now, 'Creating the worktree');
+  // A run that ended here is not doing it any more, so the line of a step in progress is left out.
+  if (stage === 'queued') set('schedule', now, over ? '' : because('Queued', run.queued?.reason));
+  else if (stage === 'setup') set('schedule', now, over ? '' : 'Creating the worktree');
   else if (past('setup')) set('schedule', 'done', run.plan?.files?.length ? 'Files claimed' : 'Started');
   else set('schedule', 'pending');
 
@@ -122,7 +123,7 @@ export function pipeView(run) {
   set('fix', fixed ? 'done' : past('fix') ? 'skipped' : 'pending');
 
   // ---- Classify and Merge ----
-  if (stage === 'finish') set('classify', now, 'Getting ready for review');
+  if (stage === 'finish') set('classify', now, over ? '' : 'Getting ready for review');
   else if (!past('finish')) set('classify', 'pending');
   else if (!result) set('classify', past('prfix') ? 'skipped' : 'pending', 'Not classified yet');
   else set('classify', 'done', '', { lane: result.lane, more: oneLine(result.reasons?.[0]) });
@@ -155,7 +156,7 @@ export function pipeView(run) {
   if (noRelease) skip('small', 'release');
   else if (!released) set('small', 'pending');
   else if (state === 'failed' && !release.startedAt) nodes.small = { state: 'failed', line: 'The release failed', more: failure };
-  else if (state === 'pending') set('small', 'skipped', finished ? '' : 'Starting the release');
+  else if (state === 'pending') set('small', 'skipped', finished || over ? '' : 'Starting the release');
   else set('small', 'done', 'Released', state === 'canary' && release.watchedAt && !finished ? { watchedAt: release.watchedAt } : {});
 
   if (state === 'released') set('everyone', 'done', 'Promoted');
