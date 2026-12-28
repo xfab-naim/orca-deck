@@ -166,6 +166,8 @@ npm run dev        # restarts when server files change
 npm test
 ```
 
+The tests also run on GitHub for every pull request, on Node 20 and the current LTS.
+
 ## Versions and releases
 
 Releases are numbered `major.minor.patch` and listed on the [releases page](https://github.com/xfab-naim/orca-deck/releases); [CHANGELOG.md](CHANGELOG.md) says what changed in each. The dashboard shows its version next to its name, and `orca-deck version` shows it with the commit.
