@@ -48,6 +48,8 @@ Usage: orca-deck <command>
   config max-memory PERCENT   Start no agent above this memory use (75 unless set)
   autostart on | off | status Let macOS start it at login and again whenever it stops
   update                      Install the latest main and restart
+  check                       In a worktree: apply the delivery pipeline's rules to this branch's diff
+                              (size, types of change, domains, tests, rules); exits 1 if it would go back
   version                     Show the installed version and the commit it was built from
 
 Data lives in ${HOME}
@@ -555,6 +557,41 @@ ${Object.entries(keys).map(([key, value]) => `  <key>${key}</key>\n  <string>${x
   console.log('Opened Orca Deck. Keep it in the Dock: right-click its icon, Options, Keep in Dock.');
 }
 
+// ---- the delivery pipeline's rule check ---------------------------------------
+
+/**
+ * Applies the same rules the classifier uses to the current branch's diff, without CI or a review:
+ * the builder runs it before opening a pull request. Exits 1 when the change would go back to the builder.
+ */
+async function check() {
+  const { classify, policyOf, resolveSettings, TYPES } = await import('../lib/delivery.mjs');
+  const { parseNumstat } = await import('../lib/workflow.mjs');
+  const git = (...args) => run('git', args, { timeout: 60_000 });
+  const url = (await git('remote', 'get-url', 'origin')).stdout.trim();
+  const remote = url.replace(/^git@github\.com:/, 'github.com/').replace(/^https?:\/\//, '').replace(/\.git$/, '');
+  const head = (await git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD')).stdout.trim() || 'origin/main';
+  const diff = await git('diff', '--numstat', `${head}...HEAD`);
+  if (!diff.ok) fail(`Could not read the diff against ${head}: ${diff.stderr.trim()}`);
+  const read = (file) => {
+    try {
+      return JSON.parse(readFileSync(join(HOME, file), 'utf8'));
+    } catch {
+      return {};
+    }
+  };
+  const repoRules = await git('show', `${head}:.orca-deck/rules`);
+  const { settings } = resolveSettings(read('delivery.json').org || {}, read('projects.json')[remote] || {});
+  const policy = policyOf(settings, { repoRules: repoRules.ok ? repoRules.stdout : '' });
+  const files = parseNumstat(diff.stdout);
+  const result = classify({ commit: 'local', worktreeHead: 'local', files, checks: 'SUCCESS', review: { head: 'local', important: 0 } }, policy);
+  console.log(`Rules version ${policy.version}, level ${policy.level}, ${files.length} files, ${result.lines} counted lines`);
+  console.log(`Types: ${result.types.map((item) => `${TYPES[item.type]} (${item.decision})`).join(', ') || 'none'}`);
+  for (const item of result.checks.filter((entry) => !['Exact commit', 'Build and tests', 'Review'].includes(entry.name))) console.log(`${{ pass: 'ok  ', fail: 'FAIL', pending: '... ', unavailable: '??  ' }[item.status] || '--  '} ${item.name}: ${item.detail}`);
+  for (const problem of policy.problems) console.log(`FAIL rules: ${problem}`);
+  console.log(`Lane without CI and review: ${result.lane}${result.lane === 'auto' ? '' : ` (${result.reasons[0]})`}`);
+  if (result.lane === 'back' || policy.problems.length) process.exit(1);
+}
+
 // ---- dispatch -----------------------------------------------------------------
 
 const COMMANDS = {
@@ -586,6 +623,7 @@ const COMMANDS = {
   config: settings,
   app: macApp,
   autostart,
+  check,
 };
 const alias = { '--help': 'help', '-h': 'help', '--version': 'version', '-v': 'version' };
 const chosen = COMMANDS[alias[command] || command];
