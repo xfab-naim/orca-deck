@@ -1397,7 +1397,7 @@ function pipeStepper(run) {
     const who = roles[key] ? session?.title || `${roles[key] === 'understand' ? 'first' : roles[key]} agent` : '';
     const where = roles[key] ? session?.workspace || (['understand', 'tester'].includes(roles[key]) ? '' : run.worktree?.name) || '' : '';
     const tip = [`${label}: ${word}`, full, detail, ...(parts || []).map((part) => `${part.label}: ${WF_STATE_WORD[part.state]}`), who && `Session: ${who}`, who && `Workspace: ${where || 'not created yet'}`, session?.model && `Model: ${session.model}`].filter(Boolean).join('\n');
-    const small = state === 'you' ? 'Waiting for you' : over ? `${time} · over ${limit}m budget` : time || (state === 'done' ? '' : word);
+    const small = state === 'you' ? 'Waiting for you' : over ? `${clock(used)} · over ${limit}m budget` : time || (state === 'done' ? '' : word);
     return `<div class="node pb-${key} ${state}${over ? ' over' : ''}${lane ? ` pb-lane dl-${esc(lane)}` : ''}" title="${esc(tip)}"><i>${WF_ICON[state]}</i><div><b>${esc(label)}</b><small>${esc(small)}</small>${full && full !== small ? `<span class="pb-says">${esc(full)}</span>` : ''}${parts ? `<ul class="pb-parts">${parts.map((part) => `<li class="${part.state}"><span aria-hidden="true">${PIPE_ICON[part.state]}</span>${esc(part.label)}</li>`).join('')}</ul>` : ''}${who ? `<span class="who">${esc(who)}</span><span class="where">${esc(where || '–')}</span>` : ''}${session?.model ? `<span class="model">${esc(modelName(session.model))}</span>` : ''}</div></div>`;
   };
   const draw = (...keys) => PIPE_NODES.filter((item) => keys.includes(item.key)).map((item) => node(item.key, item.label, item.stages, view.nodes[item.key])).join('');

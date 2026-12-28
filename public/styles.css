@@ -974,7 +974,7 @@ form[data-form="wf-answer"] .foot > .dim { flex: 1 0 100%; } /* the hint above, 
 .pb-intake, .pb-plan, .pb-schedule, .pb-build, .pb .loop { grid-row: 2; }
 .pb .pb-build { align-self: stretch; } /* the arrow below starts at its bottom edge */
 .pb .loop { grid-column: 5 / 7; min-width: 0; align-self: start; }
-.pb-classify, .pb-merge, .pb-small, .pb-everyone, .pb-watch, .pb-learn { grid-row: 5; }
+.pb .pb-classify, .pb .pb-merge, .pb .pb-small, .pb .pb-everyone, .pb .pb-watch, .pb .pb-learn { grid-row: 5; align-self: stretch; }
 .pb-classify { grid-column: 1; }
 .pb-group > .node::after { content: ''; position: absolute; left: calc(100% + 1px); top: 16px; width: var(--pb-gap); height: 2px; background: var(--line); }
 .pb-group > .node.done::after { background: var(--good); }
@@ -1022,8 +1022,8 @@ form[data-form="wf-answer"] .foot > .dim { flex: 1 0 100%; } /* the hint above, 
 }
 @media (max-width: 700px) {
   .pb-group { flex-direction: column; flex-wrap: nowrap; gap: 10px; }
-  .pb-group > .node { flex: none; max-width: none; }
+  .pb-group > .node, .pb .loop .node { flex: none; max-width: none; align-self: stretch; }
   .pb-group > .node:not(:last-child)::after { display: block; left: 16px; top: calc(100% + 1px); width: 2px; height: 10px; }
-  .pb .loop { flex: none; }
-  .pb .loop .node { flex: none; }
+  .pb .loop { flex: none; align-self: stretch; }
+  .pb .pb-revert { text-align: left; }
 }
