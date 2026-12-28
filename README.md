@@ -103,6 +103,7 @@ With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
 | `orca-deck autostart on`, `off`, `status` | macOS: launchd starts the server at login and again whenever it stops. `start`, `stop`, `restart` and `update` work through launchd while it is on; `stop` lasts until the next login. launchd runs the server through the Mac app (built if missing, no window), so macOS can let it read repositories in Documents, Desktop or Downloads: allow it once when asked |
 | `orca-deck update [--force]` | Installs the latest `main` and restarts the dashboard if it runs. `--force` installs again even when already on the newest commit |
 | `orca-deck version` | Shows the installed version and the commit it was built from (also `-v`, `--version`) |
+| `orca-deck check [base]` | Run in a task's worktree: applies the delivery pipeline's rules and size limits to the branch's changes against `base` (the main branch by default) and exits 1 if the change would go back to the builder. The builder runs it before opening a pull request |
 | `orca-deck help` | Lists the commands (also `-h`, `--help`) |
 | `orca-deck phone` | Sets up private phone access through Tailscale |
 | `orca-deck phone status`, `phone off` | Shows or switches off phone access |
@@ -338,6 +339,7 @@ runs/wf-1a2b3c/
   round-1/fix.md       what the fixer did
   07-finish.md         nits fixed at the end, bugs found but not fixed here
   08-merge.md          review and merge checks, fixes after approval
+  09-pipeline.md       LANE, the delivery pipeline's checks, merge, release and decisions
   history.md           every event of the run
   sessions/            one file per agent: title, workspace, model, tokens, last report,
                        and its transcript (builder.jsonl) when it ran in Claude Code
@@ -351,6 +353,45 @@ runs/wf-1a2b3c/
 <img src="docs/screenshots/records/review.png" alt="Bug hunt round 1 in a run's record: the important finding, a nit and a pre-existing bug" width="720">
 
 <img src="docs/screenshots/records/transcript.png" alt="The builder's transcript in a run's record: what it was told, what it said and the tools it ran" width="720">
+
+### Delivery pipeline
+
+Pull requests that merge without a person when evidence says they are safe. How it works, stage by stage, is in [docs/delivery-pipeline.md](docs/delivery-pipeline.md). Every project gets the classifier in **report only** mode: nothing merges by itself, people still merge. The rest is turned on per project (below), and nothing outward-facing happens until it is.
+
+When a run's pull request is ready for review, a classifier runs its own checks on the pull request's exact commit (not on what the builder reported) and picks the lane it would take:
+
+- **Would merge by itself**: an ordinary change that can be reversed, and every check passed.
+- **Would merge with proof**: a sensitive change (CI, dependencies, migrations, deployment, infrastructure, contracts, agent instructions) whose proof passed.
+- **Needs a person**: the settings ask for one, or something could not be checked. A check that cannot run always picks the stricter lane.
+- **Back to the builder**: failing checks, an open important finding, unresolved review threads, or more than 800 changed lines (tests, docs and generated files not counted).
+
+The checks: the exact commit, build and tests, edited tests, tests changed with the code, size, and the review. Each result is shown on the run with its reasons, the rule that decided it, the rules version and how to undo it, and kept in the run's record as `09-pipeline.md`. A new commit gets a new result.
+
+<img src="docs/screenshots/pipeline/lane-person.png" alt="A run's pipeline result: needs a person, because it is new behaviour and its database change has no proof; every check listed with a tick" width="640">
+
+**Autonomy level and rules**, per project in Projects: a level from 1 (nothing merges without a person) to 5 (everything, with proof), 4 recommended; a lane per type of change; and rules, one per line: `lane person: src/payments/**`, `limit 300: src/legacy/`, `judgement: …` for the bug hunter, `guidance: …` for the builder, `report` in front to try a rule first, and `# owner=…, reason=…, review=<date>`. The repository's `.orca-deck/rules` is read from the main branch too, so a pull request cannot loosen its own rules, and a change to `.orca-deck/` always goes to a person. The builder and the bug hunter get the same rules version the classifier judges by. **Show the effect on past changes** recounts the lanes of the project's past pull requests with the settings in the form, before you save them.
+
+<img src="docs/screenshots/pipeline/settings.png" alt="The pipeline part of a project's settings: autonomy level, a lane per type of change, rules, and the effect on past changes" width="560">
+
+**Pipeline**, next to Records, shows the measures together (the share that would have merged without a person never without the escapes per 100), progress toward the 300 changes rated safe that phase 3 needs, spot checks waiting, escapes, and the stop switch. **Stop all merging** halts the review loop's automatic approvals at once and rates every change as needing a person. On a merged run, **Mark as escape** records a bad change that got through; two escapes in the last 100 automatic merges of one type of change make that type one step stricter for the project, and only you move it back. One in twenty changes rated safe asks for a spot check.
+
+<img src="docs/screenshots/pipeline/pipeline.png" alt="The Pipeline page: the stop switch, the measures, a spot check waiting and an escape" width="640">
+
+**The whole pipeline**, per project under "The whole pipeline" in Projects (off by default):
+
+- **Intake and plan.** The first agent writes acceptance criteria; specs for new behaviour wait for your approval, and that approval counts: the pull request isn't sent to you again for being new behaviour. With the pipeline on, the run's tag shows its lane instead of the older risk tier. The New task form has a priority and an autonomy level for the run. Domains (`checkout: src/checkout/** # owner=alice, backup=bob`) say who owns what.
+- **Hidden acceptance tests.** With a test command, a separate agent writes tests from the spec into the data folder, where the builder can't see them. They must fail on the old code and pass on the new. A coverage command (80% of changed lines) and a mutation command can be added too.
+- **Scheduling.** A task claims its planned files on the work board; another task that needs them is queued until they are free. Limits per project and per domain, incidents first, and the longer a task waits the higher it goes.
+- **Cost limits.** Over the limit per task, it stops and waits for **Resume** with more budget; over the monthly limit, no new builds start.
+- **Merge by itself** (needs a second admin, and the phase gate: 300 changes rated safe with no miss): a change rated safe, at the commit that was classified, with green checks, goes to `gh pr merge --auto --match-head-commit`. A change that needs a person goes to its owner with a one-page summary and a review request, and to the backup after 4 working hours.
+- **Release and watch.** With a release command, the change goes to a small group first; the watch command is read every hour, and after 3 healthy days the promote command releases it to everyone. A regression reverts it (and what depends on it) with a revert pull request.
+- **Work board.** Short notes (claims, contract changes, findings, blocked, hand-offs) shown to the other tasks as information only. On the Pipeline page you confirm or close them.
+
+Settings loosened anywhere, at the organisation, project or run level, wait for a second admin on the Pipeline page.
+
+<img src="docs/screenshots/pipeline/queued.png" alt="A task queued because another task claimed the same files" width="560">
+
+<img src="docs/screenshots/pipeline/release.png" alt="A merged change on a small group, healthy so far, waiting to be released to everyone" width="560">
 
 ## Projects
 
@@ -472,6 +513,9 @@ lib/jira.mjs        Jira tickets assigned to you
 lib/models.mjs      Model names to suggest for each agent
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
 lib/record.mjs      Run records: a Markdown file per step and the agents' transcripts
+lib/delivery.mjs    The delivery pipeline's rules: types of change, levels, settings, the classifier, measures
+lib/pipeline.mjs    The delivery pipeline's engine: scheduling, limits, hidden acceptance tests, merge queue, hand-off, release, watch, revert
+lib/board.mjs       The work board: claims, contract changes, findings, blocked and hand-off notes
 lib/projects.mjs    Project settings, and what the agents are told about a project
 lib/review-loop.mjs The review loop: the queue, the agent pool and the pass timer
 lib/explain.mjs     The PR explainer: the agent's prompt, the file, posting it
