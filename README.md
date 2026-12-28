@@ -379,7 +379,7 @@ The checks: the exact commit, build and tests, edited tests, tests changed with 
 
 **The whole pipeline**, per project under "The whole pipeline" in Projects (off by default):
 
-- **Intake and plan.** The first agent writes acceptance criteria; specs for new behaviour wait for your approval. The New task form has a priority and an autonomy level for the run. Domains (`checkout: src/checkout/** # owner=alice, backup=bob`) say who owns what.
+- **Intake and plan.** The first agent writes acceptance criteria; specs for new behaviour wait for your approval, and that approval counts: the pull request isn't sent to you again for being new behaviour. With the pipeline on, the run's tag shows its lane instead of the older risk tier. The New task form has a priority and an autonomy level for the run. Domains (`checkout: src/checkout/** # owner=alice, backup=bob`) say who owns what.
 - **Hidden acceptance tests.** With a test command, a separate agent writes tests from the spec into the data folder, where the builder can't see them. They must fail on the old code and pass on the new. A coverage command (80% of changed lines) and a mutation command can be added too.
 - **Scheduling.** A task claims its planned files on the work board; another task that needs them is queued until they are free. Limits per project and per domain, incidents first, and the longer a task waits the higher it goes.
 - **Cost limits.** Over the limit per task, it stops and waits for **Resume** with more budget; over the monthly limit, no new builds start.

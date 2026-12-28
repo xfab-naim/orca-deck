@@ -93,6 +93,8 @@ test('new behaviour goes to a person at level 4, large new work at level 5', () 
   assert.equal(classify(clean(files, { kind: 'feature' }), policyOf({ autonomyLevel: 3 })).lane, 'auto');
   assert.equal(classify(clean(files, { kind: 'feature' }), policyOf({ autonomyLevel: 4 })).lane, 'person');
   assert.equal(classify(clean(files, { kind: 'feature' }), policyOf({ autonomyLevel: 5 })).lane, 'auto');
+  // At level 4 a person approves the spec before the build; once they have, the pull request is judged like any other.
+  assert.equal(classify(clean(files, { kind: 'feature', specApproved: true }), policyOf({ autonomyLevel: 4 })).lane, 'auto');
   assert.equal(classify(clean([f('lib/a.js', 500), f('test/a.test.js')], { kind: 'feature' }), policyOf({ autonomyLevel: 5 })).lane, 'person');
 });
 

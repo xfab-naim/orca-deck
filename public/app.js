@@ -1408,6 +1408,12 @@ function richText(text) {
 
 /** The change's risk tier as a small tag, once the run has one. */
 function riskTag(run) {
+  // With the delivery pipeline on, its lane is what decides; the older risk tier would only contradict it.
+  const lane = run.options?.pipeline && run.delivery?.result?.lane;
+  if (lane) {
+    const [tone, word, about] = LANE_WORDS[lane] || ['', lane, ''];
+    return `<span class="tag ${tone}" title="${esc(`${about} ${run.delivery.result.reasons?.[0] || ''}`.trim())}">${esc(word.replace(/^Would /, '').replace(/^./, (c) => c.toUpperCase()))}</span>`;
+  }
   if (!run.risk) return '';
   const words = { low: 'low risk', medium: 'medium risk', high: 'high risk' }[run.risk.tier] || run.risk.tier;
   return `<span class="tag risk-${esc(run.risk.tier)}" title="${esc(`${run.risk.reasons.join('; ')}${run.risk.tier === 'high' ? '. High risk: two approvals before merging.' : ''}`)}">${esc(words)}</span>`;
@@ -1554,7 +1560,7 @@ function wfNow(run) {
       <p class="dim">Checked on GitHub every 3 minutes. Review comments, failing checks and conflicts are fixed by an agent, then it waits again. The task is done when the pull request is merged.</p>
       ${facts ? `<p>${esc(facts)}</p>` : ''}${note}
       ${m.reapprove ? '<p class="error">Needs approval again: an agent pushed after the pull request was approved, so the approval was for other code. Nothing merges by itself.</p>' : ''}
-      ${run.risk ? `<p class="dim">${riskTag(run)} ${esc(run.risk.reasons.join('; '))}.${run.risk.tier === 'high' ? ' High risk: it should get two approvals before it is merged.' : ''}</p>` : ''}
+      ${run.risk && !(run.options?.pipeline && run.delivery?.result) ? `<p class="dim">${riskTag(run)} ${esc(run.risk.reasons.join('; '))}.${run.risk.tier === 'high' ? ' High risk: it should get two approvals before it is merged.' : ''}</p>` : ''}
       ${laneBox(run)}
       <div class="foot"><span class="dim">${m.checkedAt ? `Last checked ${ago(m.checkedAt)} ago, next ${next ? `in ${dur(next)}` : 'now'}` : 'Not checked yet'}${m.fixes ? ` · ${plural(m.fixes, 'fixing round')} so far` : ''}</span>
         ${run.pr?.url ? `<a class="btn" href="${esc(run.pr.url)}" target="_blank" rel="noopener">Open pull request ↗</a>` : ''}${specButton}<button class="btn" data-wf="checkMerge" data-id="${id}">Check now</button></div>

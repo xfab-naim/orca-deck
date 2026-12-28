@@ -63,7 +63,7 @@ Set per project. A lane can be set per type of change on top of the level.
 | 1. Assisted | Nothing | Everything |
 | 2. Routine | Docs, tests and dependency updates | All other changes |
 | 3. Ordinary code | Any change that is not sensitive | Sensitive changes |
-| **4. Proof (recommended)** | Sensitive changes too, once proven | New behaviour (a feature) and access control |
+| **4. Proof (recommended)** | Sensitive changes too, once proven | New behaviour (a feature): a person approves its spec before the build, after which the pull request is judged like any other; access control |
 | 5. Hands-off | Everything, with proof | Large new work (a feature over 400 lines), and the pipeline's own rules |
 
 A change to `.orca-deck/` goes to a person at every level.
@@ -136,7 +136,7 @@ Turned on per project in Projects, under "The whole pipeline". Code: [`lib/pipel
 
 | Stage | What Orca Deck does |
 |---|---|
-| 1. Intake | The first agent labels the request bug, feature, story, chore or other, and writes testable acceptance criteria; if it leaves them out, it is asked once. Specs for new behaviour (features and stories) wait for a person's approval. Questions are asked once, before any work. The New task form has a priority (incident, bug, feature, chore) and an autonomy level for the run. |
+| 1. Intake | The first agent labels the request bug, feature, story, chore or other, and writes testable acceptance criteria; if it leaves them out, it is asked once. Specs for new behaviour (features and stories) wait for a person's approval; that approval is what level 4 asks of new behaviour, so the pull request isn't sent to a person again for it. Questions are asked once, before any work. The New task form has a priority (incident, bug, feature, chore) and an autonomy level for the run. |
 | 2. Plan | The plan lists the files; the builder is told the size limits (400 should, 800 must) and every rule. Domains (`checkout: src/checkout/** # owner=alice, backup=bob`) say who owns what; a change across two domains goes to a person. **Hidden acceptance tests**: when the project has an acceptance test command, a separate agent writes tests from the spec and criteria into the data folder, outside every worktree, so the builder never sees them. |
 | 3. Schedule | A task claims its planned files on the work board when its build starts. A task whose files another task claimed is **queued** until the claim ends. Limits per project and per domain queue tasks too (incidents still start). Queued tasks start incident first, then bug, feature, chore; waiting raises a task one step every 2 hours. Pieces of a split depend only on earlier pieces, so a cycle can't happen. |
 | 4. Build | Each task has its own worktree and agent sessions. The builder gets every rule and its version, and the work board's notes, before it starts; it runs `orca-deck check` before opening the pull request. Bug fixes begin with a failing test. Time budgets per step, and a cost limit per task: over it, the task stops and waits for a person (Resume adds budget); unrelated tasks continue. A monthly cost limit stops new builds. |
