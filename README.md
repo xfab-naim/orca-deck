@@ -338,6 +338,7 @@ runs/wf-1a2b3c/
   round-1/fix.md       what the fixer did
   07-finish.md         nits fixed at the end, bugs found but not fixed here
   08-merge.md          review and merge checks, fixes after approval
+  09-pipeline.md       LANE, the delivery pipeline's checks and reasons (report only)
   history.md           every event of the run
   sessions/            one file per agent: title, workspace, model, tokens, last report,
                        and its transcript (builder.jsonl) when it ran in Claude Code
@@ -351,6 +352,29 @@ runs/wf-1a2b3c/
 <img src="docs/screenshots/records/review.png" alt="Bug hunt round 1 in a run's record: the important finding, a nit and a pre-existing bug" width="720">
 
 <img src="docs/screenshots/records/transcript.png" alt="The builder's transcript in a run's record: what it was told, what it said and the tools it ran" width="720">
+
+### Delivery pipeline (report only)
+
+A first step toward pull requests that merge without a person when evidence says they are safe. The plan and what is built so far are in [docs/delivery-pipeline.md](docs/delivery-pipeline.md). This is its phase 2, **report only**: nothing merges by itself, people still merge.
+
+When a run's pull request is ready for review, a classifier runs its own checks on the pull request's exact commit (not on what the builder reported) and picks the lane it would take:
+
+- **Would merge by itself**: an ordinary change that can be reversed, and every check passed.
+- **Would merge with proof**: a sensitive change (CI, dependencies, migrations, deployment, infrastructure, contracts, agent instructions) whose proof passed.
+- **Needs a person**: the settings ask for one, or something could not be checked. A check that cannot run always picks the stricter lane.
+- **Back to the builder**: failing checks, an open important finding, unresolved review threads, or more than 800 changed lines (tests, docs and generated files not counted).
+
+The checks: the exact commit, build and tests, edited tests, tests changed with the code, size, and the review. Each result is shown on the run with its reasons, the rule that decided it, the rules version and how to undo it, and kept in the run's record as `09-pipeline.md`. A new commit gets a new result.
+
+<img src="docs/screenshots/pipeline/lane-person.png" alt="A run's pipeline result: needs a person, because it is new behaviour and its database change has no proof; every check listed with a tick" width="640">
+
+**Autonomy level and rules**, per project in Projects: a level from 1 (nothing merges without a person) to 5 (everything, with proof), 4 recommended; a lane per type of change; and rules, one per line: `lane person: src/payments/**`, `limit 300: src/legacy/`, `judgement: …` for the bug hunter, `guidance: …` for the builder, `report` in front to try a rule first, and `# owner=…, reason=…, review=<date>`. The repository's `.orca-deck/rules` is read from the main branch too, so a pull request cannot loosen its own rules, and a change to `.orca-deck/` always goes to a person. The builder and the bug hunter get the same rules version the classifier judges by. **Show the effect on past changes** recounts the lanes of the project's past pull requests with the settings in the form, before you save them.
+
+<img src="docs/screenshots/pipeline/settings.png" alt="The pipeline part of a project's settings: autonomy level, a lane per type of change, rules, and the effect on past changes" width="560">
+
+**Pipeline**, next to Records, shows the measures together (the share that would have merged without a person never without the escapes per 100), progress toward the 300 changes rated safe that phase 3 needs, spot checks waiting, escapes, and the stop switch. **Stop all merging** halts the review loop's automatic approvals at once and rates every change as needing a person. On a merged run, **Mark as escape** records a bad change that got through; two escapes in the last 100 automatic merges of one type of change make that type one step stricter for the project, and only you move it back. One in twenty changes rated safe asks for a spot check.
+
+<img src="docs/screenshots/pipeline/pipeline.png" alt="The Pipeline page: the stop switch, the measures, a spot check waiting and an escape" width="640">
 
 ## Projects
 
@@ -472,6 +496,7 @@ lib/jira.mjs        Jira tickets assigned to you
 lib/models.mjs      Model names to suggest for each agent
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
 lib/record.mjs      Run records: a Markdown file per step and the agents' transcripts
+lib/delivery.mjs    The delivery pipeline (report only): types of change, levels, rules, the classifier, measures
 lib/projects.mjs    Project settings, and what the agents are told about a project
 lib/review-loop.mjs The review loop: the queue, the agent pool and the pass timer
 lib/explain.mjs     The PR explainer: the agent's prompt, the file, posting it

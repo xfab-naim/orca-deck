@@ -828,6 +828,7 @@ function openProjectSettings(remote) {
     <label class="check"><input type="checkbox" name="askBeforePr"${set.askBeforePr ? ' checked' : ''}> New tasks ask before the pull request is created</label>
     <label class="check"><input type="checkbox" name="skipManual"${set.skipManual ? ' checked' : ''}> New tasks skip manual testing</label>
     <label class="check"><input type="checkbox" name="approvePlan"${set.approvePlan ? ' checked' : ''}> New tasks show me the plan before anything is built</label>
+    ${pipelineSettings(set)}
     ${text('sensitivePaths', 'Sensitive paths', 'A change that touches one of these is high risk and should get two approvals. One per line: <code>src/auth/</code> for a folder, <code>**/*.sql</code> for a pattern. CI workflows, authentication, billing and migrations always count.', 'src/payments/\ninfra/**', 2)}
     <div class="foot"><button type="button" class="btn" data-projects>Back</button><button class="btn primary">Save</button></div>
   </form>`;
@@ -839,7 +840,7 @@ function projectSettingsOf(form) {
   const settings = {};
   for (const name of ['about', 'run', 'tests', 'browser', 'skills', 'review', 'sensitivePaths', 'branchPrefix', 'jiraKeys', 'check', 'screenshots']) settings[name] = form[name].value;
   for (const name of ['default', 'askBeforePr', 'skipManual', 'approvePlan']) settings[name] = form[name].checked;
-  return settings;
+  return { ...settings, ...pipelineSettingsOf(form) };
 }
 
 document.addEventListener('click', (event) => {
@@ -976,6 +977,151 @@ document.addEventListener('click', (event) => {
   if (button.dataset.record) return openRecord(button.dataset.record);
   if (button.dataset.recFile) return openRecord(button.closest('[data-rec]').dataset.rec, button.dataset.recFile);
   return openRecords();
+}, true);
+
+// ---- delivery pipeline (report only) -----------------------------------------
+// When a run's pull request is ready for review, the classifier picks the lane it would take if merging
+// were automatic (lib/delivery.mjs). People still merge; this shows what the pipeline would do and why.
+
+const LANE_WORDS = {
+  auto: ['good', 'Would merge by itself', 'An ordinary change that can be reversed, and every check passed.'],
+  proof: ['good', 'Would merge with proof', 'A sensitive change whose proof passed.'],
+  person: ['warn', 'Needs a person', 'The settings ask for a person, or something could not be checked.'],
+  back: ['bad', 'Back to the builder', 'A check failed.'],
+  waiting: ['info', 'Waiting for checks', 'The required checks are still running.'],
+};
+const CHECK_MARK = { pass: ['good', '✓'], fail: ['bad', '✗'], pending: ['info', '…'], unavailable: ['warn', '?'], 'not set up': ['', '–'] };
+const LANE_TYPES = { docs: 'Docs', tests: 'Tests', code: 'Ordinary code', depUpdate: 'Dependency update', newDep: 'New dependency', database: 'Database change', ci: 'CI change', deploy: 'Deployment files', infra: 'Infrastructure', contract: 'Domain contract', access: 'Access control', sensitive: 'Your sensitive paths', agentRules: 'Agent instructions' };
+const LEVEL_WORDS = { 1: 'Assisted: nothing merges without a person', 2: 'Routine: docs, tests and small dependency updates', 3: "Ordinary code: anything that isn't sensitive", 4: 'Proof (recommended): sensitive changes too, once proven', 5: 'Hands-off: everything, with proof' };
+
+/** The classifier's lane for a run, its checks and reasons; '' when the run was not classified. */
+function laneBox(run) {
+  const d = run.delivery;
+  const r = d?.result;
+  if (!r) return '';
+  const [tone, word, about] = LANE_WORDS[r.lane] || ['', r.lane, ''];
+  const checks = r.checks.map((check) => {
+    const [ctone, mark] = CHECK_MARK[check.status] || ['', '·'];
+    return `<li class="dl-check"><span class="dl-mark ${ctone}">${mark}</span><b>${esc(check.name)}</b> <span class="dim">${esc(check.detail)}</span></li>`;
+  }).join('');
+  const proof = r.proof?.length ? `<p class="dl-sub">Proof</p><ul class="dl-checks">${r.proof.map((item) => `<li class="dl-check"><span class="dl-mark ${item.passed ? 'good' : 'warn'}">${item.passed ? '✓' : '?'}</span><b>${esc(LANE_TYPES[item.type] || item.type)}</b> <span class="dim">${esc(item.needs)}${item.passed ? '' : `: ${esc(item.missing)}`}</span></li>`).join('')}</ul>` : '';
+  const types = (r.types || []).map((item) => `<span class="tag" title="${esc(`${item.files} file${item.files === 1 ? '' : 's'}; ${item.decision}`)}">${esc(LANE_TYPES[item.type] || item.type)}</span>`).join('');
+  const after = run.stage === 'done' && run.pr?.state === 'MERGED';
+  const verdict = d.escape ? `<p class="error">Marked as an escape${d.escape.note ? `: ${esc(d.escape.note.replace(/[.\s]+$/, ''))}` : ''}. Turn it into a test or a rule, and a task to fix the cause.</p>`
+    : d.spotCheck && !d.spotChecked ? `<p class="dl-spot">Spot check: one in twenty changes rated safe is looked at by a person. Was this one fine?</p>` : '';
+  const buttons = after && !d.escape ? `<div class="foot">${d.spotCheck && !d.spotChecked ? `<button class="btn" data-dl="spot" data-id="${esc(run.id)}">Looked at it, fine</button>` : ''}<button class="btn" data-dl="escape" data-id="${esc(run.id)}" title="A bad change that merged without anyone noticing">Mark as escape</button></div>` : '';
+  return `<details class="dl-box dl-${esc(r.lane)}"${after ? '' : ' open'}>
+    <summary><span class="tag ${tone}">${esc(word)}</span> <span class="dim">Pipeline, report only${r.commit ? ` · ${esc(r.commit.slice(0, 9))}` : ''} · rules ${esc(r.ruleVersion)} · level ${esc(r.level)}</span></summary>
+    <p class="dim">${esc(about)} Nothing merges by itself yet: this is what the pipeline would do.</p>
+    ${r.lane === 'auto' ? '' : `<ul class="dl-reasons">${r.reasons.map((reason) => `<li>${esc(reason)}</li>`).join('')}</ul>`}
+    ${types ? `<div class="tags">${types}</div>` : ''}
+    <ul class="dl-checks">${checks}</ul>${proof}
+    ${r.reported?.length ? `<p class="dim">Rules tried in report-only mode: ${esc(r.reported.join('; '))}</p>` : ''}
+    <p class="dim">Deciding rule: ${esc(r.deciding)}. To undo after a merge: ${esc(r.undo)}.</p>
+    ${verdict}${buttons}
+  </details>`;
+}
+
+const pct = (share) => (share == null ? '–' : `${Math.round(share * 100)}%`);
+
+function measureRows(m) {
+  return `<div class="dl-measures">
+    <div><b>${pct(m.automaticShare)}</b><span>merged without a person would have been possible (${m.automatic} of ${m.merged} merged)</span></div>
+    <div><b>${m.escapesPer100 == null ? '–' : m.escapesPer100.toFixed(1)}</b><span>escapes per 100 of those (${m.escapes}); the target is under 2</span></div>
+    <div><b>${m.safe} / ${m.phaseGoal}</b><span>changes rated safe to merge${m.misses ? `, <b class="dl-bad">${m.misses} later found bad</b>` : ', none found bad'}; ${m.phaseGoal} with no serious miss lets automatic merging start</span></div>
+    <div><b>${m.medianWaitMs == null ? '–' : dur(m.medianWaitMs)}</b><span>from ready for review to merged (median)</span></div>
+  </div>
+  <p class="dim">Lanes so far: ${Object.entries(m.lanes).map(([lane, count]) => `${esc(LANE_WORDS[lane]?.[1] || lane)} ${count}`).join(' · ')}</p>`;
+}
+
+async function openPipeline() {
+  const st = await act('delivery.status', {});
+  if (!st) return;
+  const tightened = Object.entries(st.tightened || {}).flatMap(([remote, types]) => Object.keys(types).map((type) => ({ remote, type })));
+  dialog.className = 'wide';
+  dialog.innerHTML = `<div class="dl-page">
+    <h2>Delivery pipeline <span class="tag info">report only</span></h2>
+    <p class="dim">When a task's pull request is ready for review, a classifier runs its own checks on the exact commit and picks the lane it would take if merging were automatic. People still merge. This builds the record that automatic merging has to earn first.</p>
+    <div class="dl-stop ${st.stopped ? 'on' : ''}">
+      <div><b>${st.stopped ? 'All automatic merging and approving is stopped.' : 'Automatic approving is allowed.'}</b>
+      <p class="dim">${st.stopped ? 'The review loop approves nothing, and every change is rated as needing a person.' : 'Stop it to halt the review loop’s automatic approvals at once and rate every change as needing a person.'}</p></div>
+      <button class="btn ${st.stopped ? 'primary' : 'danger'}" data-dl="stop" data-stopped="${st.stopped ? '' : '1'}">${st.stopped ? 'Resume' : 'Stop all merging'}</button>
+    </div>
+    <h3>Measures</h3>
+    ${measureRows(st.overall)}
+    ${st.projects.length > 1 ? st.projects.map((item) => `<details><summary>${esc(item.remote)}</summary>${measureRows(item.measures)}</details>`).join('') : ''}
+    ${st.spotChecks.length ? `<h3>Spot checks waiting</h3><ul class="dl-list">${st.spotChecks.map((item) => `<li><a href="#" data-dl="show" data-id="${esc(item.id)}">${esc(item.title)}</a>${item.pr ? ` <a href="${esc(item.pr)}" target="_blank" rel="noopener" class="dim">pull request ↗</a>` : ''}</li>`).join('')}</ul>` : ''}
+    <h3>Escapes</h3>
+    ${st.escapes.length ? `<ul class="dl-list">${st.escapes.map((item) => `<li><b>${esc(item.title)}</b> <span class="dim">${esc(when(item.at))}, rated ${esc(LANE_WORDS[item.lane]?.[1] || item.lane)}</span>${item.note ? `<br>${esc(item.note)}` : ''}</li>`).join('')}</ul>` : '<p class="dim">None marked. Mark a merged change as an escape from its run when it turns out bad.</p>'}
+    ${tightened.length ? `<h3>Made stricter after escapes</h3><ul class="dl-list">${tightened.map((item) => `<li>${esc(LANE_TYPES[item.type] || item.type)} in ${esc(item.remote)} <button class="btn" data-dl="untighten" data-remote="${esc(item.remote)}" data-type="${esc(item.type)}">Move back</button></li>`).join('')}</ul>` : ''}
+    ${st.log.length ? `<details><summary>Pipeline log</summary><ul class="dl-list">${st.log.map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>` : ''}
+    <p class="dim">The autonomy level, per-type lanes and rules are set per project in Projects.</p>
+    <div class="foot"><button type="button" class="btn" data-projects>Projects</button><button type="button" class="btn" data-close>Close</button></div>
+  </div>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+/** The project settings' pipeline part: level, a lane per type of change, rules, and a preview on past changes. */
+function pipelineSettings(set) {
+  const level = set.autonomyLevel || 4;
+  const over = set.laneOverrides || {};
+  return `<fieldset class="dl-settings"><legend>Delivery pipeline (report only)</legend>
+    <p class="dim pj-hint">What may merge without a person once merging is automatic. For now the classifier only rates each pull request; people still merge.</p>
+    <label>Autonomy level<select name="autonomyLevel">${Object.entries(LEVEL_WORDS).map(([key, words]) => `<option value="${key}"${Number(key) === level ? ' selected' : ''}>${key}. ${esc(words)}</option>`).join('')}</select></label>
+    <details><summary>A lane per type of change</summary>
+      <div class="dl-types">${Object.entries(LANE_TYPES).map(([type, words]) => `<label>${esc(words)}<select name="lane-${type}"><option value="">From the level</option>${['auto', 'proof', 'person'].map((lane) => `<option value="${lane}"${over[type] === lane ? ' selected' : ''}>${{ auto: 'Merges by itself', proof: 'Needs proof', person: 'A person approves' }[lane]}</option>`).join('')}</select></label>`).join('')}</div>
+      <p class="dim">Changes to <code>.orca-deck/</code> (the pipeline's own rules) always go to a person.</p>
+    </details>
+    <label for="pj-rules">Rules</label>
+    <p class="dim pj-hint">One per line. <code>lane person: src/payments/**</code> or <code>lane proof: api/**</code> picks a stricter lane, <code>limit 300: src/legacy/</code> caps the size, <code>judgement: …</code> tells the bug hunter what to check, <code>guidance: …</code> tells the builder. Put <code>report</code> in front to try a rule without applying it. After <code>#</code>: <code>owner=…, reason=…, review=2027-06-01</code>. The repository's <code>.orca-deck/rules</code> on the main branch is read too.</p>
+    <textarea id="pj-rules" name="rules" rows="4" placeholder="lane person: src/payments/** # owner=payments, reason=money moves, review=2027-06-01">${esc(set.rules || '')}</textarea>
+    <div class="dl-preview-row"><button type="button" class="btn" data-dl="preview">Show the effect on past changes</button><span class="dl-preview dim"></span></div>
+  </fieldset>`;
+}
+
+/** The pipeline fields of a project settings form, as project.save takes them. */
+function pipelineSettingsOf(form) {
+  const laneOverrides = {};
+  for (const type of Object.keys(LANE_TYPES)) if (form[`lane-${type}`]?.value) laneOverrides[type] = form[`lane-${type}`].value;
+  return { autonomyLevel: Number(form.autonomyLevel.value), laneOverrides, rules: form.rules.value };
+}
+
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-dl], [data-pipeline]');
+  if (!button) return;
+  event.preventDefault();
+  const kind = button.dataset.dl;
+  if (button.hasAttribute('data-pipeline')) return openPipeline();
+  if (kind === 'stop') {
+    const stopping = !!button.dataset.stopped;
+    if (stopping && !confirm('Stop all automatic merging and approving now?')) return;
+    if (await act('delivery.stop', { stopped: stopping }, stopping ? 'Stopped' : 'Resumed')) {
+      S.deliveryStopped = stopping;
+      render();
+      return openPipeline();
+    }
+  }
+  if (kind === 'untighten' && confirm('Move this type of change back to its setting?') && (await act('delivery.untighten', { remote: button.dataset.remote, type: button.dataset.type }, 'Moved back'))) return openPipeline();
+  if (kind === 'spot' && (await act('delivery.spotChecked', { id: button.dataset.id }, 'Thanks'))) return readLive();
+  if (kind === 'escape') {
+    const note = prompt('What went wrong? It becomes a test or a rule, and a task to fix the cause.');
+    if (note === null) return;
+    if (await act('delivery.escape', { id: button.dataset.id, note }, 'Marked as an escape')) return readLive();
+  }
+  if (kind === 'show') {
+    dialog.close();
+    return showRun(button.dataset.id);
+  }
+  if (kind === 'preview') {
+    const form = button.closest('form');
+    const out = form.querySelector('.dl-preview');
+    out.textContent = 'Working it out…';
+    const result = await act('delivery.preview', { remote: form.dataset.remote, settings: pipelineSettingsOf(form) });
+    if (!result) return (out.textContent = '');
+    if (!result.total) return (out.textContent = 'No past change of this project was classified yet.');
+    const line = (lanes) => ['auto', 'proof', 'person', 'back'].map((lane) => `${LANE_WORDS[lane][1].toLowerCase()} ${lanes[lane]}`).join(', ');
+    out.innerHTML = `Of ${result.total} past changes: now ${esc(line(result.before))}; with these settings ${esc(line(result.after))}.${result.changed.length ? `<br>Would change: ${result.changed.map((item) => `${esc(item.title)} (${esc(item.from)} → ${esc(item.to)})`).join('; ')}` : ' No change would move.'}`;
+  }
 }, true);
 
 // ---- task workflow ----------------------------------------------------------
@@ -1286,11 +1432,12 @@ function wfNow(run) {
       ${facts ? `<p>${esc(facts)}</p>` : ''}${note}
       ${m.reapprove ? '<p class="error">Needs approval again: an agent pushed after the pull request was approved, so the approval was for other code. Nothing merges by itself.</p>' : ''}
       ${run.risk ? `<p class="dim">${riskTag(run)} ${esc(run.risk.reasons.join('; '))}.${run.risk.tier === 'high' ? ' High risk: it should get two approvals before it is merged.' : ''}</p>` : ''}
+      ${laneBox(run)}
       <div class="foot"><span class="dim">${m.checkedAt ? `Last checked ${ago(m.checkedAt)} ago, next ${next ? `in ${dur(next)}` : 'now'}` : 'Not checked yet'}${m.fixes ? ` · ${plural(m.fixes, 'fixing round')} so far` : ''}</span>
         ${run.pr?.url ? `<a class="btn" href="${esc(run.pr.url)}" target="_blank" rel="noopener">Open pull request ↗</a>` : ''}<button class="btn" data-wf="checkMerge" data-id="${id}">Check now</button></div>
     </div>`;
   }
-  if (run.stage === 'done') return `<div class="wf-box"><span class="word good">${run.pr?.state === 'MERGED' ? 'Merged.' : 'Ready for review.'}</span> <a href="${esc(run.pr?.url)}" target="_blank" rel="noopener">${esc(run.pr?.url)}</a></div>`;
+  if (run.stage === 'done') return `<div class="wf-box"><span class="word good">${run.pr?.state === 'MERGED' ? 'Merged.' : 'Ready for review.'}</span> <a href="${esc(run.pr?.url)}" target="_blank" rel="noopener">${esc(run.pr?.url)}</a>${laneBox(run)}</div>`;
   if (run.stage === 'cancelled') return '<div class="wf-box dim">Cancelled.</div>';
   if (run.stage === 'failed') return `<div class="wf-box"><div class="error">${esc(run.error)}${run.parent && !run.worktree ? ` <button class="btn" data-wf="startPiece" data-id="${id}">Try again</button>` : ''}${run.worktree && run.lastStage ? ` <button class="btn" data-wf="retry" data-id="${id}" title="Go back to the ${esc(run.lastStage)} step: its instructions are sent again, or a new agent continues from what is in the worktree">Try again</button>` : ''}</div></div>`;
 
@@ -1720,8 +1867,11 @@ async function readLive() {
   try {
     const before = JSON.stringify([S.reviews, S.workflows, S.loop]);
     const posted = (list) => list.filter((review) => ['posted', 'fixed', 'unfixed'].includes(review.status)).length;
-    const { reviews, workflows, reviewLoop } = await api('/api/live', {});
-    if (JSON.stringify([reviews, workflows, reviewLoop]) === before) return;
+    const { reviews, workflows, reviewLoop, delivery } = await api('/api/live', {});
+    const stopped = !!delivery?.stopped;
+    if (JSON.stringify([reviews, workflows, reviewLoop]) === before && stopped === !!S.deliveryStopped) return;
+    S.deliveryStopped = stopped;
+    document.querySelector('[data-pipeline]')?.classList.toggle('stopped', stopped);
     // A review that was just posted changes the pull request, so read GitHub again.
     if (posted(reviews) > posted(S.reviews)) refresh('prs');
     S.reviews = reviews;

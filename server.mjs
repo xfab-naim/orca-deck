@@ -10,6 +10,7 @@ import { HOME, VERSION, config, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { Projects } from './lib/projects.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
+import { DeliveryState, LEVELS, TYPES, measures, policyOf, preview } from './lib/delivery.mjs';
 import { GH, approve, latestReviewFindings, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
@@ -260,8 +261,11 @@ function refresh(name) {
 const projects = new Projects(join(HOME, 'projects.json'));
 // Every run's step files and agent transcripts, kept after the run is removed (lib/record.mjs).
 const records = new Records(join(HOME, 'runs'));
+// The delivery pipeline's stop switch and escape tightening (lib/delivery.mjs).
+const delivery = new DeliveryState(join(HOME, 'delivery.json'));
 const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca, () => refresh('orca'), {
   projects,
+  delivery,
   record: records,
   // A piece of a split task starts only when the limits leave room for one more agent.
   room() {
@@ -382,6 +386,41 @@ const actions = {
   'workflow.startPiece': (body) => workflows.startPiece(body),
   'workflow.cancel': (body) => workflows.cancel(body),
   'workflow.remove': (body) => workflows.remove(body),
+  // The delivery pipeline, report only: what the classifier decided, the measures, the stop switch.
+  'delivery.status'() {
+    const runs = workflows.list();
+    const remotes = [...new Set(runs.map((run) => run.project?.remote).filter(Boolean))];
+    return {
+      ...delivery.status(),
+      levels: LEVELS,
+      types: TYPES,
+      overall: measures(runs),
+      projects: remotes.map((remote) => ({ remote, measures: measures(runs.filter((run) => run.project?.remote === remote)) })),
+      escapes: runs.filter((run) => run.delivery?.escape).map((run) => ({ id: run.id, title: run.title, pr: run.pr?.url || null, at: run.delivery.escape.at, note: run.delivery.escape.note, lane: run.delivery.result?.lane })),
+      spotChecks: runs.filter((run) => run.delivery?.spotCheck && !run.delivery.spotChecked && !run.delivery.escape).map((run) => ({ id: run.id, title: run.title, pr: run.pr?.url || null })),
+    };
+  },
+  'delivery.stop'({ stopped, why }) {
+    delivery.setStopped(!!stopped, typeof why === 'string' ? why.trim().slice(0, 300) : '');
+    return delivery.status();
+  },
+  'delivery.escape': (body) => workflows.markEscape(body),
+  'delivery.spotChecked': (body) => workflows.markSpotChecked(body),
+  /** Moves a type of change back to its setting after escapes made it stricter. Only a person does this. */
+  'delivery.untighten'({ remote, type }) {
+    const now = { ...delivery.tightened(remote) };
+    need(now[type], 'That type of change was not made stricter');
+    delete now[type];
+    delivery.setTightened(remote, now);
+    delivery.note(`${remote}: ${type} moved back to its setting by a person`);
+    return delivery.status();
+  },
+  /** What other settings would have decided for the project's past changes, before they are saved. */
+  'delivery.preview'({ remote, settings }) {
+    const runs = workflows.list().filter((run) => run.project?.remote === remote);
+    const tightened = delivery.tightened(remote);
+    return preview(runs, policyOf(projects.get(remote), { tightened }), policyOf({ ...projects.get(remote), ...settings }, { tightened }));
+  },
   // The record of a run: its step files, also for runs removed from the list.
   'record.list': () => records.list(),
   'record.files': ({ id }) => records.files(id),
@@ -542,6 +581,7 @@ const reviewLoop = new ReviewLoop(join(HOME, 'review-loop.json'), {
   discarded: () => discarded,
   findings: ({ key }) => latestReviewFindings(key),
   async approve(pr, body) {
+    if (delivery.stopped) throw new Error('all automatic merging and approving is stopped on the Pipeline page');
     await approve(pr.repo, pr.number, body);
     await refresh('github');
   },
@@ -666,7 +706,7 @@ async function api(req, res, url) {
     return send(res, 200, { path: file });
   }
   // Everything that changes by the second: running reviews and workflow runs.
-  if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list(), reviewLoop: { ...reviewLoop.status(), maxAgents: maxAgents() } });
+  if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list(), delivery: { stopped: delivery.stopped }, reviewLoop: { ...reviewLoop.status(), maxAgents: maxAgents() } });
   if (url.pathname === '/api/review-plan') {
     // What the Review button would run, shown in its confirmation.
     const pr = await prFor(body.key);

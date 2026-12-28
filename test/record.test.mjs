@@ -159,3 +159,13 @@ test('the engine records each run and keeps a replaced session in the record', a
   for (const path of ['round-1/review.md', 'round-1/fix.md', 'round-2/review.md', 'sessions/fixer-1.md', 'sessions/fixer-2.md']) assert.ok(paths.includes(path), path);
   assert.ok(launch, 'the real launch exists');
 });
+
+test('a classified run has a pipeline file with its lane on the first line', () => {
+  const run = finished();
+  assert.equal(recordFiles(run, T0 + 9 * H)['09-pipeline.md'], undefined);
+  run.delivery = { result: { commit: 'a'.repeat(40), lane: 'person', reasons: ['new behaviour: a person approves it'], deciding: 'level 4 (Proof)', checks: [{ name: 'Review', status: 'pass', detail: 'no serious finding is open' }], proof: [], types: [{ type: 'code', files: 2, decision: 'auto' }], lines: 40, reported: [], ruleVersion: 'abcd1234', level: 4, undo: 'Revert the pull request on GitHub', at: T0 }, history: [], escape: { at: T0, note: 'broke the cart' } };
+  const text = recordFiles(run, T0 + 9 * H)['09-pipeline.md'];
+  assert.match(text, /^LANE: PERSON\n/);
+  assert.match(text, /abcd1234/);
+  assert.match(text, /broke the cart/);
+});
