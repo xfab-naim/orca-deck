@@ -294,7 +294,7 @@ Diagrams are drawn with [Mermaid](https://mermaid.js.org), which the page loads 
 
 After "Ready for review" the run waits for the merge (see Review & merge in the graph). When an agent pushes to the pull request after it was approved, the run says it **needs approval again**; nothing merges by itself.
 
-Each run is drawn like a CI pipeline: a node per step with its state and time, and the bug-hunt loop boxed with its round count. Under it, the step running now: the agent's session title, its workspace and branch, what it is doing, when it last did something, and what it has used.
+Each run is drawn like a CI pipeline: a node per step with its state and time, and the bug-hunt loop boxed with its round count. A run with the delivery pipeline on has a bar of its own, with the pipeline's ten steps from Intake to Watch ([what each one shows](docs/delivery-pipeline.md#the-whole-pipeline-stage-by-stage)). Under it, the step running now: the agent's session title, its workspace and branch, what it is doing, when it last did something, and what it has used.
 
 Every agent the workflow starts gets the same working rules ahead of its own instructions (`WORK_RULES` in `lib/workflow.mjs`): the coding guidelines in `skills/karpathy-guidelines/SKILL.md` of this repository, pasted into the prompt word for word (so they reach every agent program and need no skill, plugin or network), run only the tests that cover the change and leave the full suite to CI, one test run at a time, no rerunning a flaky test in loops, no command that waits for input or sits silent for 5 minutes, and a time budget per step (understand 15 min, build 30, self-test 30, pull request 10, bug hunt 30, fix 30, ready 10). The `/fix-pr` skill carries the same rules.
 

@@ -134,6 +134,8 @@ Before a project's settings are saved, **Show the effect on past changes** recou
 
 Turned on per project in Projects, under "The whole pipeline". Code: [`lib/pipeline.mjs`](../lib/pipeline.mjs), [`lib/board.mjs`](../lib/board.mjs), wired into [`lib/workflow.mjs`](../lib/workflow.mjs) and `server.mjs`; tested in `test/pipeline.test.mjs`.
 
+A run with the pipeline on draws these stages as its step bar ([`public/pipeline-bar.js`](../public/pipeline-bar.js)): Intake, Plan, Schedule, Build (hidden tests, builder, self-test, manual test, draft pull request), Bug hunt and Fix, Classify, Merge, Small group, Everyone and Watch, with arrows for a change sent back to the builder or reverted, and Learn after an escape or a spot check.
+
 | Stage | What Orca Deck does |
 |---|---|
 | 1. Intake | The first agent labels the request bug, feature, story, chore or other, and writes testable acceptance criteria; if it leaves them out, it is asked once. Specs for new behaviour (features and stories) wait for a person's approval; that approval is what level 4 asks of new behaviour, so the pull request isn't sent to a person again for it. Questions are asked once, before any work. The New task form has a priority (incident, bug, feature, chore) and an autonomy level for the run. |

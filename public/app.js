@@ -1,6 +1,8 @@
 // Orca Deck page: two lists on one screen, pull requests and agents.
 // Click a row to see more. Each list refreshes on its own interval.
 
+import { PIPE_NODES, PIPE_STEPS, pipeNode, pipeProgress, pipeStage, pipeTrouble, pipeView } from './pipeline-bar.js';
+
 const TOKEN = document.querySelector('meta[name="deck-token"]').content;
 const $ = (selector) => document.querySelector(selector);
 const dialog = $('#dialog');
@@ -991,6 +993,8 @@ const LANE_WORDS = {
   back: ['bad', 'Back to the builder', 'A check failed.'],
   waiting: ['info', 'Waiting for checks', 'The required checks are still running.'],
 };
+/** A lane in words, for a run whose pipeline is on: "Merge by itself". */
+const laneName = (lane) => (LANE_WORDS[lane]?.[1] || String(lane)).replace(/^Would /, '').replace(/^./, (c) => c.toUpperCase());
 const CHECK_MARK = { pass: ['good', '✓'], fail: ['bad', '✗'], pending: ['info', '…'], unavailable: ['warn', '?'], 'not set up': ['', '–'] };
 const LANE_TYPES = { docs: 'Docs', tests: 'Tests', code: 'Ordinary code', depUpdate: 'Dependency update', newDep: 'New dependency', database: 'Database change', ci: 'CI change', deploy: 'Deployment files', infra: 'Infrastructure', contract: 'Domain contract', access: 'Access control', sensitive: 'Your sensitive paths', agentRules: 'Agent instructions' };
 const LEVEL_WORDS = { 1: 'Assisted: nothing merges without a person', 2: 'Routine: docs, tests and small dependency updates', 3: "Ordinary code: anything that isn't sensitive", 4: 'Proof (recommended): sensitive changes too, once proven', 5: 'Hands-off: everything, with proof' };
@@ -1268,6 +1272,7 @@ function wfSpent(run, stages) {
 }
 
 function wfProgress(run) {
+  if (run.options?.pipeline) return pipeProgressHtml(run);
   const ended = ['cancelled', 'failed'].includes(run.stage);
   const stage = ended ? run.lastStage : run.stage;
   const total = WF_NODES.length - 1; // Bug hunt and Fix bugs count as one step
@@ -1298,6 +1303,7 @@ function wfProgress(run) {
 
 /** The run drawn like a CI pipeline: a node per step with its state and time, and the bug-hunt loop boxed. */
 function wfStepper(run) {
+  if (run.options?.pipeline) return pipeStepper(run);
   const ended = ['cancelled', 'failed'].includes(run.stage);
   const stage = ended ? run.lastStage : run.stage;
   const at = stage === 'done' ? WF_NODES.length : Math.max(0, WF_NODES.findIndex(([, stages]) => stages.includes(stage)));
@@ -1342,6 +1348,100 @@ function wfStepper(run) {
   </div>`;
 
   return `<div class="graph">${each(0, 2)}${link(1)}${back}${link(4)}${node(WF_NODES[5], 5)}${link(5)}${loop}${link(7)}${node(WF_NODES[8], 8)}${link(8)}${node(WF_NODES[9], 9)}</div>`;
+}
+
+// ---- the step bar of a run with the delivery pipeline on (what it says comes from pipeline-bar.js) ----
+
+const PIPE_ICON = { ...WF_ICON, running: '●', pending: '○' };
+
+/** The progress line of a pipeline run: as wfProgress, with the pipeline's own steps. */
+function pipeProgressHtml(run) {
+  const { percent, label } = pipeProgress(run);
+  const trouble = pipeTrouble(run);
+  const you = WF_YOU.includes(run.stage) || (run.held && !['done', 'cancelled', 'failed'].includes(run.stage));
+  const state = run.stage === 'done' ? (run.release?.revert ? 'failed' : 'done') : run.stage === 'failed' || trouble ? 'failed' : run.stage === 'cancelled' ? 'stopped' : you ? 'you' : 'running';
+  const word = trouble === 'stuck' ? 'Stopped: the agent is not working' : trouble ? 'Not running: agent session lost' : run.stage === 'done' ? 'Finished' : { failed: 'Failed', stopped: 'Cancelled', you: 'Waiting for you', running: 'Running' }[state];
+  const manual = wfSpent(run, ['manual']);
+  const timeline = run.timeline || [];
+  const began = timeline.find((entry) => entry.stage !== 'waiting')?.at ?? run.createdAt;
+  const finished = timeline.findLast((entry) => entry.stage === 'done')?.at;
+  const end = run.stage === 'done' ? finished || run.updatedAt : ['cancelled', 'failed'].includes(run.stage) ? run.updatedAt : Date.now();
+  return `<div class="progress ${state}">
+    <div class="progress-text"><b>${percent}%</b><span>${esc(label)}</span><span class="dim">${word} · <span title="Time from start, without the time spent in manual testing">${clock(Math.max(end - began - manual, 0))} in total</span>${manual ? ` · <span title="Time this run has waited in manual testing; not part of the total">+ ${dur(manual)} manual test</span>` : ''}${run.tokens ? ` · <span title="Tokens used by this run's agents and their subagents so far: input, cache writes and output. Cache reads are not counted.">${short(run.tokens)} tokens</span>` : ''}</span></div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="Workflow progress"><i style="width:${percent}%"></i></div>
+  </div>`;
+}
+
+/** A pipeline run drawn in two rows: making the change, then classifying, merging and watching it. */
+function pipeStepper(run) {
+  const view = pipeView(run);
+  const ended = ['cancelled', 'failed'].includes(run.stage);
+  // The agent behind a node; the other nodes have none. Build has a different one per stage.
+  const roles = { intake: 'understand', build: { acceptance: 'tester', prfix: 'prfixer' }[view.stage] || 'builder', hunt: 'reviewer', fix: 'fixer', classify: 'finisher' };
+
+  const node = (key, label, stages, item) => {
+    const { state, line = '', more = '', detail = '', parts, lane, watchedAt } = item;
+    const current = key === view.current;
+    const cancelled = current && ended && state === 'skipped';
+    const word = cancelled ? WF_STATE_WORD.cancelled : WF_STATE_WORD[state];
+    // The merge stage's time is Classify's until the change has a lane that can merge.
+    // The release's time stays with Small group, and the wait for the manual test is left out, as in the total.
+    const spent = wfSpent(run, (current && view.stage !== 'release' ? [...stages, view.stage] : stages).filter((stage) => stage !== 'manual'));
+    const time = ['pending', 'skipped'].includes(state) && !cancelled ? '' : spent ? (state === 'running' ? clock : dur)(spent) : '';
+    // Fixing rounds after review can be days apart, so only the one going on counts against the budget.
+    const limit = run.budgets?.[view.stage];
+    const used = view.stage === 'prfix' ? Date.now() - (run.timeline?.at(-1)?.at ?? Date.now()) : wfSpent(run, [view.stage]);
+    const over = current && state === 'running' && limit && used > limit * 60_000;
+    const says = [lane ? laneName(lane) : line, watchedAt ? `watched ${ago(watchedAt)} ago` : ''].filter(Boolean).join(', ');
+    const full = more ? `${says}: ${more}` : says;
+    const session = run.sessions?.[roles[key]];
+    const who = roles[key] ? session?.title || `${roles[key] === 'understand' ? 'first' : roles[key]} agent` : '';
+    const where = roles[key] ? session?.workspace || (['understand', 'tester'].includes(roles[key]) ? '' : run.worktree?.name) || '' : '';
+    const tip = [`${label}: ${word}`, full, detail, ...(parts || []).map((part) => `${part.label}: ${WF_STATE_WORD[part.state]}`), who && `Session: ${who}`, who && `Workspace: ${where || 'not created yet'}`, session?.model && `Model: ${session.model}`].filter(Boolean).join('\n');
+    const small = state === 'you' ? 'Waiting for you' : over ? `${clock(used)} · over ${limit}m budget` : time || (state === 'done' ? '' : word);
+    return `<div class="node pb-${key} ${state}${over ? ' over' : ''}${lane ? ` pb-lane dl-${esc(lane)}` : ''}" title="${esc(tip)}"><i>${WF_ICON[state]}</i><div><b>${esc(label)}</b><small>${esc(small)}</small>${full && full !== small ? `<span class="pb-says">${esc(full)}</span>` : ''}${parts ? `<ul class="pb-parts">${parts.map((part) => `<li class="${part.state}"><span aria-hidden="true">${PIPE_ICON[part.state]}</span>${esc(part.label)}</li>`).join('')}</ul>` : ''}${who ? `<span class="who">${esc(who)}</span><span class="where">${esc(where || '–')}</span>` : ''}${session?.model ? `<span class="model">${esc(modelName(session.model))}</span>` : ''}</div></div>`;
+  };
+  const draw = (...keys) => PIPE_NODES.filter((item) => keys.includes(item.key)).map((item) => node(item.key, item.label, item.stages, view.nodes[item.key])).join('');
+
+  const round = run.round || 0;
+  const loopOn = !ended && ['hunt', 'fix'].includes(view.current);
+  const pips = Array.from({ length: WF_ROUNDS }, (_, index) => `<i class="${index + 1 < round || (index + 1 === round && !loopOn) ? 'done' : index + 1 === round ? 'now' : ''}"></i>`).join('');
+  const loop = `<div class="loop${loopOn ? ' on' : ''}">
+    <div class="loop-head"><span>↻ Loop until no bugs</span><span class="pips" title="Rounds used, of ${WF_ROUNDS} at most">${pips}</span><span>${round ? `round ${round} of ${WF_ROUNDS}` : `up to ${WF_ROUNDS} rounds`}</span></div>
+    <div class="loop-row">${draw('hunt')}<span class="link-line arrow${view.nodes.hunt.state === 'done' ? ' done' : ''}"></span>${draw('fix')}</div>
+    <div class="loop-back${round > 1 ? ' done' : ''}"><span>bugs fixed, hunt again</span></div>
+  </div>`;
+
+  return `<div class="pb">
+    <div class="pb-group"><h4 class="pb-title pb-t1">Make the change</h4>${draw('intake', 'plan', 'schedule', 'build')}${loop}</div>
+    <div class="pb-back ${view.back}"><span>back to the builder</span></div>
+    <div class="pb-group"><h4 class="pb-title pb-t2">Classify</h4>${draw('classify')}</div>
+    <div class="pb-group"><h4 class="pb-title pb-t3">Ship it and keep it safe</h4>${draw('merge', 'small', 'everyone', 'watch')}${view.learn ? node('learn', 'Learn', [], view.learn) : ''}</div>
+    <div class="loop-back pb-revert${view.reverted ? ' on' : ''}"><span>reverted</span></div>
+  </div>`;
+}
+
+/** What pieceState says of a pipeline piece in its own words; null where the words for every piece fit. */
+function pipePieceState(piece) {
+  if (piece.pr?.state === 'MERGED' || ['done', 'cancelled', 'failed', 'waiting'].includes(piece.stage)) return null;
+  if (piece.held) return ['you', 'over its cost limit'];
+  if (piece.stage === 'merge' || WF_YOU.includes(piece.stage)) return null;
+  const node = PIPE_NODES.find((item) => item.key === pipeNode(piece.stage, piece));
+  return ['run', `${node.label.toLowerCase()}${['review', 'fix'].includes(piece.stage) ? ` · round ${piece.round}` : ''}`];
+}
+
+/** The 10 steps of a pipeline piece as small boxes. A step that ran stays done when the current one moves back. */
+function pipePieceSteps(piece) {
+  const { nodes } = pipeView(piece);
+  const { step } = pipeProgress(piece);
+  const done = pipeStage(piece) === 'done';
+  const now = piece.held || WF_YOU.includes(piece.stage) ? 'y' : 'n';
+  const box = (at) => {
+    if (at === step && !done) return ['waiting', 'cancelled', 'failed'].includes(piece.stage) ? '' : now;
+    const states = PIPE_NODES.filter((item) => item.step === at).map((item) => nodes[item.key].state);
+    return states.includes('done') || (at < step && states.includes('skipped')) || (done && !states.includes('failed')) ? 'd' : '';
+  };
+  return `<span class="sp-steps" aria-hidden="true">${Array.from({ length: PIPE_STEPS }, (_, index) => `<i class="${box(index + 1)}"></i>`).join('')}</span>`;
 }
 
 /**
@@ -1411,8 +1511,8 @@ function riskTag(run) {
   // With the delivery pipeline on, its lane is what decides; the older risk tier would only contradict it.
   const lane = run.options?.pipeline && run.delivery?.result?.lane;
   if (lane) {
-    const [tone, word, about] = LANE_WORDS[lane] || ['', lane, ''];
-    return `<span class="tag ${tone}" title="${esc(`${about} ${run.delivery.result.reasons?.[0] || ''}`.trim())}">${esc(word.replace(/^Would /, '').replace(/^./, (c) => c.toUpperCase()))}</span>`;
+    const [tone, , about] = LANE_WORDS[lane] || ['', lane, ''];
+    return `<span class="tag ${tone}" title="${esc(`${about} ${run.delivery.result.reasons?.[0] || ''}`.trim())}">${esc(laneName(lane))}</span>`;
   }
   if (!run.risk) return '';
   const words = { low: 'low risk', medium: 'medium risk', high: 'high risk' }[run.risk.tier] || run.risk.tier;
@@ -1606,6 +1706,8 @@ function foldRun(id, fold = !wfMin.has(id)) {
 
 /** How one piece of a split is doing, for its row on the parent's card: [state class, words]. */
 function pieceState(piece) {
+  const own = piece.options?.pipeline && pipePieceState(piece);
+  if (own) return own;
   if (piece.pr?.state === 'MERGED') return ['ok', 'merged'];
   if (piece.stage === 'done') return ['ok', piece.pr?.state === 'CLOSED' ? 'closed, not merged' : 'ready for review'];
   if (piece.stage === 'cancelled') return ['wait', 'cancelled'];
@@ -1619,6 +1721,7 @@ function pieceState(piece) {
 
 /** The steps of a piece as small boxes: done, now, or not yet. */
 function pieceSteps(piece) {
+  if (piece.options?.pipeline) return pipePieceSteps(piece);
   const stage = ['cancelled', 'failed'].includes(piece.stage) ? piece.lastStage : piece.stage;
   const node = WF_NODES.findIndex(([, stages]) => stages.includes(stage));
   const steps = WF_NODES.length - 1;

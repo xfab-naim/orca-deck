@@ -353,3 +353,18 @@ test('the spec can change mid-way: the agent is told and the change is classifie
   assert.equal(run.delivery.result, null);
   assert.match(workflows.launched.at(-1).prompt, /The spec changed/);
 });
+
+test('a pipeline run is listed with which optional steps its project has, never the commands', () => {
+  const pipeline = { testCommand: 'npm test {files}', releaseCommand: './deploy' };
+  const steps = (world) => {
+    const [on, off] = [baseRun(), baseRun({ options: {} })];
+    world.workflows.runs = [on, off];
+    const [first, second] = world.workflows.list();
+    assert.ok(!JSON.stringify(first).includes('deploy') && !JSON.stringify(first).includes('npm test'));
+    assert.equal('pipelineSteps' in second, false);
+    assert.equal('pipelineSteps' in on, false, 'not stored on the run');
+    return first.pipelineSteps;
+  };
+  assert.deepEqual(steps(setup({ pipeline })), { tests: true, release: true, watch: false });
+  assert.deepEqual(steps(setup({ pipeline: { ...pipeline, watchCommand: './watch', enabled: false } })), { tests: true, release: false, watch: false });
+});
