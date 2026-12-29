@@ -417,7 +417,7 @@ one project. Every field is optional; one left empty means the agents work it ou
 | Browser | Which browser the agents may drive and how |
 | Skills and tools | Skills, scripts or tools to use in this project |
 | What the bug hunter looks at | Extra things every review of this project checks |
-| Branch prefix | Put in front of every branch a run makes, like `dana/` |
+| Branch prefix | Put in front of every branch a run makes, like `dana/`. It takes the place of a kind prefix such as `feat/` or `fix/`: `fix/login` becomes `dana/login` |
 | Jira project keys | A ticket whose key starts with one of these starts in this project |
 | Sensitive paths | A change that touches one of these is high risk. One per line: `src/auth/` for a folder, `**/*.sql` for a pattern |
 | Ask before the pull request, skip manual testing, show me the plan | Ticked or not in the New task form when this project is chosen |

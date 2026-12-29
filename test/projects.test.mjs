@@ -46,7 +46,7 @@ test("a run's prompts carry its project's settings, and its branches get the pro
   runs.runs = [run];
   runs.setUp = async () => {};
   runs.handle(run, { event: 'understood', title: 'Export', branch: 'feat/export', spec: 'spec' });
-  assert.equal(run.branchWanted, 'dana/feat/export');
+  assert.equal(run.branchWanted, 'dana/export');
   assert.equal(runs.prefixed(run, 'dana/x'), 'dana/x', 'a prefix is not added twice');
   run.worktree = { branch: run.branchWanted };
   run.spec = 'spec';
@@ -56,6 +56,25 @@ test("a run's prompts carry its project's settings, and its branches get the pro
   assert.doesNotMatch(build, /beta build dev profile|make check|pytest|Brave/, 'nothing left from one particular project');
   const other = { ...run, project: { name: 'api', remote: 'github.com/acme/api' } };
   assert.ok(PROMPTS.build(other).includes(GENERIC.run.slice(0, 40)), 'a project with no settings gets the generic rule');
+});
+
+test("the project's branch prefix takes the place of a kind prefix instead of doubling it", () => {
+  const projects = new Projects(file());
+  projects.set('github.com/acme/shop', { branchPrefix: 'feat/' });
+  projects.set('github.com/acme/web', { branchPrefix: 'dana/' });
+  const runs = new Workflows(join(mkdtempSync(join(tmpdir(), 'deck-')), 'runs.json'), () => ({ agents: [], worktrees: [] }), async () => {}, { projects });
+  const named = (name, branch) => runs.prefixed({ project: { name, remote: `github.com/acme/${name}` } }, branch);
+  assert.equal(named('shop', 'chore/github-tests'), 'feat/github-tests');
+  for (const kind of ['fix', 'bugfix', 'hotfix', 'chore', 'docs', 'refactor', 'test', 'ci']) assert.equal(named('shop', `${kind}/login`), 'feat/login');
+  assert.equal(named('web', 'feat/export'), 'dana/export', 'a personal prefix replaces it too');
+  assert.equal(named('shop', 'feat/chore/x'), 'feat/chore/x', 'a name that has the project prefix is left alone');
+  assert.equal(named('web', 'fix/chore/x'), 'dana/chore/x', 'only one kind prefix is replaced');
+  assert.equal(named('shop', 'github-tests'), 'feat/github-tests');
+  assert.equal(named('shop', 'feature-x'), 'feat/feature-x');
+  assert.equal(named('shop', 'fixes/login'), 'feat/fixes/login');
+  assert.equal(named('shop', 'login/fix/x'), 'feat/login/fix/x', 'only the start of the name counts');
+  assert.equal(named('api', 'chore/github-tests'), 'chore/github-tests', 'no project prefix, no change');
+  assert.equal(named('shop', undefined), undefined);
 });
 
 test('how to open the app is kept as url, start and notes, or as the text an older agent sent', async () => {
