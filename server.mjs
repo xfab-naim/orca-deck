@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
-import { HOME, VERSION, config, shipped } from './lib/home.mjs';
+import { HOME, VERSION, config, saveConfig, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { Projects } from './lib/projects.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
@@ -344,6 +344,22 @@ const actions = {
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
   'workflow.start': ({ task, askBeforePr, skipManual, approvePlan, skipPermissions, runner, project, priority, autonomyLevel }) => (needRoom(), workflows.start({ task, askBeforePr, skipManual, approvePlan, skipPermissions, project, priority, autonomyLevel, runner: runnerFrom(runner, installedAgents) })),
+  /**
+   * The real host behind each SSH host alias, chosen on the Projects page: { alias: host }. An empty
+   * host goes back to what ~/.ssh/config says. Orca's projects are read again at once.
+   */
+  async 'gitHosts.save'({ hosts }) {
+    const next = {};
+    for (const [alias, host] of Object.entries(hosts || {})) {
+      const a = String(alias).trim().toLowerCase();
+      const h = String(host || '').trim().toLowerCase();
+      need(/^[\w.-]+$/.test(a), `Not a host alias: ${alias}`);
+      if (h) next[a] = (need(/^[\w.-]+$/.test(h), `Not a host name: ${host}`), h);
+    }
+    saveConfig({ gitHosts: next });
+    await refresh('orca');
+    return { gitHosts: next };
+  },
   /** Saves what the user set for a project (by its GitHub remote); the workflow's agents read it at every step. */
   'project.save'({ remote, settings, by }) {
     need(workflows.projects(slices.orca).some((item) => item.remote === remote), 'Orca has no project with that remote');
@@ -705,8 +721,14 @@ function installSkills() {
  * The Orca workspace on the pull request's branch; one is created when there is none.
  * `label` names a created one: its name prefix and comment (a fix's by default).
  */
+/** Says which remotes Orca does have, so a remote that didn't match (an SSH alias, say) is easy to spot. */
+function noProject(repo) {
+  const remotes = [...new Set(slices.orca.repos.map((item) => item.remote).filter(Boolean))];
+  return `Orca has no project for ${repo}. ${remotes.length ? `The remotes Orca has: ${remotes.join(', ')}.` : 'Orca lists no projects.'} A remote with an SSH host alias (git@github-work:…) is matched through ssh -G, or set its host under Projects → Git hosts.`;
+}
+
 async function workspaceFor(pr, label = { name: 'fix', comment: `Fix pull request #${pr.number}` }) {
-  const repo = need(slices.orca.repos.find((item) => item.remote === `github.com/${pr.repo}`), `Orca has no project for ${pr.repo}`);
+  const repo = need(slices.orca.repos.find((item) => item.remote === `github.com/${pr.repo}`), noProject(pr.repo));
   const onBranch = () => slices.orca.worktrees.find((item) => item.repoId === repo.id && (item.branch || '').replace('refs/heads/', '') === pr.branch);
   if (onBranch()) return onBranch();
   const fetched = await run('git', ['-C', repo.path, 'fetch', 'origin', pr.branch], { timeout: 120_000 });

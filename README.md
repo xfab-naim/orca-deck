@@ -405,6 +405,10 @@ checkout; the last choice is remembered, and a run's header shows its project. T
 repository's default branch. When runs span more than one project, the task list gets a row of project buttons to
 show one project's workflows or all of them.
 
+A remote that uses an SSH host alias from `~/.ssh/config` (`git@github-work:acme/shop.git`, common with a second
+GitHub account) is matched through the alias's real host, which `ssh -G` reads from `~/.ssh/config`. **Git hosts**,
+at the bottom of Projects, lists the aliases in use and lets you pick the host each one stands for instead.
+
 **Projects** next to New task lists those projects. **Set up** (or **Edit**) holds what the agents should know about
 one project. Every field is optional; one left empty means the agents work it out from the repository:
 

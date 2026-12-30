@@ -650,6 +650,8 @@ dialog:has(.pj), dialog:has(form[data-form='project']) { width: min(680px, 94vw)
 .pj-list { list-style: none; margin: 14px 0 0; padding: 0; }
 .pj-list li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .pj-list li > div { flex: 1; min-width: 0; }
+.pj-h3 { margin: 22px 0 4px; font-size: 14px; }
+.pj-hosts select { flex: 0 0 auto; width: min(260px, 45%); }
 .pj-sub { font-size: 12px; overflow-wrap: anywhere; }
 form[data-form='project'] input:not([type]) { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: 13px var(--mono); }
 form[data-form='project'] textarea { font-size: 13px; }
@@ -780,6 +782,11 @@ form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
 .tb-title { font-weight: 600; font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .tb-state { font-size: 12.5px; color: var(--dim); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tb-card.bad .tb-state { color: var(--bad); }
+/* A shadow, not an outline: the outline stays free for keyboard focus. */
+.tb-card.moved { box-shadow: 0 0 0 2px var(--accent); }
+.tag.tb-now { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: color-mix(in srgb, var(--accent) 70%, var(--text)); }
+.tb-move { font-size: 12px; line-height: 1.4; color: var(--dim); overflow-wrap: anywhere; }
+.tb-move.tb-back { color: color-mix(in srgb, var(--warn) 65%, var(--text)); font-weight: 600; }
 .tb-flag { color: var(--attn); font-weight: 600; }
 .tb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--dim); }
 .tb-meta .tag { margin: 0; }
