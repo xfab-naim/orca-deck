@@ -41,6 +41,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ### Fixed
 
+- Repositories cloned through an SSH host alias (`git@github-work:acme/shop.git`) are found again: their remote is matched through the alias's real host from `~/.ssh/config`, and **Git hosts** under Projects lets you pick the host yourself. "Orca has no project for …" now lists the remotes Orca has.
 - A project's branch prefix now takes the place of a kind prefix such as `chore/` or `fix/` instead of being put in front of it: with `feat/`, `chore/github-tests` becomes `feat/github-tests`, not `feat/chore/github-tests`. Pieces of a split task whose branches would then be the same get their number at the end.
 - Step titles in a run's steps no longer get cut off ("Ready for revi…"). Long titles wrap onto a second line, the steps are a little narrower, and on a medium-width window the last steps wrap to a second row instead of scrolling out of sight.
 - A step whose agent is waiting for its own background agent (an end-to-end tester, say) now says so, with that agent's name and how long it has run, instead of "The agent is blocked" with buttons to push it. It carries on by itself when that agent finishes.

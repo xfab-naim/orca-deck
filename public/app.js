@@ -798,9 +798,37 @@ function openProjects() {
       <div><b>${esc(item.name)}</b>${item.default ? ' <span class="tag info">default</span>' : ''}${isSetUp(item) ? '' : ' <span class="tag warn">not set up</span>'}
         <div class="dim pj-sub">${esc(item.remote)}${item.settings?.jiraKeys?.length ? ` · Jira ${esc(item.settings.jiraKeys.join(', '))}` : ''} · ${plural(S.workflows.filter((run) => run.project?.remote === item.remote && !run.parent).length, 'workflow')}</div></div>
       <button type="button" class="btn${isSetUp(item) ? '' : ' primary'}" data-project-edit="${esc(item.remote)}">${isSetUp(item) ? 'Edit' : 'Set up'}</button></li>`).join('') || '<li class="dim">Orca has no project with a GitHub remote and a main checkout.</li>'}</ul>
+    ${gitHostsSection()}
     <div class="foot"><button type="button" class="btn" data-close>Close</button></div>
   </div>`;
   if (!dialog.open) dialog.showModal();
+}
+
+/**
+ * Git hosts: an Orca project whose remote uses an SSH host alias from ~/.ssh/config
+ * (git@github-work:acme/shop.git, for a second GitHub account) is matched to its pull requests
+ * through the alias's real host. ~/.ssh/config says which one; here you can pick it yourself.
+ */
+function gitHostsSection() {
+  const repos = (S.orca.repos || []).filter((repo) => repo.ssh && repo.host && repo.host !== 'github.com');
+  const aliases = [...new Map(repos.map((repo) => [repo.host, repo])).values()];
+  if (!aliases.length) return '';
+  const chosen = (alias) => (aliases.find((repo) => repo.host === alias)?.via === 'settings' ? aliases.find((repo) => repo.host === alias).remote.split('/')[0] : '');
+  const rows = aliases.map((repo) => {
+    const pick = chosen(repo.host);
+    const names = repos.filter((item) => item.host === repo.host).map((item) => item.name).join(', ');
+    const fromSsh = repo.sshHost ? `From ~/.ssh/config: ${repo.sshHost}` : 'From ~/.ssh/config: not found';
+    const options = [['', fromSsh], ['github.com', 'github.com'], [repo.host, `${repo.host} (as it is)`]];
+    if (pick && !options.some(([value]) => value === pick)) options.push([pick, pick]);
+    return `<li><div><b>${esc(repo.host)}</b><div class="dim pj-sub">${esc(names)} · now matched as ${esc(repo.remote.split('/')[0])}</div></div>
+      <select name="${esc(repo.host)}">${options.map(([value, words]) => `<option value="${esc(value)}"${value === pick ? ' selected' : ''}>${esc(words)}</option>`).join('')}</select></li>`;
+  }).join('');
+  return `<form data-form="git-hosts">
+    <h3 class="pj-h3">Git hosts</h3>
+    <p class="dim">These projects' remotes use an SSH host alias, as with a second GitHub account. Pick the host each alias stands for, so their pull requests find their project.</p>
+    <ul class="pj-list pj-hosts">${rows}</ul>
+    <div class="foot"><button class="btn primary">Save hosts</button></div>
+  </form>`;
 }
 
 function openProjectSettings(remote) {
@@ -2936,6 +2964,15 @@ document.addEventListener('submit', async (event) => {
     }
     if (ok) await readLive();
     if (flashRun) showRun(flashRun);
+    return;
+  }
+  if (form.dataset.form === 'git-hosts') {
+    const hosts = Object.fromEntries([...form.querySelectorAll('select')].map((select) => [select.name, select.value]));
+    if (await act('gitHosts.save', { hosts }, 'Git hosts saved')) {
+      await refresh('agents');
+      openProjects();
+    }
+    submit.disabled = false;
     return;
   }
   if (form.dataset.form === 'project') {
