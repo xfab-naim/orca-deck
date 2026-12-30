@@ -67,6 +67,12 @@ test('a card placed by the pieces that wait for the first one did not go back', 
   assert.deepEqual(cardSteps(parent(), pieces).move, { from: 'setup', to: 'waiting', back: false });
 });
 
+test('a piece that waits again after its setup failed did not go back, on both lines', () => {
+  const { move, moved } = cardSteps(parent(), [piece(1, [['waiting', 10], ['setup', 20], ['failed', 30], ['waiting', 40]])]);
+  assert.deepEqual(move, { from: 'setup', to: 'waiting', back: false });
+  assert.deepEqual(moved.move, move);
+});
+
 test("a split task ends with its pieces or with the parent's own done", () => {
   assert.deepEqual(places(parent(['done', 40]), [piece(1, [['merge', 10], ['done', 30]]), piece(2, [['merge', 10], ['cancelled', 35]])]).slice(-2), [['merge', 10], ['done', 35]]);
   assert.deepEqual(places(parent(['done', 40]), [piece(1, [['merge', 10]])]).at(-1), ['done', 40]);

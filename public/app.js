@@ -1980,7 +1980,10 @@ function renderBoard(tops) {
     return `<section class="tb-col tb-${column.key}"><h3>${column.title} <span class="tb-count">${total}</span></h3>
       <div class="tb-cards">${list.map(boardCard).join('') || '<p class="tb-empty">Nothing here</p>'}${more}</div></section>`;
   });
+  const focused = board.contains(document.activeElement) && document.activeElement.dataset.tbRun;
   setHtml(board, `<div class="tb-cols">${columns.join('')}</div>${cancelled ? `<p class="dim tb-foot">${plural(cancelled, 'cancelled run')} not shown. Switch to List to see ${cancelled === 1 ? 'it' : 'them'}.</p>` : ''}`);
+  // Drawing again replaces the cards; keep the keyboard on the one it was on.
+  if (focused && !board.contains(document.activeElement)) board.querySelector(`[data-tb-run="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
 document.addEventListener('click', (event) => {

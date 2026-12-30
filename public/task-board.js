@@ -80,14 +80,16 @@ export function lastMove(steps) {
 export function cardSteps(run, pieces) {
   const steps = pieces.length ? placeSteps(run, pieces) : runSteps(run);
   const move = lastMove(steps);
-  // Once a first piece is past its setup, the pieces still waiting for it are what places the card. Nothing went back.
-  if (pieces.length && move?.to === 'waiting') move.back = false;
   const moved = pieces
     .filter((piece) => piece.stage !== 'cancelled')
     .map((piece) => ({ piece, steps: runSteps(piece) }))
     .filter((item) => item.steps.length > 1)
     .sort((a, b) => b.steps.at(-1).at - a.steps.at(-1).at)[0];
-  return { current: steps.at(-1) || null, move, moved: moved ? { piece: moved.piece, move: lastMove(moved.steps) } : null };
+  const pieceMove = moved ? lastMove(moved.steps) : null;
+  // Waiting for earlier pieces is not going back: once a first piece is past its setup, the pieces still waiting
+  // for it place the card, and a piece whose setup is tried again waits once more.
+  for (const item of [move, pieceMove]) if (pieces.length && item?.to === 'waiting') item.back = false;
+  return { current: steps.at(-1) || null, move, moved: moved ? { piece: moved.piece, move: pieceMove } : null };
 }
 
 export const MOVED_SECONDS = 60;
