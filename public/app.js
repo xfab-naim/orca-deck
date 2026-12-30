@@ -325,7 +325,11 @@ function renderPrStats() {
 
 function renderPrs() {
   renderPrStats();
-  const count = (tab) => S.github.prs.filter((pr) => tabOf(pr) === tab).length;
+  const count = (tab) => {
+    const prs = S.github.prs.filter((pr) => tabOf(pr) === tab);
+    const running = prs.filter(reviewRunning).length;
+    return `${prs.length}${running ? ` · ${running} running` : ''}`;
+  };
   setHtml(
     $('#prTabs'),
     Object.entries(PR_TABS)

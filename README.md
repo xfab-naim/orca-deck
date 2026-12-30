@@ -207,6 +207,8 @@ Tabs, left to right:
 | **My pull requests** | | Yours, by review decision |
 | **Discarded** | | Hidden until you restore them |
 
+Each tab shows how many pull requests are in it and, while a review, fix or explain started from Orca Deck is running on any of them, how many: `Waiting on others 4 · 1 running`.
+
 Click a row to see your comments and the new commits.
 
 Only open pull requests with activity in the last 7 days are fetched (`PR_MAX_AGE_DAYS` changes that).
