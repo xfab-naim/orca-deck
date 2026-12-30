@@ -183,6 +183,7 @@ function reviewProgress() {
     return {
       key: review.key,
       kind: review.kind || 'review',
+      title: review.title || null,
       needs: review.needs || [],
       status: review.status,
       dryRun: review.dryRun,
@@ -576,7 +577,8 @@ const FIX_FLAGS = ['conflicts', 'comments', 'ci']; // the order /fix-pr works in
 /** Starts an Orca agent that runs /review-pr on a pull request. `loop` marks one the review loop started. */
 async function startReview({ key, dryRun, runner, loop = false }) {
   need(!reviews.some((review) => review.key === key && review.status === 'running'), 'A review of this pull request is already running');
-  const plan = reviewPlan(await prFor(key), !!dryRun);
+  const pr = await prFor(key);
+  const plan = reviewPlan(pr, !!dryRun);
   needRoom();
   const chosen = runnerFrom(runner, installedAgents);
   if (!existsSync(join(homedir(), SKILL))) need(chosen.agent.startsWith('claude'), 'Only Claude can use a review-pr skill that lives in a project; restart Orca Deck to install the skill for every agent.');
@@ -585,7 +587,7 @@ async function startReview({ key, dryRun, runner, loop = false }) {
   const result = await orca(launchArgs(chosen, plan.worktree.selector, skillPrompt(chosen, 'review-pr', plan.prompt.replace(/^\/review-pr /, ''))));
   if (result.outcome?.handle) {
     reviews = reviews.filter((review) => review.key !== key);
-    reviews.push({ key, handle: result.outcome.handle, startedAt, checks: 0, dryRun: !!dryRun, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
+    reviews.push({ key, title: pr.title, handle: result.outcome.handle, startedAt, checks: 0, dryRun: !!dryRun, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
     saveReviews();
   }
   return result;
@@ -609,7 +611,7 @@ async function startFix({ key, runner, needs: only, loop = false }) {
   const result = await orca(launchArgs(chosen, worktree.selector, skillPrompt(chosen, 'fix-pr', `${pr.url} ${needs.map((flag) => `--${flag}`).join(' ')}`)));
   if (result.outcome?.handle) {
     reviews = reviews.filter((review) => review.key !== key);
-    reviews.push({ key, kind: 'fix', needs, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
+    reviews.push({ key, title: pr.title, kind: 'fix', needs, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
     saveReviews();
   }
   return { ...result, worktree: worktree.name };
@@ -628,7 +630,7 @@ async function startExplain({ key, runner, loop = false }) {
   const result = await orca(launchArgs(chosen, worktree.selector, explainPrompt(pr, file)));
   if (result.outcome?.handle) {
     reviews = reviews.filter((review) => review.key !== key);
-    reviews.push({ key, kind: 'explain', head: pr.head, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
+    reviews.push({ key, title: pr.title, kind: 'explain', head: pr.head, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
     saveReviews();
   }
   return { ...result, worktree: worktree.name };

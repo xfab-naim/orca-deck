@@ -279,7 +279,7 @@ function prItem(pr) {
        <a class="btn" href="${esc(pr.url)}" target="_blank" rel="noopener">Open</a>
        ${explainButton(pr)}
        ${fixLabel(pr) ? `<button class="btn primary" data-fix="${esc(pr.key)}"${reviewRunning(pr) || queuedAt(pr, 'fix') ? ' disabled' : ''}>${reviewRunning(pr) && !explainRunning(pr) ? 'Fixing…' : queuedAt(pr, 'fix') ? `Queued #${queuedAt(pr, 'fix')}` : esc(fixLabel(pr))}</button>` : ''}`;
-  return `<div class="item">
+  return `<div class="item" data-pr="${esc(pr.key)}">
     <div class="item-row" data-toggle="${esc(key)}" tabindex="0" role="button" aria-expanded="${S.open.has(key)}">
       <span class="dot ${PR_DOT[pr.status] || ''}"></span>
       <div class="item-text">
@@ -388,6 +388,31 @@ function renderPrs() {
     html += `<p class="note">Showing open pull requests with activity in the last ${S.github.maxAgeDays ?? 7} days.</p>`;
   }
   setHtml($('#prList'), html);
+}
+
+// ---- running now -------------------------------------------------------------
+// Every review, fix and explain in progress, above the tabs, so it shows whichever tab is selected.
+
+function renderRunning() {
+  const running = S.reviews.filter((review) => review.status === 'running').sort((a, b) => a.startedAt - b.startedAt);
+  const rows = running.map((review) => {
+    const [repo, number] = review.key.split('#');
+    const name = `${repo.split('/')[1]} #${number}`;
+    const pr = prByKey(review.key);
+    const title = pr?.title || review.title || '';
+    const kind = review.kind === 'explain' ? 'Explain' : review.kind === 'fix' ? 'Fix' : review.dryRun ? 'Dry-run review' : 'Review';
+    const open = pr
+      ? `<button type="button" class="btn" data-show-pr="${esc(review.key)}" aria-label="Show ${esc(name)}">Show</button>`
+      : `<a class="btn" href="https://github.com/${esc(repo)}/pull/${esc(number)}" target="_blank" rel="noopener">Open on GitHub</a>`;
+    return `<li><b>${kind}</b><span class="rn-pr">${esc(name)}</span><span class="rn-title" title="${esc(title)}">${esc(title)}</span><span class="rn-time" data-since="${esc(review.startedAt)}"></span>${open}</li>`;
+  });
+  setHtml($('#runningNow'), rows.length ? `<h3>Running now</h3><ul class="rn-list">${rows.join('')}</ul>` : '');
+  fillRunningTimes();
+}
+
+/** Written apart from the list's HTML, so counting does not rebuild it and Show keeps the keyboard focus. */
+function fillRunningTimes() {
+  for (const element of document.querySelectorAll('#runningNow [data-since]')) element.textContent = clock(Date.now() - Number(element.dataset.since));
 }
 
 // ---- review loop -------------------------------------------------------------
@@ -2102,6 +2127,7 @@ function render() {
   renderWorkflows();
   renderPrs();
   renderLoop();
+  renderRunning();
   renderAgents();
   renderJira();
   const prs = S.github.prs.filter(needsMe).length;
@@ -2185,6 +2211,8 @@ function tick() {
   if (!document.hidden && countDown(tbSeen)) tbStale = true;
   // Running steps show a clock; keep it counting between reads. A "Just moved" mark has to end on time too.
   if (!document.hidden && getSelection().isCollapsed && (tbStale || S.workflows.some((run) => run.live))) renderWorkflows();
+  // Drawn again, not only counted: a job may have ended while text was selected, when render() does nothing.
+  if (!document.hidden && getSelection().isCollapsed) renderRunning();
   for (const [board, { source }] of Object.entries(BOARDS)) {
     renderFreshness(board);
     const seconds = S.auto[board];
@@ -2896,6 +2924,7 @@ document.addEventListener('click', (event) => {
     // Bring the run's card into view and flash it, so it is clear which one it is.
     return showRun(button.dataset.showRun) || toast('That workflow run is no longer listed', true);
   }
+  if (button?.dataset.showPr) return showPr(button.dataset.showPr);
   if (button?.dataset.ticket) return openTicketWorkflow(S.jira.tickets.find((ticket) => ticket.key === button.dataset.ticket));
   if (button?.dataset.focus) return act('agent.focus', { id: button.dataset.focus }, 'Shown in Orca');
   const row = target.closest('[data-toggle]');
@@ -2944,11 +2973,24 @@ function showRun(id) {
   }
   const card = document.querySelector(`#wfList [data-run="${CSS.escape(id)}"]`);
   if (!card) return false;
-  card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  card.classList.remove('flash');
-  void card.offsetWidth;
-  card.classList.add('flash');
+  scrollAndFlash(card);
   return true;
+}
+
+function scrollAndFlash(element) {
+  element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  element.classList.remove('flash');
+  void element.offsetWidth;
+  element.classList.add('flash');
+}
+
+/** Opens the tab a pull request is in and brings its row into view. */
+function showPr(key) {
+  const pr = prByKey(key);
+  if (!pr) return;
+  S.prTab = tabOf(pr);
+  renderPrs();
+  scrollAndFlash(document.querySelector(`#prList [data-pr="${CSS.escape(key)}"]`));
 }
 
 document.addEventListener('submit', async (event) => {
