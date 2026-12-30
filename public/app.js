@@ -2,6 +2,7 @@
 // Click a row to see more. Each list refreshes on its own interval.
 
 import { PIPE_NODES, PIPE_STEPS, pipeNode, pipeProgress, pipeStage, pipeTrouble, pipeView } from './pipeline-bar.js';
+import { TB_COLUMNS, TB_WORDS, boardStage, cardSteps, countDown, parentStage, trackMoves } from './task-board.js';
 
 const TOKEN = document.querySelector('meta[name="deck-token"]').content;
 const $ = (selector) => document.querySelector(selector);
@@ -1930,45 +1931,31 @@ function renderWorkflows() {
 // software work, so it reads at a glance. A split task is one card for all its pieces.
 
 let wfView = localStorage.getItem('deck-wf-view') === 'board' ? 'board' : 'list';
-const TB_COLUMNS = [
-  { key: 'plan', title: 'Planning', stages: ['understand', 'questions', 'plan', 'split', 'acceptance', 'queued', 'setup', 'waiting'] },
-  { key: 'build', title: 'In progress', stages: ['build'] },
-  { key: 'test', title: 'Testing', stages: ['selftest', 'manual'] },
-  { key: 'review', title: 'In review', stages: ['pr', 'review', 'fix', 'reconsider', 'finish', 'merge', 'prfix', 'release'] },
-  { key: 'done', title: 'Done', stages: ['done'] },
-];
 const TB_DONE_SHOWN = 8;
-const TB_WORDS = { acceptance: 'Writing hidden tests', queued: 'Queued', release: 'Releasing', understand: 'Reading the code', questions: 'Questions for you', plan: 'Plan to approve', reconsider: 'Reconsider the approach', split: 'Split to approve', setup: 'Setting up', waiting: 'Waiting for earlier pieces', build: 'Building', selftest: 'Agent is testing', manual: 'Your turn to test', pr: 'Opening the pull request', review: 'Being reviewed', fix: 'Fixing review notes', finish: 'Finishing', merge: 'Waiting for review and merge', prfix: 'Fixing what reviewers found', done: 'Done' };
 const TB_NEEDS_YOU = new Set(['questions', 'plan', 'split', 'manual', 'reconsider', 'failed']);
+const tbSeen = new Map(); // where each card was in the last drawing, and which ones are marked as just moved
+let tbStale = false; // a mark counted down since the last drawing
 
-/** The stage a run counts as on the board: for a failed run, the step it failed at. */
-function boardStage(run) {
-  if (run.stage !== 'failed') return run.stage;
-  return [...(run.timeline || [])].reverse().find((step) => !['failed', 'cancelled'].includes(step.stage))?.stage || 'build';
+function moveLine({ from, to, back }, label = '') {
+  const word = (stage) => esc(TB_WORDS[stage] || stage);
+  return `<span class="tb-move${back ? ' tb-back' : ''}">${esc(label)}${back ? `Back to ${word(to)} (from ${word(from)})` : `${word(from)} → ${word(to)}`}</span>`;
 }
 
-/** A split task's stage on the board: that of its least advanced unfinished piece. */
-function parentStage(run, pieces) {
-  const order = TB_COLUMNS.flatMap((column) => column.stages);
-  const open = pieces.filter((piece) => !['done', 'cancelled'].includes(piece.stage));
-  if (run.stage === 'done' || (pieces.length && !open.length)) return 'done';
-  if (!open.length) return run.stage === 'split' ? 'split' : 'understand';
-  return open.map(boardStage).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
-}
-
-function boardCard(run, pieces) {
-  const stage = pieces.length ? parentStage(run, pieces) : boardStage(run);
+function boardCard({ run, pieces, stage, current, move, moved }) {
   const failed = run.stage === 'failed' || pieces.some((piece) => piece.stage === 'failed');
   const needsYou = TB_NEEDS_YOU.has(run.stage) || run.stuck || run.merge?.gaveUp || run.merge?.reapprove || pieces.some((piece) => TB_NEEDS_YOU.has(piece.stage) || piece.stuck);
   const done = pieces.filter((piece) => piece.stage === 'done').length;
   const words = failed ? `Failed while ${(TB_WORDS[stage] || stage).toLowerCase()}` : pieces.length ? `${done} of ${pieces.length} pieces done` : run.stuck ? 'Agent seems stuck' : TB_WORDS[stage] || stage;
   const pr = run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">#${esc(String(run.pr.url).split('/').pop())}${run.pr.state === 'MERGED' ? ' merged' : ''}</a>` : '';
   const dots = pieces.length ? `<div class="tb-dots">${pieces.map((piece) => `<span class="tb-dot ${piece.stage === 'done' ? 'good' : piece.stage === 'failed' ? 'bad' : TB_NEEDS_YOU.has(piece.stage) ? 'attn' : ['cancelled'].includes(piece.stage) ? '' : 'working'}" title="${esc(`${piece.parent.index}. ${piece.title}: ${TB_WORDS[piece.stage] || piece.stage}`)}"></span>`).join('')}</div>` : '';
-  return `<button type="button" class="tb-card${needsYou ? ' attn' : ''}${failed ? ' bad' : ''}" data-tb-run="${esc(run.id)}" title="Show this run">
+  const justMoved = tbSeen.get(run.id)?.left > 0;
+  const age = current && !failed && stage !== 'done' ? `${ago(current.since)} in this step` : ago(run.updatedAt || run.createdAt);
+  return `<button type="button" class="tb-card${needsYou ? ' attn' : ''}${failed ? ' bad' : ''}${justMoved ? ' moved' : ''}" data-tb-run="${esc(run.id)}" title="Show this run">
     <span class="tb-title">${esc(run.title)}</span>
-    <span class="tb-state">${needsYou && !failed ? '<span class="tb-flag">Needs you</span>' : ''}${esc(words)}</span>
+    <span class="tb-state">${needsYou && !failed ? '<span class="tb-flag">Needs you</span>' : ''}${esc(words)}${justMoved ? '<span class="tag tb-now">Just moved</span>' : ''}</span>
+    ${move ? moveLine(move) : ''}${moved ? moveLine(moved.move, `Piece ${moved.piece.parent.index}: `) : ''}
     ${dots}
-    <span class="tb-meta">${riskTag(run)}${run.project?.name ? `<span>${esc(run.project.name)}</span>` : ''}${run.ticket ? `<span>${esc(run.ticket.key)}</span>` : ''}${pr}<span class="dim">${ago(run.updatedAt || run.createdAt)}</span></span>
+    <span class="tb-meta">${riskTag(run)}${run.project?.name ? `<span>${esc(run.project.name)}</span>` : ''}${run.ticket ? `<span>${esc(run.ticket.key)}</span>` : ''}${pr}<span class="dim">${age}</span></span>
   </button>`;
 }
 
@@ -1976,12 +1963,14 @@ function renderBoard(tops) {
   const board = $('#wfBoard');
   for (const button of document.querySelectorAll('[data-wf-view]')) button.setAttribute('aria-selected', String(button.dataset.wfView === wfView));
   board.hidden = wfView !== 'board' || !S.workflows.length;
-  if (board.hidden) return;
+  tbStale = false;
+  if (board.hidden) return tbSeen.clear();
   const piecesOf = (run) => S.workflows.filter((item) => item.parent?.id === run.id).sort((a, b) => a.parent.index - b.parent.index);
   const cards = tops.filter((run) => run.stage !== 'cancelled').map((run) => {
     const pieces = piecesOf(run);
-    return { run, pieces, stage: pieces.length ? parentStage(run, pieces) : boardStage(run) };
+    return { run, pieces, stage: pieces.length ? parentStage(run, pieces) : boardStage(run), ...cardSteps(run, pieces) };
   });
+  trackMoves(tbSeen, cards.map((card) => ({ id: card.run.id, at: card.current?.at })));
   const cancelled = tops.length - cards.length;
   const columns = TB_COLUMNS.map((column) => {
     let list = cards.filter((card) => column.stages.includes(card.stage)).sort((a, b) => (b.run.updatedAt || 0) - (a.run.updatedAt || 0));
@@ -1989,7 +1978,7 @@ function renderBoard(tops) {
     if (column.key === 'done' && !S.tbAllDone) list = list.slice(0, TB_DONE_SHOWN);
     const more = column.key === 'done' && total > TB_DONE_SHOWN ? `<button type="button" class="btn quiet tb-more" data-tb-more>${S.tbAllDone ? 'Show fewer' : `Show ${total - TB_DONE_SHOWN} more`}</button>` : '';
     return `<section class="tb-col tb-${column.key}"><h3>${column.title} <span class="tb-count">${total}</span></h3>
-      <div class="tb-cards">${list.map((card) => boardCard(card.run, card.pieces)).join('') || '<p class="tb-empty">Nothing here</p>'}${more}</div></section>`;
+      <div class="tb-cards">${list.map(boardCard).join('') || '<p class="tb-empty">Nothing here</p>'}${more}</div></section>`;
   });
   setHtml(board, `<div class="tb-cols">${columns.join('')}</div>${cancelled ? `<p class="dim tb-foot">${plural(cancelled, 'cancelled run')} not shown. Switch to List to see ${cancelled === 1 ? 'it' : 'them'}.</p>` : ''}`);
 }
@@ -2118,8 +2107,9 @@ async function readLive() {
 // One clock: refreshes each board when its data is older than its interval.
 // A hidden tab does not refresh; it catches up when it is looked at again.
 function tick() {
-  // Running steps show a clock; keep it counting between reads.
-  if (!document.hidden && getSelection().isCollapsed && S.workflows.some((run) => run.live)) renderWorkflows();
+  if (!document.hidden && countDown(tbSeen)) tbStale = true;
+  // Running steps show a clock; keep it counting between reads. A "Just moved" mark has to end on time too.
+  if (!document.hidden && getSelection().isCollapsed && (tbStale || S.workflows.some((run) => run.live))) renderWorkflows();
   for (const [board, { source }] of Object.entries(BOARDS)) {
     renderFreshness(board);
     const seconds = S.auto[board];
