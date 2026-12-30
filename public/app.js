@@ -2146,7 +2146,8 @@ async function readLive() {
 function tick() {
   // Running steps show a clock; keep it counting between reads.
   if (!document.hidden && getSelection().isCollapsed && S.workflows.some((run) => run.live)) renderWorkflows();
-  if (!document.hidden && getSelection().isCollapsed) fillRunningTimes();
+  // Drawn again, not only counted: a job may have ended while text was selected, when render() does nothing.
+  if (!document.hidden && getSelection().isCollapsed) renderRunning();
   for (const [board, { source }] of Object.entries(BOARDS)) {
     renderFreshness(board);
     const seconds = S.auto[board];

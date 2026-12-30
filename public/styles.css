@@ -491,10 +491,11 @@ dialog h2:focus { outline: none; } /* focused only when a pop-up opens by itself
 .rn-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 12px; }
 .rn-list li + li { border-top: 1px solid var(--line); }
 .rn-pr { color: var(--dim); font: 12px var(--mono); overflow-wrap: anywhere; }
-.rn-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rn-title { flex: 1 1 12em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rn-time { color: var(--dim); font: 12px var(--mono); white-space: nowrap; }
+.rn-list .btn { margin-left: auto; } /* stays on the right when it wraps */
 /* On a phone: the title and the button on a line of their own. */
-@media (max-width: 700px) { .rn-list li::before { content: ''; order: 1; flex-basis: 100%; } .rn-title, .rn-list .btn { order: 2; } .rn-time { margin-left: auto; } }
+@media (max-width: 700px) { .rn-list li::before { content: ''; order: 1; flex-basis: 100%; } .rn-title, .rn-list .btn { order: 2; } .rn-title { flex-basis: 0; } .rn-time { margin-left: auto; } }
 .rl-form input[type='number'], .rl-form input:not([type]) { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--btn-line); border-radius: 8px; background: var(--bg); color: var(--text); font: 13px var(--mono); }
 .rl-form small { display: block; margin-top: 4px; color: var(--dim); font-size: 12px; }
 .rl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
