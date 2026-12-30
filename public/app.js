@@ -2125,7 +2125,9 @@ function tick() {
   for (const [board, { source }] of Object.entries(BOARDS)) {
     renderFreshness(board);
     const seconds = S.auto[board];
-    if ((!document.hidden || board === 'prs') && seconds > 0 && Date.now() - S[source].at >= seconds * 1000) refresh(board);
+    // Browsers wake a hidden tab about once a minute. Data a moment too young then would wait a whole minute more.
+    const slack = document.hidden ? 3000 : 0;
+    if ((!document.hidden || board === 'prs') && seconds > 0 && Date.now() - S[source].at >= seconds * 1000 - slack) refresh(board);
   }
 }
 
