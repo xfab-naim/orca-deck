@@ -772,6 +772,11 @@ form[data-form='review'] .pr-or { margin: 6px 0 2px; font-size: 12px; }
 .tb-title { font-weight: 600; font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .tb-state { font-size: 12.5px; color: var(--dim); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tb-card.bad .tb-state { color: var(--bad); }
+/* A shadow, not an outline: the outline stays free for keyboard focus. */
+.tb-card.moved { box-shadow: 0 0 0 2px var(--accent); }
+.tag.tb-now { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: color-mix(in srgb, var(--accent) 70%, var(--text)); }
+.tb-move { font-size: 12px; line-height: 1.4; color: var(--dim); overflow-wrap: anywhere; }
+.tb-move.tb-back { color: color-mix(in srgb, var(--warn) 65%, var(--text)); font-weight: 600; }
 .tb-flag { color: var(--attn); font-weight: 600; }
 .tb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--dim); }
 .tb-meta .tag { margin: 0; }
