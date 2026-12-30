@@ -42,6 +42,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ### Fixed
 
+- Scrolling no longer stops or stutters in the Mac app while a run is working. The run's card was redrawn every second to keep its clock moving, which replaced the part of the page under the pointer; now only what changed is updated, so open sections, scroll positions inside boxes and text you are typing stay as they are.
 - Repositories cloned through an SSH host alias (`git@github-work:acme/shop.git`) are found again: their remote is matched through the alias's real host from `~/.ssh/config`, and **Git hosts** under Projects lets you pick the host yourself. "Orca has no project for …" now lists the remotes Orca has.
 - A project's branch prefix now takes the place of a kind prefix such as `chore/` or `fix/` instead of being put in front of it: with `feat/`, `chore/github-tests` becomes `feat/github-tests`, not `feat/chore/github-tests`. Pieces of a split task whose branches would then be the same get their number at the end.
 - Step titles in a run's steps no longer get cut off ("Ready for revi…"). Long titles wrap onto a second line, the steps are a little narrower, and on a medium-width window the last steps wrap to a second row instead of scrolling out of sight.

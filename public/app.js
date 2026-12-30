@@ -57,8 +57,52 @@ const when = (time) => new Date(time).toLocaleString([], { month: 'short', day: 
 
 function setHtml(element, html) {
   if (element.__html === html) return;
+  const first = element.__html === undefined;
   element.__html = html;
-  element.innerHTML = html;
+  if (first) {
+    element.innerHTML = html;
+    return;
+  }
+  // Patch what changed instead of replacing everything: a card redrawn every second for its clock
+  // otherwise swaps out the element under the pointer, and WebKit (the Mac app) then drops the scroll
+  // gesture, open <details>, scroll positions inside boxes and text being typed.
+  const next = document.createElement('template');
+  next.innerHTML = html;
+  patchChildren(element, next.content);
+}
+
+/** Makes `live`'s children match `want`'s, keeping every node that can stay. */
+function patchChildren(live, want) {
+  const wanted = [...want.childNodes];
+  wanted.forEach((node, index) => {
+    const current = live.childNodes[index];
+    if (!current) live.append(node);
+    else if (!patchNode(current, node)) current.replaceWith(node);
+  });
+  while (live.childNodes.length > wanted.length) live.lastChild.remove();
+}
+
+/** Brings one node up to date in place; false when it must be replaced. */
+function patchNode(live, want) {
+  if (live.nodeType !== want.nodeType || live.nodeName !== want.nodeName) return false;
+  if (live.nodeType !== Node.ELEMENT_NODE) {
+    if (live.nodeValue !== want.nodeValue) live.nodeValue = want.nodeValue;
+    return true;
+  }
+  // Something set by script on a node (its own setHtml cache) belongs to another renderer: replace it.
+  if (live.__html !== undefined) return false;
+  for (const { name } of [...live.attributes]) {
+    if (!want.hasAttribute(name) && !(name === 'open' && live.nodeName === 'DETAILS')) live.removeAttribute(name);
+  }
+  for (const { name, value } of [...want.attributes]) if (live.getAttribute(name) !== value) live.setAttribute(name, value);
+  // What the user is typing stays as it is.
+  if ((live.nodeName === 'TEXTAREA' || live.nodeName === 'INPUT' || live.nodeName === 'SELECT') && live === document.activeElement) return true;
+  if (live.nodeName === 'TEXTAREA') {
+    if (live.value !== want.value) live.value = want.value;
+    return true;
+  }
+  patchChildren(live, want);
+  return true;
 }
 
 async function api(path, body) {
