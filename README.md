@@ -209,6 +209,8 @@ Tabs, left to right:
 
 Click a row to see your comments and the new commits.
 
+**Running now**, above the tabs, lists every review, fix and explain in progress with its elapsed time, whichever tab is selected. **Show** opens the pull request's tab and scrolls to its row; one that is in no tab gets an **Open on GitHub** link instead.
+
 Only open pull requests with activity in the last 7 days are fetched (`PR_MAX_AGE_DAYS` changes that).
 **Discard** hides a pull request from every tab and from the counts; it stays hidden, across restarts, until you press **Restore** on the Discarded tab.
 The list is kept in `.data/discarded.json`.
