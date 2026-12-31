@@ -211,6 +211,8 @@ Each tab shows how many pull requests are in it and, while a review, fix or expl
 
 Click a row to see your comments and the new commits.
 
+**Running now**, above the tabs, lists every review, fix and explain in progress with its elapsed time, whichever tab is selected. **Show** opens the pull request's tab and scrolls to its row; one that is in no tab gets an **Open on GitHub** link instead.
+
 Only open pull requests with activity in the last 7 days are fetched (`PR_MAX_AGE_DAYS` changes that).
 **Discard** hides a pull request from every tab and from the counts; it stays hidden, across restarts, until you press **Restore** on the Discarded tab.
 The list is kept in `.data/discarded.json`.
@@ -404,6 +406,10 @@ A workflow runs in one Orca project, chosen in the **Project** list of the New t
 checkout; the last choice is remembered, and a run's header shows its project. The new worktree is created from that
 repository's default branch. When runs span more than one project, the task list gets a row of project buttons to
 show one project's workflows or all of them.
+
+A remote that uses an SSH host alias from `~/.ssh/config` (`git@github-work:acme/shop.git`, common with a second
+GitHub account) is matched through the alias's real host, which `ssh -G` reads from `~/.ssh/config`. **Git hosts**,
+at the bottom of Projects, lists the aliases in use and lets you pick the host each one stands for instead.
 
 **Projects** next to New task lists those projects. **Set up** (or **Edit**) holds what the agents should know about
 one project. Every field is optional; one left empty means the agents work it out from the repository:

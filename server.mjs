@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
-import { HOME, VERSION, config, shipped } from './lib/home.mjs';
+import { HOME, VERSION, config, saveConfig, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { Projects } from './lib/projects.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
@@ -183,6 +183,7 @@ function reviewProgress() {
     return {
       key: review.key,
       kind: review.kind || 'review',
+      title: review.title || null,
       needs: review.needs || [],
       status: review.status,
       dryRun: review.dryRun,
@@ -343,6 +344,22 @@ const actions = {
     return approve(pr.repo, pr.number, typeof body === 'string' ? body.trim() : '');
   },
   'workflow.start': ({ task, askBeforePr, skipManual, approvePlan, skipPermissions, runner, project, priority, autonomyLevel }) => (needRoom(), workflows.start({ task, askBeforePr, skipManual, approvePlan, skipPermissions, project, priority, autonomyLevel, runner: runnerFrom(runner, installedAgents) })),
+  /**
+   * The real host behind each SSH host alias, chosen on the Projects page: { alias: host }. An empty
+   * host goes back to what ~/.ssh/config says. Orca's projects are read again at once.
+   */
+  async 'gitHosts.save'({ hosts }) {
+    const next = {};
+    for (const [alias, host] of Object.entries(hosts || {})) {
+      const a = String(alias).trim().toLowerCase();
+      const h = String(host || '').trim().toLowerCase();
+      need(/^[\w.-]+$/.test(a), `Not a host alias: ${alias}`);
+      if (h) next[a] = (need(/^[\w.-]+$/.test(h), `Not a host name: ${host}`), h);
+    }
+    saveConfig({ gitHosts: next });
+    await refresh('orca');
+    return { gitHosts: next };
+  },
   /** Saves what the user set for a project (by its GitHub remote); the workflow's agents read it at every step. */
   'project.save'({ remote, settings, by }) {
     need(workflows.projects(slices.orca).some((item) => item.remote === remote), 'Orca has no project with that remote');
@@ -560,7 +577,8 @@ const FIX_FLAGS = ['conflicts', 'comments', 'ci']; // the order /fix-pr works in
 /** Starts an Orca agent that runs /review-pr on a pull request. `loop` marks one the review loop started. */
 async function startReview({ key, dryRun, runner, loop = false }) {
   need(!reviews.some((review) => review.key === key && review.status === 'running'), 'A review of this pull request is already running');
-  const plan = reviewPlan(await prFor(key), !!dryRun);
+  const pr = await prFor(key);
+  const plan = reviewPlan(pr, !!dryRun);
   needRoom();
   const chosen = runnerFrom(runner, installedAgents);
   if (!existsSync(join(homedir(), SKILL))) need(chosen.agent.startsWith('claude'), 'Only Claude can use a review-pr skill that lives in a project; restart Orca Deck to install the skill for every agent.');
@@ -569,7 +587,7 @@ async function startReview({ key, dryRun, runner, loop = false }) {
   const result = await orca(launchArgs(chosen, plan.worktree.selector, skillPrompt(chosen, 'review-pr', plan.prompt.replace(/^\/review-pr /, ''))));
   if (result.outcome?.handle) {
     reviews = reviews.filter((review) => review.key !== key);
-    reviews.push({ key, handle: result.outcome.handle, startedAt, checks: 0, dryRun: !!dryRun, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
+    reviews.push({ key, title: pr.title, handle: result.outcome.handle, startedAt, checks: 0, dryRun: !!dryRun, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
     saveReviews();
   }
   return result;
@@ -593,7 +611,7 @@ async function startFix({ key, runner, needs: only, loop = false }) {
   const result = await orca(launchArgs(chosen, worktree.selector, skillPrompt(chosen, 'fix-pr', `${pr.url} ${needs.map((flag) => `--${flag}`).join(' ')}`)));
   if (result.outcome?.handle) {
     reviews = reviews.filter((review) => review.key !== key);
-    reviews.push({ key, kind: 'fix', needs, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
+    reviews.push({ key, title: pr.title, kind: 'fix', needs, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
     saveReviews();
   }
   return { ...result, worktree: worktree.name };
@@ -612,7 +630,7 @@ async function startExplain({ key, runner, loop = false }) {
   const result = await orca(launchArgs(chosen, worktree.selector, explainPrompt(pr, file)));
   if (result.outcome?.handle) {
     reviews = reviews.filter((review) => review.key !== key);
-    reviews.push({ key, kind: 'explain', head: pr.head, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
+    reviews.push({ key, title: pr.title, kind: 'explain', head: pr.head, handle: result.outcome.handle, startedAt, checks: 0, dryRun: false, status: 'running', ...(loop ? { loop: true, model: chosen.model } : {}) });
     saveReviews();
   }
   return { ...result, worktree: worktree.name };
@@ -703,8 +721,14 @@ function installSkills() {
  * The Orca workspace on the pull request's branch; one is created when there is none.
  * `label` names a created one: its name prefix and comment (a fix's by default).
  */
+/** Says which remotes Orca does have, so a remote that didn't match (an SSH alias, say) is easy to spot. */
+function noProject(repo) {
+  const remotes = [...new Set(slices.orca.repos.map((item) => item.remote).filter(Boolean))];
+  return `Orca has no project for ${repo}. ${remotes.length ? `The remotes Orca has: ${remotes.join(', ')}.` : 'Orca lists no projects.'} A remote with an SSH host alias (git@github-work:…) is matched through ssh -G, or set its host under Projects → Git hosts.`;
+}
+
 async function workspaceFor(pr, label = { name: 'fix', comment: `Fix pull request #${pr.number}` }) {
-  const repo = need(slices.orca.repos.find((item) => item.remote === `github.com/${pr.repo}`), `Orca has no project for ${pr.repo}`);
+  const repo = need(slices.orca.repos.find((item) => item.remote === `github.com/${pr.repo}`), noProject(pr.repo));
   const onBranch = () => slices.orca.worktrees.find((item) => item.repoId === repo.id && (item.branch || '').replace('refs/heads/', '') === pr.branch);
   if (onBranch()) return onBranch();
   const fetched = await run('git', ['-C', repo.path, 'fetch', 'origin', pr.branch], { timeout: 120_000 });
