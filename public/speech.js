@@ -46,7 +46,7 @@ export const deniedMessage = (userAgent) =>
     ? 'Microphone access was denied. Allow Orca Deck under System Settings > Privacy & Security > Microphone, then press the microphone again.'
     : "Microphone access was denied. Allow it for this page in the browser's settings, then press the microphone again.";
 const DENIED = deniedMessage(globalThis.navigator?.userAgent);
-const MIC_ERRORS = { NotAllowedError: DENIED, SecurityError: DENIED, NotFoundError: 'No microphone was found.', OverconstrainedError: 'No microphone was found.' };
+const MIC_ERRORS = { NotAllowedError: DENIED, SecurityError: deniedMessage(), NotFoundError: 'No microphone was found.', OverconstrainedError: 'No microphone was found.' };
 const WORKLET = `registerProcessor('deck-mic', class extends AudioWorkletProcessor {
   process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }
 });`;
