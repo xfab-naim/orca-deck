@@ -1,6 +1,7 @@
 // Orca Deck page: two lists on one screen, pull requests and agents.
 // Click a row to see more. Each list refreshes on its own interval.
 
+import { runNeedsMe } from './needs-me.js';
 import { PIPE_NODES, PIPE_STEPS, pipeNode, pipeProgress, pipeStage, pipeTrouble, pipeView } from './pipeline-bar.js';
 import { TB_COLUMNS, TB_WORDS, boardStage, cardSteps, countDown, parentStage, trackMoves } from './task-board.js';
 
@@ -2130,6 +2131,9 @@ document.addEventListener('click', (event) => {
 // ---- refresh ---------------------------------------------------------------
 
 function render() {
+  const prs = S.github.prs.filter(needsMe).length;
+  const mine = prs + S.workflows.filter(runNeedsMe).length;
+  document.title = `${mine ? `(${mine}) ` : ''}Orca Deck`;
   // Leave the lists alone while the user is selecting text to copy.
   if (!getSelection().isCollapsed) return;
   renderWorkflows();
@@ -2138,11 +2142,9 @@ function render() {
   renderRunning();
   renderAgents();
   renderJira();
-  const prs = S.github.prs.filter(needsMe).length;
   const waiting = S.orca.agents.filter(needsYou).length;
   const working = S.orca.agents.filter((agent) => agent.state === 'working').length;
   $('#summary').textContent = S.github.at || S.orca.at ? `${plural(prs, 'pull request')} need you · ${plural(waiting, 'agent')} waiting on you · ${working} working` : '';
-  document.title = `${prs + waiting ? `(${prs + waiting}) ` : ''}Orca Deck`;
   for (const board of Object.keys(BOARDS)) renderFreshness(board);
 }
 
@@ -2214,7 +2216,7 @@ async function readLive() {
 }
 
 // One clock: refreshes each board when its data is older than its interval.
-// A hidden tab does not refresh; it catches up when it is looked at again.
+// A hidden tab refreshes only the pull requests, which its title counts; the rest catches up when it is looked at again.
 function tick() {
   if (!document.hidden && countDown(tbSeen)) tbStale = true;
   // Running steps show a clock; keep it counting between reads. A "Just moved" mark has to end on time too.
@@ -2227,7 +2229,9 @@ function tick() {
   for (const [board, { source }] of Object.entries(BOARDS)) {
     renderFreshness(board);
     const seconds = S.auto[board];
-    if (!document.hidden && seconds > 0 && Date.now() - S[source].at >= seconds * 1000) refresh(board);
+    // Browsers wake a hidden tab about once a minute. Data a moment too young then would wait a whole minute more.
+    const slack = document.hidden ? 3000 : 0;
+    if ((!document.hidden || board === 'prs') && seconds > 0 && Date.now() - S[source].at >= seconds * 1000 - slack) refresh(board);
   }
 }
 
@@ -3188,7 +3192,13 @@ document.addEventListener('mouseup', (event) => setTimeout(() => copySelection(e
 document.addEventListener('keyup', (event) => event.shiftKey && copySelection(event));
 // A click that clears the selection lets the same text be copied again later.
 document.addEventListener('selectionchange', () => { if (!String(window.getSelection() || '').trim()) lastCopied = ''; });
-setInterval(() => !document.hidden && readLive(), 3000);
+// A hidden tab reads ten times less often, enough to keep its title right.
+let liveAt = Date.now();
+setInterval(() => {
+  if (document.hidden && Date.now() - liveAt < 30_000) return;
+  liveAt = Date.now();
+  readLive();
+}, 3000);
 readLive();
 
 try {

@@ -506,7 +506,11 @@ Each list has its own **Refresh** button and **Auto refresh** interval, remember
 | Agents | 5 sec, 15 sec, 30 sec, 1 min, 5 min, off |
 | Jira | 1 min, 5 min (default), 15 min, off |
 
-Pull requests start at 30 seconds because one GitHub read takes about ten. A hidden browser tab does not refresh; it catches up when you return.
+Pull requests start at 30 seconds because one GitHub read takes about ten.
+
+The browser tab's title counts what needs you, for example "(2) Orca Deck": task runs that wait for you (questions, a plan or a split to approve, a manual test, reconsidering the approach, a cost limit, or a pull request that still needs fixing after 5 rounds) plus the pull requests in Review and Re-review.
+
+While the browser tab is hidden, the title stays current: pull requests keep refreshing at the interval you chose (off stays off), and task runs are read about every 30 seconds. Browsers slow hidden tabs, so either can come up to about a minute late. Agents and Jira do not refresh then; they catch up when you return.
 
 ## Files
 
