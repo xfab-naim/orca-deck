@@ -689,8 +689,8 @@ form[data-form='project'] .runner label:has(input) { flex: 1 1 180px; }
   .seg button { padding: 5px 10px; }
 }
 @container (max-width: 520px) {
-  .seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
-  .seg button { text-align: left; }
+  .seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .seg button { text-align: left; white-space: normal; overflow-wrap: anywhere; }
 }
 /* Review a pull request: the link on its own row, above project and number. */
 form[data-form='review'] .pr-link { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }

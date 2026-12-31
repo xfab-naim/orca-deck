@@ -207,6 +207,8 @@ Tabs, left to right:
 | **My pull requests** | | Yours, by review decision |
 | **Discarded** | | Hidden until you restore them |
 
+Each tab shows how many pull requests are in it and, while a review, fix or explain started from Orca Deck is running on any of them, how many: `Waiting on others 4 · 1 running`.
+
 Click a row to see your comments and the new commits.
 
 **Running now**, above the tabs, lists every review, fix and explain in progress with its elapsed time, whichever tab is selected. **Show** opens the pull request's tab and scrolls to its row; one that is in no tab gets an **Open on GitHub** link instead.
