@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -18,7 +18,8 @@ function setup(options = {}) {
   const made = { home, fetched: [], workers: [], timers: [], served: { ...CONTENT } };
   const fetch = async (url) => {
     made.fetched.push(url);
-    const body = made.served[url.split('/').pop()];
+    const entry = made.served[url.split('/').pop()];
+    const body = typeof entry === 'function' ? entry() : entry;
     if (body instanceof Error) throw body;
     return body === undefined ? new Response('no', { status: 404 }) : new Response(body);
   };
@@ -173,6 +174,59 @@ test('the worker is stopped after the idle time and started again when needed', 
   assert.deepEqual([made.speech.status().state, made.speech.status().error], ['missing', null]);
   assert.equal((await start(made.speech)).state, 'ready');
   assert.equal(made.workers.length, 2);
+});
+
+test('a worker that cannot be started is an error with a plain message, and the next start tries again', async () => {
+  let broken = true;
+  const made = setup();
+  const speech = createSpeech({ home: made.home, fetch: async (url) => new Response(CONTENT[url.split('/').pop()]), files, startWorker: () => {
+    if (broken) throw new Error('boom');
+    const worker = new EventEmitter();
+    worker.postMessage = (message) => queueMicrotask(() => worker.emit('message', { id: message.id, phrases: [] }));
+    queueMicrotask(() => worker.emit('message', { ready: true }));
+    return worker;
+  }, timers: { set: () => {}, clear: () => {} } });
+  assert.equal((await start(speech)).error, 'The speech recogniser could not be started: boom. Press the microphone again.');
+  broken = false;
+  assert.equal((await start(speech)).state, 'ready');
+});
+
+test('two starts at the same moment get their own streams; the first one is ended', async () => {
+  const made = setup();
+  await start(made.speech);
+  const [first, second] = await Promise.all([made.speech.request({ op: 'start' }), made.speech.request({ op: 'start' })]);
+  assert.notEqual(first.stream, second.stream);
+  await assert.rejects(made.speech.request({ op: 'audio', stream: first.stream, pcm: pcm(1) }), refused(400, /Unknown dictation stream/));
+  assert.deepEqual(await made.speech.request({ op: 'audio', stream: second.stream, pcm: pcm(1) }), { phrases: ['heard 1'] });
+});
+
+test('the idle stop answers a call that was still waiting', async () => {
+  const made = setup();
+  const { stream } = await start(made.speech);
+  made.workers[0].silent = true;
+  const asked = made.speech.request({ op: 'audio', stream, pcm: pcm(1) });
+  made.timers.at(-1)();
+  await assert.rejects(asked, /The speech recogniser did not answer\. Press the microphone again\./);
+  assert.equal(made.speech.status().state, 'missing');
+});
+
+test('a file that cannot be saved leaves no .part file behind', async () => {
+  const made = setup();
+  // The final name is taken by a folder while the file is on its way, so the rename fails.
+  made.served['a.wasm'] = () => (mkdirSync(join(made.home, 'speech', 'a.wasm')), 'runtime');
+  assert.match((await start(made.speech)).error, /^Could not save the speech model in /);
+  assert.deepEqual(readdirSync(join(made.home, 'speech')), ['a.wasm']);
+});
+
+test('switched off during a recording: its stream is ended at once', async () => {
+  let on = true;
+  const made = setup({ enabled: () => on });
+  const { stream } = await start(made.speech);
+  on = false;
+  await assert.rejects(made.speech.request({ op: 'cancel', stream }), (error) => error.status === 403 && error.message === OFF);
+  assert.deepEqual(made.workers[0].posted.map((message) => message.op), ['open', 'drop']);
+  on = true;
+  await assert.rejects(made.speech.request({ op: 'audio', stream, pcm: pcm(1) }), refused(400, /Unknown dictation stream/));
 });
 
 test('the page helpers: resampling, PCM encoding and inserting at the cursor', async () => {

@@ -50,6 +50,10 @@ let api = null;
 let active = null; // the one recording: { key, media, context, stream, queue, queued, chain, stopping }
 let shown = { key: null, text: '', pressed: false }; // what the button and note of one box say, kept across redraws
 let escapeAt = 0;
+const kept = new WeakSet(); // boxes with dictated text in them
+
+/** True for a box whose text a redraw of the page must leave alone: dictation wrote into it. */
+export const dictated = (field) => kept.has(field);
 
 const boxOf = (key) => [...document.querySelectorAll('.mic-box')].find((box) => box.dataset.mic === key);
 const fieldOf = (key) => boxOf(key)?.parentElement.querySelector('textarea, input[name=message]');
@@ -60,7 +64,7 @@ function show(key, text, pressed = false) {
 }
 /** Draws the state again (the page redraws its cards) and ends a recording whose box has left the page. */
 function sync() {
-  if (active && !fieldOf(active.key)) cancel();
+  if (active && !fieldOf(active.key)?.getClientRects().length) cancel();
   for (const box of document.querySelectorAll('.mic-box')) {
     const mine = box.dataset.mic === shown.key;
     const pressed = String(mine && shown.pressed);
@@ -89,6 +93,7 @@ function cancel() {
 function insert(recording, phrases) {
   const field = fieldOf(recording.key);
   if (!field) return;
+  if (phrases.length) kept.add(field);
   for (const phrase of phrases) {
     const next = insertText(field.value, field.selectionStart, field.selectionEnd, phrase, field.tagName === 'INPUT');
     field.value = next.value;
@@ -110,7 +115,9 @@ function flush(recording) {
   recording.queued = 0;
   const pcm = encodePcm(resample(all, recording.context.sampleRate));
   recording.chain = recording.chain.then(async () => {
-    if (active === recording) insert(recording, (await api('/api/speech', { op: 'audio', stream: recording.stream, pcm })).phrases);
+    if (active !== recording) return;
+    const { phrases } = await api('/api/speech', { op: 'audio', stream: recording.stream, pcm });
+    if (active === recording) insert(recording, phrases); // nothing goes in after a cancel
   });
   recording.chain.catch((error) => fail(recording, error.message));
 }
@@ -129,7 +136,10 @@ async function start(key) {
     for (let op = 'start'; !recording.stream; op = 'status') {
       let reply = await api('/api/speech', { op });
       if (op === 'status' && reply.state === 'ready') reply = await api('/api/speech', { op: 'start' });
-      if (active !== recording) return release(recording);
+      if (active !== recording) {
+        if (reply.stream) api('/api/speech', { op: 'cancel', stream: reply.stream }).catch(() => {});
+        return release(recording);
+      }
       if (reply.state === 'error') return fail(recording, reply.error);
       recording.stream = reply.stream;
       if (reply.stream) break;
@@ -157,10 +167,14 @@ async function start(key) {
   }
 }
 
-async function stop() {
+/** Ends the recording and waits for its last phrases. A second call while it is finishing waits for the same end. */
+function stop() {
   const recording = active;
-  if (!recording || recording.stopping) return;
+  if (!recording) return;
   if (!recording.stream) return cancel();
+  return (recording.ending ??= finish(recording));
+}
+async function finish(recording) {
   recording.stopping = true;
   release(recording);
   flush(recording);
@@ -168,8 +182,9 @@ async function stop() {
   try {
     await recording.chain;
     if (active !== recording) return;
-    insert(recording, (await api('/api/speech', { op: 'stop', stream: recording.stream })).phrases);
+    const { phrases } = await api('/api/speech', { op: 'stop', stream: recording.stream });
     if (active !== recording) return;
+    insert(recording, phrases);
     active = null;
     show(recording.key, '');
   } catch (error) {
@@ -180,6 +195,7 @@ async function stop() {
 /** Shows or hides every microphone button: hidden when dictation is off or the browser has no microphone API. */
 export function setDictation(enabled) {
   const on = !!enabled && !!navigator.mediaDevices?.getUserMedia;
+  if (on && document.body.classList.contains('no-mic')) show(null, ''); // back on: the note that said it was off goes
   document.body.classList.toggle('no-mic', !on);
   if (!on) cancel();
 }
@@ -208,7 +224,11 @@ export function initDictation(call) {
     stop();
   }, true);
   document.addEventListener('cancel', (event) => (active || Date.now() - escapeAt < 500) && event.preventDefault(), true);
-  document.addEventListener('submit', (event) => active && event.target.contains(fieldOf(active.key)) && cancel(), true);
+  document.addEventListener('submit', (event) => {
+    if (active && event.target.contains(fieldOf(active.key))) cancel();
+    for (const field of event.target.querySelectorAll('textarea')) kept.delete(field); // sent: the page may empty it
+  }, true);
   addEventListener('pagehide', cancel);
-  new MutationObserver(sync).observe(document.body, { childList: true, subtree: true });
+  // Also when a box is hidden without leaving the page: a closed dialog, a folded section, a hidden form.
+  new MutationObserver(sync).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'hidden', 'class', 'style'] });
 }

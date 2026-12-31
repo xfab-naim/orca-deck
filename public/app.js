@@ -3,7 +3,7 @@
 
 import { runNeedsMe } from './needs-me.js';
 import { PIPE_NODES, PIPE_STEPS, pipeNode, pipeProgress, pipeStage, pipeTrouble, pipeView } from './pipeline-bar.js';
-import { initDictation, micHtml, setDictation } from './speech.js';
+import { dictated, initDictation, micHtml, setDictation } from './speech.js';
 import { TB_COLUMNS, TB_WORDS, boardStage, cardSteps, countDown, parentStage, trackMoves } from './task-board.js';
 
 const TOKEN = document.querySelector('meta[name="deck-token"]').content;
@@ -100,6 +100,7 @@ function patchNode(live, want) {
   // What the user is typing stays as it is.
   if ((live.nodeName === 'TEXTAREA' || live.nodeName === 'INPUT' || live.nodeName === 'SELECT') && live === document.activeElement) return true;
   if (live.nodeName === 'TEXTAREA') {
+    if (dictated(live)) return true; // dictation leaves the box without the focus; its text stays too
     if (live.value !== want.value) live.value = want.value;
     return true;
   }
