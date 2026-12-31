@@ -18,6 +18,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     buildMenu()
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()
+    // Ends the user agent, so the page can tell it runs in the app (the dictation messages use it).
+    config.applicationNameForUserAgent = "OrcaDeck"
     web = WKWebView(frame: .zero, configuration: config)
     web.navigationDelegate = self
     web.uiDelegate = self
@@ -107,6 +109,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
     let alert = NSAlert(); alert.messageText = message; alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
     completionHandler(alert.runModal() == .alertFirstButtonReturn)
+  }
+
+  // Dictation: the dashboard's own page may use the microphone, and nothing else may capture anything.
+  // Granting here means WebKit shows no prompt of its own; macOS still asks once for the app.
+  @available(macOS 12.0, *)
+  func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+    let own = origin.protocol == "http" && ["127.0.0.1", "localhost"].contains(origin.host) && String(origin.port) == port
+    decisionHandler(type == .microphone && own ? .grant : .deny)
   }
 
   func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
