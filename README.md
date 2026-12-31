@@ -99,7 +99,7 @@ With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
 | `orca-deck serve [--open]` | Runs in the foreground (Ctrl+C stops it) |
 | `orca-deck doctor` | Checks the tools it needs |
 | `orca-deck app [--no-open]` | Makes `~/Applications/Orca Deck.app` and opens it: the dashboard in its own window with its own Dock icon, which starts the server when it is not running. Needs the Xcode Command Line Tools. `update` makes it again |
-| `orca-deck config` | Shows the settings. `orca-deck config max-agents 6` sets how many agents may work at once, `orca-deck config max-memory 75` the memory use above which none is started. Both take effect at once |
+| `orca-deck config` | Shows the settings. `orca-deck config max-agents 6` sets how many agents may work at once, `orca-deck config max-memory 75` the memory use above which none is started. Both take effect at once. `orca-deck config speech off` switches [dictation](#dictation) off, `on` brings it back |
 | `orca-deck autostart on`, `off`, `status` | macOS: launchd starts the server at login and again whenever it stops. `start`, `stop`, `restart` and `update` work through launchd while it is on; `stop` lasts until the next login. launchd runs the server through the Mac app (built if missing, no window), so macOS can let it read repositories in Documents, Desktop or Downloads: allow it once when asked |
 | `orca-deck update [--force]` | Installs the latest `main` and restarts the dashboard if it runs. `--force` installs again even when already on the newest commit |
 | `orca-deck version` | Shows the installed version and the commit it was built from (also `-v`, `--version`) |
@@ -138,6 +138,14 @@ the choice is kept in that browser (or in the Mac app) and survives reloads.
 
 Text selected anywhere on the page is copied to the clipboard at once, as in a terminal, and a short note says so.
 Text fields are left out, so selecting words in one to retype them does not replace what is on the clipboard.
+
+## Dictation
+
+Five text boxes have a microphone button: the new task, the assistant bar, "What to change in the plan" and "What went wrong, or your question" on a run, and the answers in the questions dialog. Press it and speak; press it again, or Escape, to stop. Each finished phrase is put in at the cursor, with capitals and punctuation, for you to edit. Dictation never sends anything by itself.
+
+Recognition runs on the Mac that runs Orca Deck, with [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (TelegramMessenger/TinyASR, Apache-2.0). The first press downloads the runtime and the model once, about 36 MB, into `<data folder>/speech`, from pinned versions checked by SHA-256. From the phone the sound goes to your own Mac over Tailscale and nowhere else. English only for now.
+
+`orca-deck config speech off` removes the buttons (`on` brings them back). Deleting the `speech` folder removes the model; the next press downloads it again.
 
 ## From your phone
 
@@ -534,11 +542,14 @@ lib/projects.mjs    Project settings, and what the agents are told about a proje
 lib/review-loop.mjs The review loop: the queue, the agent pool and the pass timer
 lib/explain.mjs     The PR explainer: the agent's prompt, the file, posting it
 lib/exec.mjs        Runs a command without a shell
+lib/speech.mjs      Dictation: the pinned TinyASR files, their download, the streams and the worker's life
+lib/speech-worker.mjs  Dictation: the worker thread that runs TinyASR's WebAssembly build
 skills/             Skills the agents use, copied to ~/.claude/skills at start:
   fix-pr/             /fix-pr: conflicts, CI, review comments (kept up to date)
   review-pr/          /review-pr: review a pull request and post comments (added only if missing)
   karpathy-guidelines/  Coding guidelines: pasted into every workflow agent's prompt, and installed for /fix-pr
 public/             The page: index.html, app.js, styles.css
+public/speech.js    Dictation in the page: the microphone button, recording, resampling, inserting at the cursor
 ```
 
 Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (the project offered first when no project is marked as the default, as `github.com/owner/name`), `MAX_AGENTS` (6) and `MAX_MEMORY_PERCENT` (75) when `orca-deck config` has not set them, `ORCA_BIN`, `GH_BIN`, `ORCA_DECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).

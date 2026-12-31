@@ -3,6 +3,7 @@
 
 import { runNeedsMe } from './needs-me.js';
 import { PIPE_NODES, PIPE_STEPS, pipeNode, pipeProgress, pipeStage, pipeTrouble, pipeView } from './pipeline-bar.js';
+import { dictated, forget, initDictation, micHtml, setDictation } from './speech.js';
 import { TB_COLUMNS, TB_WORDS, boardStage, cardSteps, countDown, parentStage, trackMoves } from './task-board.js';
 
 const TOKEN = document.querySelector('meta[name="deck-token"]').content;
@@ -99,6 +100,7 @@ function patchNode(live, want) {
   // What the user is typing stays as it is.
   if ((live.nodeName === 'TEXTAREA' || live.nodeName === 'INPUT' || live.nodeName === 'SELECT') && live === document.activeElement) return true;
   if (live.nodeName === 'TEXTAREA') {
+    if (dictated(live)) return true; // dictation leaves the box without the focus; its text stays too
     if (live.value !== want.value) live.value = want.value;
     return true;
   }
@@ -113,7 +115,8 @@ async function api(path, body) {
     body: JSON.stringify(body),
   });
   // A restarted server has a new token; loading the page again picks it up.
-  if (response.status === 403) location.reload();
+  // (Dictation answers 403 when it is switched off; its note says so, and the page stays.)
+  if (response.status === 403 && path !== '/api/speech') location.reload();
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;
@@ -1658,7 +1661,7 @@ function planBox(run) {
       <div class="pl-spec-col"><section class="pl-spec-box pl-c-spec"><h4><span class="pl-ico" aria-hidden="true"></span>Spec</h4><div class="md pl-spec">${renderMarkdown(run.spec || '_No spec._')}</div></section></div>
       <div class="pl-plan">${run.plan ? `${files}${list('steps', 'Steps', 'Step', plan.steps)}${list('risks', 'Risks', 'Risk', plan.risks)}${list('proof', 'How it will be proven', 'Proof', plan.proof)}` : '<p class="dim">The agent wrote no plan; only the spec.</p>'}</div>
     </div>
-    <form data-form="wf-plan" data-id="${id}" class="pl-form"><textarea name="change" rows="3" aria-label="What to change in the plan" placeholder="What to change in the spec or plan, if anything. Comments on items land here."></textarea>
+    <form data-form="wf-plan" data-id="${id}" class="pl-form"><textarea name="change" rows="3" aria-label="What to change in the plan" placeholder="What to change in the spec or plan, if anything. Comments on items land here."></textarea>${micHtml(`plan:${id}`)}
       <div class="foot"><button type="submit" class="btn">Ask for changes</button><button type="button" class="btn primary" data-wf="planApprove" data-id="${id}">Approve plan and build</button></div></form>
   </div>`;
 }
@@ -1748,7 +1751,7 @@ function wfNow(run) {
         ${run.options.askBeforePr ? `<button class="btn primary" data-wf="createPr" data-id="${id}"${allDone ? '' : ' disabled'}>Create draft pull request</button>` : ''}
       </div>
       <details data-problem="${id}"><summary>Found a problem, or have a question?</summary>
-        <form data-form="wf-problem" data-id="${id}"><textarea name="problem" rows="2" aria-label="What went wrong, or your question" placeholder="What went wrong and what you expected, or a question. Paste or drop pictures here." data-shots="problem:${id}"></textarea>${shotsHtml(`problem:${run.id}`)}
+        <form data-form="wf-problem" data-id="${id}"><textarea name="problem" rows="2" aria-label="What went wrong, or your question" placeholder="What went wrong and what you expected, or a question. Paste or drop pictures here." data-shots="problem:${id}"></textarea>${micHtml(`problem:${id}`)}${shotsHtml(`problem:${run.id}`)}
         <div class="foot"><button class="btn">Send back to the builder</button></div></form>
       </details>
     </div>`;
@@ -2199,7 +2202,8 @@ async function readLive() {
   try {
     const before = JSON.stringify([S.reviews, S.workflows, S.loop]);
     const posted = (list) => list.filter((review) => ['posted', 'fixed', 'unfixed'].includes(review.status)).length;
-    const { reviews, workflows, reviewLoop, delivery } = await api('/api/live', {});
+    const { reviews, workflows, reviewLoop, delivery, speech } = await api('/api/live', {});
+    setDictation(speech?.enabled);
     const stopped = !!delivery?.stopped;
     if (JSON.stringify([reviews, workflows, reviewLoop]) === before && stopped === !!S.deliveryStopped) return;
     S.deliveryStopped = stopped;
@@ -2280,6 +2284,8 @@ async function attach(field, files) {
 }
 const pictures = (transfer) => [...(transfer?.files || [])].filter((file) => file.type.startsWith('image/'));
 
+initDictation(api);
+
 document.addEventListener('paste', (event) => {
   const field = event.target.closest?.('textarea[data-shots]');
   const files = pictures(event.clipboardData);
@@ -2311,7 +2317,7 @@ function questionHtml(question, index, key, draft) {
   return `<div class="q"${multiple ? ' data-multiple' : ''}>
     <label for="q-${index}" id="q-text-${index}">${index + 1}. ${esc(text)}</label>
     ${options.length ? `<div class="q-hint">${multiple ? 'Pick any' : 'Pick one'}${multiple ? '' : '<button type="button" class="q-clear" data-clear-pick>Clear</button>'}</div><div class="q-opts" role="${multiple ? 'group' : 'radiogroup'}" aria-labelledby="q-text-${index}">${rows}</div>` : ''}
-    <textarea id="q-${index}" name="answer" rows="2"${options.length ? ` placeholder="${multiple ? 'Add another answer' : 'Type a different answer'}"` : ''} data-shots="${esc(`${key}:${index}`)}">${esc(draft?.text || '')}</textarea>${shotsHtml(`${key}:${index}`)}
+    <textarea id="q-${index}" name="answer" rows="2"${options.length ? ` placeholder="${multiple ? 'Add another answer' : 'Type a different answer'}"` : ''} data-shots="${esc(`${key}:${index}`)}">${esc(draft?.text || '')}</textarea>${micHtml(`answer:${key}:${index}`)}${shotsHtml(`${key}:${index}`)}
     <div class="q-send"></div>
   </div>`;
 }
@@ -3052,6 +3058,7 @@ document.addEventListener('submit', async (event) => {
       }
     }
     submit.disabled = false;
+    if (ok) forget(form); // a send that failed keeps what was dictated
     if (ok && form.dataset.draft) {
       wfDrafts.delete(form.dataset.draft);
       dialog.close();

@@ -46,6 +46,7 @@ Usage: orca-deck <command>
                               (its own window and Dock icon; needs Xcode Command Line Tools)
   config max-agents N         How many agents may work at once (6 unless set)
   config max-memory PERCENT   Start no agent above this memory use (75 unless set)
+  config speech on | off      Dictation with the microphone (on unless set)
   autostart on | off | status Let macOS start it at login and again whenever it stops
   update                      Install the latest main and restart
   check                       In a worktree: apply the delivery pipeline's rules to this branch's diff
@@ -146,16 +147,25 @@ function limit(key) {
   return Number(config()[key] || process.env[variable] || usual);
 }
 
+const speech = () => (config().speech === false ? 'off' : 'on');
+
 function settings() {
   const [name, value] = rest;
   if (!name) {
     console.log(`max-agents   ${limit('maxAgents')}    agents working at once`);
     console.log(`max-memory   ${limit('maxMemory')}%  no agent is started above this memory use`);
     console.log(`port         ${port()}`);
-    return console.log('\nChange one with: orca-deck config <name> <number>   (takes effect at once, no restart)');
+    console.log(`speech       ${speech()}   dictation with the microphone`);
+    return console.log('\nChange one with: orca-deck config <name> <value>   (takes effect at once, no restart)');
+  }
+  if (name === 'speech') {
+    if (value === undefined) return console.log(speech());
+    if (value !== 'on' && value !== 'off') fail('speech takes on or off.');
+    saveConfig({ speech: value === 'on' });
+    return console.log(`speech is now ${value}.`);
   }
   const known = LIMITS[name];
-  if (!known) fail(`Unknown setting "${name}". Settings: ${Object.keys(LIMITS).join(', ')}`);
+  if (!known) fail(`Unknown setting "${name}". Settings: ${Object.keys(LIMITS).join(', ')}, speech`);
   if (value === undefined) return console.log(limit(known[0]));
   const number = Number(value);
   if (!Number.isInteger(number) || number < 1 || number > known[3]) fail(`${name} takes a whole number from 1 to ${known[3]}.`);
