@@ -114,7 +114,8 @@ async function api(path, body) {
     body: JSON.stringify(body),
   });
   // A restarted server has a new token; loading the page again picks it up.
-  if (response.status === 403) location.reload();
+  // (Dictation answers 403 when it is switched off; its note says so, and the page stays.)
+  if (response.status === 403 && path !== '/api/speech') location.reload();
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;

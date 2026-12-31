@@ -197,6 +197,8 @@ export function initDictation(call) {
     await stop();
     if (!same) start(box.dataset.mic);
   });
+  // The button never takes the focus: the box keeps its cursor, and the assistant bar does not shift under the pointer.
+  document.addEventListener('mousedown', (event) => event.target.closest?.('.mic') && event.preventDefault());
   // Escape stops the recording and nothing else: it must not close the questions dialog.
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !active) return;
