@@ -142,7 +142,7 @@ Text fields are left out, so selecting words in one to retype them does not repl
 
 ## Dictation
 
-Five text boxes have a microphone button: the new task, the assistant bar, "What to change in the plan" and "What went wrong, or your question" on a run, and the answers in the questions dialog. Press it and speak; press it again, or Escape, to stop. Each finished phrase is put in at the cursor, with capitals and punctuation, for you to edit. Dictation never sends anything by itself.
+Five text boxes have a microphone button: the new task, the assistant bar, "What to change in the plan" and "What went wrong, or your question" on a run, and the answers in the questions dialog. Press it and speak; press it again, or Escape, to stop. Each finished phrase is put in at the cursor, with capitals and punctuation, for you to edit. Dictation never sends anything by itself. In the [Mac app](#mac-app), macOS asks for the microphone the first time you dictate.
 
 Recognition runs on the Mac that runs Orca Deck, with [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (TelegramMessenger/TinyASR, Apache-2.0). The first press downloads the runtime and the model once, about 36 MB, into `<data folder>/speech`, from pinned versions checked by SHA-256. From the phone the sound goes to your own Mac over Tailscale and nowhere else. English only for now.
 
