@@ -40,10 +40,12 @@ export function insertText(value, start, end, phrase, oneLine = false) {
 export const micHtml = (key) =>
   `<span class="mic-box" data-mic="${String(key).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}"><button type="button" class="mic" aria-label="Dictate" aria-pressed="false" title="Dictate: speak instead of typing"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 10.5A2.5 2.5 0 0 0 10.5 8V3.5a2.5 2.5 0 0 0-5 0V8A2.5 2.5 0 0 0 8 10.5Zm4-2.5a4 4 0 0 1-8 0H2.8a5.2 5.2 0 0 0 4.6 5.16V15h1.2v-1.84A5.2 5.2 0 0 0 13.2 8H12Z"/></svg></button><span class="mic-note" role="status"></span></span>`;
 
-// The Orca Deck Mac app ends its user agent in "OrcaDeck"; there the permission is the app's, in System Settings.
-const DENIED = / OrcaDeck$/.test(globalThis.navigator?.userAgent || '')
-  ? 'Microphone access was denied. Allow Orca Deck under System Settings > Privacy & Security > Microphone, then press the microphone again.'
-  : "Microphone access was denied. Allow it for this page in the browser's settings, then press the microphone again.";
+/** What to say when the microphone is refused. The Orca Deck Mac app ends its user agent in "OrcaDeck"; there the permission is the app's, in System Settings. */
+export const deniedMessage = (userAgent) =>
+  / OrcaDeck$/.test(userAgent || '')
+    ? 'Microphone access was denied. Allow Orca Deck under System Settings > Privacy & Security > Microphone, then press the microphone again.'
+    : "Microphone access was denied. Allow it for this page in the browser's settings, then press the microphone again.";
+const DENIED = deniedMessage(globalThis.navigator?.userAgent);
 const MIC_ERRORS = { NotAllowedError: DENIED, SecurityError: DENIED, NotFoundError: 'No microphone was found.', OverconstrainedError: 'No microphone was found.' };
 const WORKLET = `registerProcessor('deck-mic', class extends AudioWorkletProcessor {
   process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }

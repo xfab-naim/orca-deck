@@ -251,3 +251,11 @@ test('the page helpers: resampling, PCM encoding and inserting at the cursor', a
   assert.deepEqual(insertText('One.', 4, 4, 'Two.'), { value: 'One. Two.', cursor: 9 });
   assert.deepEqual(insertText('a', 1, 1, 'one\ntwo', true), { value: 'a one two', cursor: 9 });
 });
+
+test('a refused microphone names System Settings in the Mac app and the browser settings elsewhere', async () => {
+  const { deniedMessage } = await import('../public/speech.js');
+  const safari = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+  assert.match(deniedMessage(`${safari} OrcaDeck`), /Allow Orca Deck under System Settings > Privacy & Security > Microphone, then press the microphone again\.$/);
+  assert.match(deniedMessage(`${safari} Version/18.0 Safari/605.1.15`), /Allow it for this page in the browser's settings/);
+  assert.match(deniedMessage(undefined), /browser's settings/);
+});

@@ -2,12 +2,12 @@
 // The orca-deck command: starts, stops and inspects the dashboard, and sets up
 // private phone access through Tailscale. No dependencies.
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../lib/exec.mjs';
 import { HOME, IS_BINARY, ROOT, VERSION, config, saveConfig, shipped } from '../lib/home.mjs';
+import { appStamp, infoPlist } from '../lib/mac-app.mjs';
 
 const REPO = process.env.ORCA_DECK_REPO || 'xfab-naim/orca-deck';
 const PID_FILE = join(HOME, 'server.pid');
@@ -482,25 +482,6 @@ async function autostart() {
 const APP = join(homedir(), 'Applications', 'Orca Deck.app');
 const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// The part of Info.plist that is the same for every build. It is in the stamp, so a change here rebuilds the app.
-const PLIST_EXTRAS = `  <key>NSHighResolutionCapable</key>
-  <true/>
-  <key>NSDocumentsFolderUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are in Documents.</string>
-  <key>NSDesktopFolderUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are on the Desktop.</string>
-  <key>NSDownloadsFolderUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are in Downloads.</string>
-  <key>NSRemovableVolumesUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are on other drives.</string>
-  <key>NSNetworkVolumesUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are on network drives.</string>
-  <key>NSMicrophoneUsageDescription</key>
-  <string>Orca Deck listens while you dictate a task or a message. The audio is turned into text on this Mac and is not kept.</string>
-  <key>NSAppTransportSecurity</key>
-  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
-`;
-
 /** Builds ~/Applications/Orca Deck.app: a window around the dashboard that starts the server when it is not running. */
 async function macApp({ open = !flag('no-open') } = {}) {
   if (process.platform !== 'darwin') fail('The app is for macOS. Elsewhere, use: orca-deck open');
@@ -508,7 +489,7 @@ async function macApp({ open = !flag('no-open') } = {}) {
   const command = IS_BINARY ? process.execPath : process.argv[1];
   const source = shipped('app/OrcaDeck.swift');
   const icon = shipped('app/icon.png');
-  const stamp = createHash('sha256').update(source).update(icon).update(PLIST_EXTRAS).update(command).update(String(port())).digest('hex').slice(0, 16);
+  const stamp = appStamp({ source, icon, command, port: port() });
   const plistPath = join(APP, 'Contents', 'Info.plist');
   const current = existsSync(plistPath) && readFileSync(plistPath, 'utf8').includes(`<string>${stamp}</string>`);
 
@@ -551,14 +532,7 @@ async function macApp({ open = !flag('no-open') } = {}) {
       OrcaDeckPort: String(port()),
       OrcaDeckStamp: stamp,
     };
-    writeFileSync(join(bundle, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-${Object.entries(keys).map(([key, value]) => `  <key>${key}</key>\n  <string>${xml(value)}</string>`).join('\n')}
-${PLIST_EXTRAS}</dict>
-</plist>
-`);
+    writeFileSync(join(bundle, 'Contents', 'Info.plist'), infoPlist(keys));
     // Signed for this machine only, which is what an app built here needs.
     await run('codesign', ['--force', '--deep', '--sign', '-', bundle], { timeout: 120_000 });
     mkdirSync(join(homedir(), 'Applications'), { recursive: true });
