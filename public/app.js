@@ -3,7 +3,7 @@
 
 import { runNeedsMe } from './needs-me.js';
 import { PIPE_NODES, PIPE_STEPS, pipeNode, pipeProgress, pipeStage, pipeTrouble, pipeView } from './pipeline-bar.js';
-import { dictated, initDictation, micHtml, setDictation } from './speech.js';
+import { dictated, forget, initDictation, micHtml, setDictation } from './speech.js';
 import { TB_COLUMNS, TB_WORDS, boardStage, cardSteps, countDown, parentStage, trackMoves } from './task-board.js';
 
 const TOKEN = document.querySelector('meta[name="deck-token"]').content;
@@ -3058,6 +3058,7 @@ document.addEventListener('submit', async (event) => {
       }
     }
     submit.disabled = false;
+    if (ok) forget(form); // a send that failed keeps what was dictated
     if (ok && form.dataset.draft) {
       wfDrafts.delete(form.dataset.draft);
       dialog.close();

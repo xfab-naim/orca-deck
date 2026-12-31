@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -216,6 +216,17 @@ test('a file that cannot be saved leaves no .part file behind', async () => {
   made.served['a.wasm'] = () => (mkdirSync(join(made.home, 'speech', 'a.wasm')), 'runtime');
   assert.match((await start(made.speech)).error, /^Could not save the speech model in /);
   assert.deepEqual(readdirSync(join(made.home, 'speech')), ['a.wasm']);
+});
+
+test('a .part file that cannot be removed does not hide the plain save error', async () => {
+  const made = setup();
+  const dir = join(made.home, 'speech');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'a.wasm.part'), 'left over');
+  chmodSync(dir, 0o555); // the file can be written, but not renamed or removed
+  const failed = await start(made.speech);
+  chmodSync(dir, 0o755);
+  assert.match(failed.error, /^Could not save the speech model in /);
 });
 
 test('switched off during a recording: its stream is ended at once', async () => {

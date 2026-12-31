@@ -50,13 +50,19 @@ let api = null;
 let active = null; // the one recording: { key, media, context, stream, queue, queued, chain, stopping }
 let shown = { key: null, text: '', pressed: false }; // what the button and note of one box say, kept across redraws
 let escapeAt = 0;
+let waiting = false; // a press of a button is waiting for the recording before it to finish
+let next = null; // the box to record in after that, if any
 const kept = new WeakSet(); // boxes with dictated text in them
 
 /** True for a box whose text a redraw of the page must leave alone: dictation wrote into it. */
 export const dictated = (field) => kept.has(field);
+/** Called when a form was sent: the page may empty its boxes again. */
+export const forget = (form) => form.querySelectorAll('textarea').forEach((field) => kept.delete(field));
 
 const boxOf = (key) => [...document.querySelectorAll('.mic-box')].find((box) => box.dataset.mic === key);
 const fieldOf = (key) => boxOf(key)?.parentElement.querySelector('textarea, input[name=message]');
+// A box in a folded <details> still has a rectangle in Chrome; checkVisibility sees that it is hidden.
+const visible = (field) => !!field?.getClientRects().length && field.checkVisibility?.() !== false;
 
 function show(key, text, pressed = false) {
   shown = { key, text, pressed };
@@ -64,7 +70,7 @@ function show(key, text, pressed = false) {
 }
 /** Draws the state again (the page redraws its cards) and ends a recording whose box has left the page. */
 function sync() {
-  if (active && !fieldOf(active.key)?.getClientRects().length) cancel();
+  if (active && !visible(fieldOf(active.key))) cancel();
   for (const box of document.querySelectorAll('.mic-box')) {
     const mine = box.dataset.mic === shown.key;
     const pressed = String(mine && shown.pressed);
@@ -209,9 +215,15 @@ export function initDictation(call) {
   document.addEventListener('click', async (event) => {
     const box = event.target.closest?.('.mic')?.parentElement;
     if (!box) return;
-    const same = active?.key === box.dataset.mic;
+    const key = box.dataset.mic;
+    // The box that is recording, or the one waiting to: pressed again, nothing starts. Escape takes the wait back too.
+    next = active?.key === key || (waiting && next === key) ? null : key;
+    if (waiting) return;
+    waiting = true;
     await stop();
-    if (!same) start(box.dataset.mic);
+    waiting = false;
+    if (next && !active && !document.body.classList.contains('no-mic')) start(next);
+    next = null;
   });
   // The button never takes the focus: the box keeps its cursor, and the assistant bar does not shift under the pointer.
   document.addEventListener('mousedown', (event) => event.target.closest?.('.mic') && event.preventDefault());
@@ -221,12 +233,12 @@ export function initDictation(call) {
     event.preventDefault();
     event.stopImmediatePropagation();
     escapeAt = Date.now();
+    next = null;
     stop();
   }, true);
   document.addEventListener('cancel', (event) => (active || Date.now() - escapeAt < 500) && event.preventDefault(), true);
   document.addEventListener('submit', (event) => {
     if (active && event.target.contains(fieldOf(active.key))) cancel();
-    for (const field of event.target.querySelectorAll('textarea')) kept.delete(field); // sent: the page may empty it
   }, true);
   addEventListener('pagehide', cancel);
   // Also when a box is hidden without leaving the page: a closed dialog, a folded section, a hidden form.
