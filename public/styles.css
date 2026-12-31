@@ -1056,3 +1056,4 @@ form[data-form="wf-answer"] .foot > .dim { flex: 1 0 100%; } /* the hint above, 
 .mic[aria-pressed="true"] { border-color: var(--bad); background: var(--bad); color: #fff; }
 .mic-note { color: var(--dim); font-size: 12.5px; }
 .mic-note:empty { display: none; }
+.ask-bar .mic-box { flex-direction: row-reverse; }
