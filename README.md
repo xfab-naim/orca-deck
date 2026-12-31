@@ -125,7 +125,8 @@ The Jira panel needs `JIRA_API_TOKEN` in the environment of the shell that runs 
 through the `orca-deck` command when it is not running (in a login shell, so `JIRA_API_TOKEN` from your shell
 profile reaches it), sends links to GitHub and Jira to your browser, and reloads by itself after a restart.
 Closing the window quits the app; the server and its agents keep running. ⌘R reloads, ⇧⌘O opens the page in the
-browser. To keep it in the Dock, right-click its icon, then Options, Keep in Dock.
+browser. To keep it in the Dock, right-click its icon, then Options, Keep in Dock. The first time you dictate
+in the app, macOS asks whether Orca Deck may use the microphone.
 
 ## Light and dark
 

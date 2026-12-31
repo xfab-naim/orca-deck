@@ -482,6 +482,25 @@ async function autostart() {
 const APP = join(homedir(), 'Applications', 'Orca Deck.app');
 const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+// The part of Info.plist that is the same for every build. It is in the stamp, so a change here rebuilds the app.
+const PLIST_EXTRAS = `  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are in Documents.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are on the Desktop.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are in Downloads.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are on other drives.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Orca Deck runs git in your repositories, and some of them are on network drives.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Orca Deck listens while you dictate a task or a message. The audio is turned into text on this Mac and is not kept.</string>
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+`;
+
 /** Builds ~/Applications/Orca Deck.app: a window around the dashboard that starts the server when it is not running. */
 async function macApp({ open = !flag('no-open') } = {}) {
   if (process.platform !== 'darwin') fail('The app is for macOS. Elsewhere, use: orca-deck open');
@@ -489,7 +508,7 @@ async function macApp({ open = !flag('no-open') } = {}) {
   const command = IS_BINARY ? process.execPath : process.argv[1];
   const source = shipped('app/OrcaDeck.swift');
   const icon = shipped('app/icon.png');
-  const stamp = createHash('sha256').update(source).update(icon).update(command).update(String(port())).digest('hex').slice(0, 16);
+  const stamp = createHash('sha256').update(source).update(icon).update(PLIST_EXTRAS).update(command).update(String(port())).digest('hex').slice(0, 16);
   const plistPath = join(APP, 'Contents', 'Info.plist');
   const current = existsSync(plistPath) && readFileSync(plistPath, 'utf8').includes(`<string>${stamp}</string>`);
 
@@ -537,21 +556,7 @@ async function macApp({ open = !flag('no-open') } = {}) {
 <plist version="1.0">
 <dict>
 ${Object.entries(keys).map(([key, value]) => `  <key>${key}</key>\n  <string>${xml(value)}</string>`).join('\n')}
-  <key>NSHighResolutionCapable</key>
-  <true/>
-  <key>NSDocumentsFolderUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are in Documents.</string>
-  <key>NSDesktopFolderUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are on the Desktop.</string>
-  <key>NSDownloadsFolderUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are in Downloads.</string>
-  <key>NSRemovableVolumesUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are on other drives.</string>
-  <key>NSNetworkVolumesUsageDescription</key>
-  <string>Orca Deck runs git in your repositories, and some of them are on network drives.</string>
-  <key>NSAppTransportSecurity</key>
-  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
-</dict>
+${PLIST_EXTRAS}</dict>
 </plist>
 `);
     // Signed for this machine only, which is what an app built here needs.
