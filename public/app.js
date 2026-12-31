@@ -368,12 +368,11 @@ function renderPrStats() {
   );
 }
 
-function renderPrs() {
-  renderPrStats();
+function renderPrTabs() {
   const count = (tab) => {
     const prs = S.github.prs.filter((pr) => tabOf(pr) === tab);
     const running = prs.filter(reviewRunning).length;
-    return `${prs.length}${running ? ` · ${running} running` : ''}`;
+    return `${prs.length}${running ? ` · ${running}\u00a0running` : ''}`; // the number and its word stay on one line
   };
   setHtml(
     $('#prTabs'),
@@ -381,6 +380,11 @@ function renderPrs() {
       .map(([id, tab]) => `<button role="tab" data-tab="${id}" aria-selected="${S.prTab === id}">${tab.label} ${S.github.at ? count(id) : ''}</button>`)
       .join(''),
   );
+}
+
+function renderPrs() {
+  renderPrStats();
+  renderPrTabs();
   let html = S.github.error ? `<div class="error">GitHub: ${esc(S.github.error)}</div>` : '';
   if (!S.github.at) html += '<div class="empty">Loading pull requests…</div>';
   else {
@@ -2216,7 +2220,10 @@ function tick() {
   // Running steps show a clock; keep it counting between reads. A "Just moved" mark has to end on time too.
   if (!document.hidden && getSelection().isCollapsed && (tbStale || S.workflows.some((run) => run.live))) renderWorkflows();
   // Drawn again, not only counted: a job may have ended while text was selected, when render() does nothing.
-  if (!document.hidden && getSelection().isCollapsed) renderRunning();
+  if (!document.hidden && getSelection().isCollapsed) {
+    renderRunning();
+    renderPrTabs();
+  }
   for (const [board, { source }] of Object.entries(BOARDS)) {
     renderFreshness(board);
     const seconds = S.auto[board];
