@@ -1046,3 +1046,13 @@ form[data-form="wf-answer"] .foot > .dim { flex: 1 0 100%; } /* the hint above, 
   .pb .loop { flex: none; align-self: stretch; }
   .pb .pb-revert { text-align: left; }
 }
+
+/* Dictation: the microphone button after a text box, and its note. */
+.mic-box { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-width: 0; }
+.no-mic .mic-box { display: none; }
+.ask-bar .mic-box { margin-top: 0; max-width: 45%; }
+.mic { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; border: 1px solid var(--btn-line); border-radius: 50%; background: var(--btn); color: var(--text); cursor: pointer; }
+.mic:hover { background: var(--btn-hover); }
+.mic[aria-pressed="true"] { border-color: var(--bad); background: var(--bad); color: #fff; }
+.mic-note { color: var(--dim); font-size: 12.5px; }
+.mic-note:empty { display: none; }

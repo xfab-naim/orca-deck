@@ -1,0 +1,212 @@
+// Dictation: a microphone button next to a text box. The page records, brings the sound to 16 kHz and sends it
+// about a second at a time to /api/speech; the server answers with finished phrases, which go in at the cursor.
+// The three helpers at the top are pure (no DOM), so test/speech.test.mjs tests them.
+
+const RATE = 16000;
+
+/** Linear resampling of mono samples to 16 kHz, as Orca's own speech worker does it. */
+export function resample(input, inRate) {
+  const out = new Float32Array(Math.floor((input.length * RATE) / inRate));
+  for (let i = 0; i < out.length; i++) {
+    const p = (i * inRate) / RATE;
+    const at = Math.floor(p);
+    const f = p - at;
+    out[i] = input[at] * (1 - f) + (input[at + 1] ?? input[at]) * f;
+  }
+  return out;
+}
+
+/** Samples in [-1, 1] as base64 of 16-bit little-endian numbers. */
+export function encodePcm(samples) {
+  const bytes = new Uint8Array(samples.length * 2);
+  const view = new DataView(bytes.buffer);
+  samples.forEach((sample, i) => view.setInt16(i * 2, Math.round(Math.max(-1, Math.min(1, sample)) * 32767), true));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/** `phrase` put in place of value[start, end), with a space only where a word would touch another word. */
+export function insertText(value, start, end, phrase, oneLine = false) {
+  const before = value.slice(0, start);
+  const after = value.slice(end);
+  let text = (oneLine ? phrase.replace(/\s+/g, ' ') : phrase).trim();
+  if (before && !/[\s(]$/.test(before)) text = ` ${text}`;
+  if (after && !/^[\s.,;:!?)]/.test(after)) text += ' ';
+  return { value: before + text + after, cursor: before.length + text.length };
+}
+
+/** The button and its note, to put after a text box. `key` names the box across redraws of the page. */
+export const micHtml = (key) =>
+  `<span class="mic-box" data-mic="${String(key).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}"><button type="button" class="mic" aria-label="Dictate" aria-pressed="false" title="Dictate: speak instead of typing"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 10.5A2.5 2.5 0 0 0 10.5 8V3.5a2.5 2.5 0 0 0-5 0V8A2.5 2.5 0 0 0 8 10.5Zm4-2.5a4 4 0 0 1-8 0H2.8a5.2 5.2 0 0 0 4.6 5.16V15h1.2v-1.84A5.2 5.2 0 0 0 13.2 8H12Z"/></svg></button><span class="mic-note" role="status"></span></span>`;
+
+const DENIED = "Microphone access was denied. Allow it for this page in the browser's settings, then press the microphone again.";
+const MIC_ERRORS = { NotAllowedError: DENIED, SecurityError: DENIED, NotFoundError: 'No microphone was found.', OverconstrainedError: 'No microphone was found.' };
+const WORKLET = `registerProcessor('deck-mic', class extends AudioWorkletProcessor {
+  process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }
+});`;
+
+let api = null;
+let active = null; // the one recording: { key, media, context, stream, queue, queued, chain, stopping }
+let shown = { key: null, text: '', pressed: false }; // what the button and note of one box say, kept across redraws
+let escapeAt = 0;
+
+const boxOf = (key) => [...document.querySelectorAll('.mic-box')].find((box) => box.dataset.mic === key);
+const fieldOf = (key) => boxOf(key)?.parentElement.querySelector('textarea, input[name=message]');
+
+function show(key, text, pressed = false) {
+  shown = { key, text, pressed };
+  sync();
+}
+/** Draws the state again (the page redraws its cards) and ends a recording whose box has left the page. */
+function sync() {
+  if (active && !fieldOf(active.key)) cancel();
+  for (const box of document.querySelectorAll('.mic-box')) {
+    const mine = box.dataset.mic === shown.key;
+    const pressed = String(mine && shown.pressed);
+    const note = box.querySelector('.mic-note');
+    if (box.firstElementChild.getAttribute('aria-pressed') !== pressed) box.firstElementChild.setAttribute('aria-pressed', pressed);
+    if (note.textContent !== (mine ? shown.text : '')) note.textContent = mine ? shown.text : '';
+  }
+}
+
+/** Lets the microphone go, so the browser's recording sign goes away. */
+function release(recording) {
+  recording.media?.getTracks().forEach((track) => track.stop());
+  if (recording.context?.state !== 'closed') recording.context?.close().catch(() => {});
+}
+function fail(recording, message) {
+  if (active !== recording) return;
+  active = null;
+  release(recording);
+  if (recording.stream) api('/api/speech', { op: 'cancel', stream: recording.stream }).catch(() => {});
+  show(recording.key, message);
+}
+function cancel() {
+  if (active) fail(active, '');
+}
+
+function insert(recording, phrases) {
+  const field = fieldOf(recording.key);
+  if (!field) return;
+  for (const phrase of phrases) {
+    const next = insertText(field.value, field.selectionStart, field.selectionEnd, phrase, field.tagName === 'INPUT');
+    field.value = next.value;
+    field.setSelectionRange(next.cursor, next.cursor);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
+/** Sends what was recorded since the last time. Requests go one at a time, in order. */
+function flush(recording) {
+  if (!recording.queued) return;
+  const all = new Float32Array(recording.queued);
+  let at = 0;
+  for (const chunk of recording.queue) {
+    all.set(chunk, at);
+    at += chunk.length;
+  }
+  recording.queue = [];
+  recording.queued = 0;
+  const pcm = encodePcm(resample(all, recording.context.sampleRate));
+  recording.chain = recording.chain.then(async () => {
+    if (active === recording) insert(recording, (await api('/api/speech', { op: 'audio', stream: recording.stream, pcm })).phrases);
+  });
+  recording.chain.catch((error) => fail(recording, error.message));
+}
+
+async function start(key) {
+  const recording = { key, queue: [], queued: 0, chain: Promise.resolve() };
+  active = recording;
+  try {
+    recording.media = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    return fail(recording, MIC_ERRORS[error.name] || 'The microphone is in use by another app or could not be started.');
+  }
+  if (active !== recording) return release(recording);
+  try {
+    // The model is downloaded and loaded on first use; the status is read again every second until it is ready.
+    for (let op = 'start'; !recording.stream; op = 'status') {
+      let reply = await api('/api/speech', { op });
+      if (op === 'status' && reply.state === 'ready') reply = await api('/api/speech', { op: 'start' });
+      if (active !== recording) return release(recording);
+      if (reply.state === 'error') return fail(recording, reply.error);
+      recording.stream = reply.stream;
+      if (reply.stream) break;
+      show(key, reply.state === 'downloading' ? `Downloading the speech model, ${Math.round(reply.received / 1e6)} of ${Math.round(reply.total / 1e6)} MB…` : 'Loading the speech model…', true);
+      await new Promise((done) => setTimeout(done, 1000));
+      if (active !== recording) return release(recording);
+    }
+    const context = (recording.context = new AudioContext());
+    const module = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+    await context.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module));
+    if (active !== recording) return release(recording);
+    const node = new AudioWorkletNode(context, 'deck-mic');
+    node.port.onmessage = ({ data }) => {
+      if (active !== recording || recording.stopping) return;
+      recording.queue.push(data);
+      recording.queued += data.length;
+      if (recording.queued >= context.sampleRate) flush(recording);
+    };
+    context.createMediaStreamSource(recording.media).connect(node).connect(context.destination);
+    // A phone puts the page's sound to sleep in the background: stop then, instead of sending nothing.
+    context.onstatechange = () => context.state !== 'running' && active === recording && stop();
+    show(key, 'Listening…', true);
+  } catch (error) {
+    fail(recording, error.message);
+  }
+}
+
+async function stop() {
+  const recording = active;
+  if (!recording || recording.stopping) return;
+  if (!recording.stream) return cancel();
+  recording.stopping = true;
+  release(recording);
+  flush(recording);
+  show(recording.key, 'Finishing…');
+  try {
+    await recording.chain;
+    if (active !== recording) return;
+    insert(recording, (await api('/api/speech', { op: 'stop', stream: recording.stream })).phrases);
+    if (active !== recording) return;
+    active = null;
+    show(recording.key, '');
+  } catch (error) {
+    fail(recording, error.message);
+  }
+}
+
+/** Shows or hides every microphone button: hidden when dictation is off or the browser has no microphone API. */
+export function setDictation(enabled) {
+  const on = !!enabled && !!navigator.mediaDevices?.getUserMedia;
+  document.body.classList.toggle('no-mic', !on);
+  if (!on) cancel();
+}
+
+/** Called once by app.js with its function for calling the server. */
+export function initDictation(call) {
+  api = call;
+  document.querySelector('#askInput').insertAdjacentHTML('afterend', micHtml('ask'));
+  document.querySelector('#wfTask').insertAdjacentHTML('afterend', micHtml('task'));
+  setDictation(true);
+  document.addEventListener('click', async (event) => {
+    const box = event.target.closest?.('.mic')?.parentElement;
+    if (!box) return;
+    const same = active?.key === box.dataset.mic;
+    await stop();
+    if (!same) start(box.dataset.mic);
+  });
+  // Escape stops the recording and nothing else: it must not close the questions dialog.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !active) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    escapeAt = Date.now();
+    stop();
+  }, true);
+  document.addEventListener('cancel', (event) => (active || Date.now() - escapeAt < 500) && event.preventDefault(), true);
+  document.addEventListener('submit', (event) => active && event.target.contains(fieldOf(active.key)) && cancel(), true);
+  addEventListener('pagehide', cancel);
+  new MutationObserver(sync).observe(document.body, { childList: true, subtree: true });
+}

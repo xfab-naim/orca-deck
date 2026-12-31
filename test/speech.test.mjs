@@ -174,3 +174,15 @@ test('the worker is stopped after the idle time and started again when needed', 
   assert.equal((await start(made.speech)).state, 'ready');
   assert.equal(made.workers.length, 2);
 });
+
+test('the page helpers: resampling, PCM encoding and inserting at the cursor', async () => {
+  const { encodePcm, insertText, resample } = await import('../public/speech.js');
+  assert.deepEqual([...resample(Float32Array.from([0, 1, 0, 1, 0, 1]), 48000)], [0, 1]);
+  assert.deepEqual([...resample(Float32Array.from([0, 0.5]), 8000)], [0, 0.25, 0.5, 0.5]);
+  assert.deepEqual([...Buffer.from(encodePcm(Float32Array.from([0, 1, -1, 2])), 'base64')], [0, 0, 0xff, 0x7f, 0x01, 0x80, 0xff, 0x7f]);
+  assert.deepEqual(insertText('', 0, 0, 'Hello there.'), { value: 'Hello there.', cursor: 12 });
+  assert.deepEqual(insertText('Fix the bug', 3, 3, 'login'), { value: 'Fix login the bug', cursor: 9 });
+  assert.deepEqual(insertText('Fix the bug.', 4, 7, 'that'), { value: 'Fix that bug.', cursor: 8 });
+  assert.deepEqual(insertText('One.', 4, 4, 'Two.'), { value: 'One. Two.', cursor: 9 });
+  assert.deepEqual(insertText('a', 1, 1, 'one\ntwo', true), { value: 'a one two', cursor: 9 });
+});

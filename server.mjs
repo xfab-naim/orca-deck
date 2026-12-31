@@ -23,6 +23,7 @@ import { agentStats } from './lib/stats.mjs';
 import { createSubtask, RANGES as JIRA_RANGES, tickets as jiraTickets } from './lib/jira.mjs';
 import { ask as askAssistant, carryOut } from './lib/assistant.mjs';
 import { safePictures, translate } from './lib/translate.mjs';
+import { createSpeech } from './lib/speech.mjs';
 
 const SETTINGS = config();
 const PORT = Number(process.env.PORT || SETTINGS.port || 4517);
@@ -32,6 +33,9 @@ const EXTRA_HOSTS = new Set([...(process.env.DECK_HOSTS || '').split(','), ...(S
 const ORCA_POLL_MS = Number(process.env.ORCA_POLL_MS || 3000);
 // Too many agents at once filled this machine's memory and hung Orca, so both are limited.
 // The limits are read each time, so "orca-deck config" takes effect without a restart.
+// Dictation: read on each request, so `orca-deck config speech off` needs no restart.
+const speechOn = () => config().speech !== false;
+const speech = createSpeech({ enabled: speechOn });
 const maxAgents = () => Number(config().maxAgents || process.env.MAX_AGENTS || 6);
 const maxMemoryPercent = () => Number(config().maxMemory || process.env.MAX_MEMORY_PERCENT || 75);
 
@@ -784,7 +788,7 @@ async function readJson(req, limit = 1_000_000) {
 async function api(req, res, url) {
   if (req.headers['x-deck-token'] !== TOKEN) return send(res, 403, { error: 'Bad or missing token. Reload the page.' });
   if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' });
-  const body = await readJson(req, url.pathname === '/api/attach' ? 20_000_000 : undefined);
+  const body = await readJson(req, url.pathname === '/api/attach' ? 20_000_000 : url.pathname === '/api/speech' ? 1_500_000 : undefined);
 
   if (url.pathname === '/api/refresh') {
     // `eventsFrom` is how many timeline events the page already has, so only new ones are sent.
@@ -808,7 +812,9 @@ async function api(req, res, url) {
     return send(res, 200, { path: file });
   }
   // Everything that changes by the second: running reviews and workflow runs.
-  if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list(), delivery: { stopped: delivery.stopped }, reviewLoop: { ...reviewLoop.status(), maxAgents: maxAgents() } });
+  if (url.pathname === '/api/live') return send(res, 200, { reviews: reviewProgress(), workflows: workflows.list(), delivery: { stopped: delivery.stopped }, reviewLoop: { ...reviewLoop.status(), maxAgents: maxAgents() }, speech: { enabled: speechOn() } });
+  // Dictation: sound from the page, recognised here by TinyASR. The sound is never saved or logged.
+  if (url.pathname === '/api/speech') return send(res, 200, await speech.request(body));
   if (url.pathname === '/api/review-plan') {
     // What the Review button would run, shown in its confirmation.
     const pr = await prFor(body.key);
