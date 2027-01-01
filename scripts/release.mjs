@@ -65,7 +65,7 @@ if (version !== current) {
 const notes = section(`${version} `)?.text;
 if (!notes) fail(`The changelog has no section for ${version}.`);
 
-sh('git', ['tag', '-a', tag, '-m', `Orca Deck ${tag}`]);
+sh('git', ['tag', '-a', tag, '-m', `Quarterdeck ${tag}`]);
 sh('git', ['push', '--quiet', 'origin', 'main', tag]);
-const url = sh(process.env.GH_BIN || 'gh', ['release', 'create', tag, '--title', `Orca Deck ${tag}`, '--notes', notes, '--verify-tag']);
+const url = sh(process.env.GH_BIN || 'gh', ['release', 'create', tag, '--title', `Quarterdeck ${tag}`, '--notes', notes, '--verify-tag']);
 console.log(`Released ${tag}: ${url}`);

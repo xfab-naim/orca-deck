@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// The orca-deck command: starts, stops and inspects the dashboard, and sets up
+// The quarterdeck command: starts, stops and inspects the dashboard, and sets up
 // private phone access through Tailscale. No dependencies.
+import { retireOldApp, retireOldJob } from '../lib/old-name.mjs'; // first: it moves the data of the old name
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -9,7 +10,7 @@ import { run } from '../lib/exec.mjs';
 import { HOME, IS_BINARY, ROOT, VERSION, config, saveConfig, shipped } from '../lib/home.mjs';
 import { appStamp, infoPlist } from '../lib/mac-app.mjs';
 
-const REPO = process.env.ORCA_DECK_REPO || 'xfab-naim/orca-deck';
+const REPO = process.env.QUARTERDECK_REPO || process.env.ORCA_DECK_REPO || 'xfab-naim/quarterdeck';
 const PID_FILE = join(HOME, 'server.pid');
 const LOG_FILE = join(HOME, 'server.log');
 const [command = 'help', ...rest] = process.argv.slice(2);
@@ -23,9 +24,9 @@ const fail = (message) => {
   process.exit(1);
 };
 
-const HELP = `orca-deck  dashboard for Orca agents, pull requests and Jira
+const HELP = `quarterdeck  dashboard for Orca agents, pull requests and Jira
 
-Usage: orca-deck <command>
+Usage: quarterdeck <command>
 
   start [--port N] [--open]   Start the dashboard in the background
   stop                        Stop it
@@ -34,7 +35,7 @@ Usage: orca-deck <command>
   open                        Open the dashboard in the browser
   logs [-f]                   Print the server log (-f keeps following)
   serve [--open]              Run in the foreground (Ctrl+C stops it)
-  doctor                      Check the tools Orca Deck needs
+  doctor                      Check the tools Quarterdeck needs
   phone                       Set up private phone access through Tailscale
   phone status | off          Show or switch off phone access
   phone reset                 Sign out of Tailscale and start over with a new link
@@ -42,7 +43,7 @@ Usage: orca-deck <command>
   phone --auth-key KEY        Sign in with a Tailscale auth key, without a browser
   phone --name NAME           The computer's name in the phone link
   config                      Show the settings
-  app [--no-open]             Make Orca Deck a Mac app in ~/Applications and open it
+  app [--no-open]             Make Quarterdeck a Mac app in ~/Applications and open it
                               (its own window and Dock icon; needs Xcode Command Line Tools)
   config max-agents N         How many agents may work at once (6 unless set)
   config max-memory PERCENT   Start no agent above this memory use (75 unless set)
@@ -77,6 +78,10 @@ async function answers() {
 }
 
 async function start() {
+  if (await retireOldJob()) {
+    rest[0] = 'on'; // it was kept running by launchd under the old name, and stays so
+    return autostart();
+  }
   if (autostartOn()) return (await answers()) ? console.log(`Already running: ${address()}  (kept running by launchd)`) : launchdStart();
   if (runningPid()) return console.log(`Already running: ${address()}`);
   if (await answers()) fail(`Something already answers on ${address()} that this command did not start. Stop it, or use --port.`);
@@ -90,7 +95,7 @@ async function start() {
   writeFileSync(PID_FILE, String(child.pid));
   for (let tries = 0; tries < 40; tries++) {
     if (await answers()) {
-      console.log(`Orca Deck  ${address()}`);
+      console.log(`Quarterdeck  ${address()}`);
       const phone = config().phone;
       if (phone) console.log(`Phone      ${phone}`);
       if (!process.env.JIRA_API_TOKEN) console.log('Note: JIRA_API_TOKEN is not set, so the Jira panel will be empty.');
@@ -109,7 +114,7 @@ async function stop() {
   if (autostartOn()) {
     await launchctl(['bootout', `${DOMAIN}/${LABEL}`]);
     rmSync(PID_FILE, { force: true });
-    return console.log('Stopped. Autostart is on, so it starts again at the next login or with: orca-deck start');
+    return console.log('Stopped. Autostart is on, so it starts again at the next login or with: quarterdeck start');
   }
   return stopProcess();
 }
@@ -129,12 +134,12 @@ const tail = (count) => (existsSync(LOG_FILE) ? readFileSync(LOG_FILE, 'utf8').t
 async function status() {
   const pid = runningPid();
   if (pid) console.log(`Running    ${address()}  (pid ${pid})`);
-  else console.log((await answers()) ? `Running    ${address()}  (not started by this command)` : 'Not running. Start it with: orca-deck start');
+  else console.log((await answers()) ? `Running    ${address()}  (not started by this command)` : 'Not running. Start it with: quarterdeck start');
   const phone = config().phone;
   const state = phone ? await tailscaleState() : null;
-  console.log(`Phone      ${phone ? `${phone}${state?.running ? '' : '  (Tailscale is not connected; run: orca-deck phone)'}` : 'off. Set it up with: orca-deck phone'}`);
-  if (process.platform === 'darwin') console.log(`Autostart  ${autostartOn() ? 'on (launchd starts it at login and when it stops)' : 'off. Turn it on with: orca-deck autostart on'}`);
-  console.log(`Agents     at most ${limit('maxAgents')} at once. Change it with: orca-deck config max-agents <number>`);
+  console.log(`Phone      ${phone ? `${phone}${state?.running ? '' : '  (Tailscale is not connected; run: quarterdeck phone)'}` : 'off. Set it up with: quarterdeck phone'}`);
+  if (process.platform === 'darwin') console.log(`Autostart  ${autostartOn() ? 'on (launchd starts it at login and when it stops)' : 'off. Turn it on with: quarterdeck autostart on'}`);
+  console.log(`Agents     at most ${limit('maxAgents')} at once. Change it with: quarterdeck config max-agents <number>`);
   console.log(`Data       ${HOME}`);
 }
 
@@ -156,7 +161,7 @@ function settings() {
     console.log(`max-memory   ${limit('maxMemory')}%  no agent is started above this memory use`);
     console.log(`port         ${port()}`);
     console.log(`speech       ${speech()}   dictation with the microphone`);
-    return console.log('\nChange one with: orca-deck config <name> <value>   (takes effect at once, no restart)');
+    return console.log('\nChange one with: quarterdeck config <name> <value>   (takes effect at once, no restart)');
   }
   if (name === 'speech') {
     if (value === undefined) return console.log(speech());
@@ -187,7 +192,7 @@ async function doctor() {
     ['gh, signed in', await has(process.env.GH_BIN || 'gh', ['auth', 'status']).then((out) => out && 'signed in'), 'Install GitHub CLI and run: gh auth login'],
     ['claude', await has('claude'), 'Install Claude Code; workflow agents are Claude sessions.'],
     ['Jira token (optional)', process.env.JIRA_API_TOKEN ? 'set' : null, 'Export JIRA_API_TOKEN to see your tickets.'],
-    ['tailscale (optional)', (await tailscaleBin()) ? 'found' : null, 'Only for phone access: brew install tailscale, or let "orca-deck phone" do it.'],
+    ['tailscale (optional)', (await tailscaleBin()) ? 'found' : null, 'Only for phone access: brew install tailscale, or let "quarterdeck phone" do it.'],
   ];
   let missing = 0;
   for (const [name, found, hint] of checks) {
@@ -254,8 +259,8 @@ async function phone() {
   const sub = rest[0] && !rest[0].startsWith('-') ? rest[0] : undefined; // later words are option values
   if (sub === 'status') {
     const state = await tailscaleState();
-    if (!state) return console.log('Tailscale is not installed. Run: orca-deck phone');
-    return console.log(config().phone && state.running ? `On: ${config().phone}` : state.running ? 'Tailscale is connected, but phone access is off. Run: orca-deck phone' : `Tailscale is not signed in.${state.loginUrl ? ` Sign in at ${state.loginUrl}` : ' Run: orca-deck phone'}`);
+    if (!state) return console.log('Tailscale is not installed. Run: quarterdeck phone');
+    return console.log(config().phone && state.running ? `On: ${config().phone}` : state.running ? 'Tailscale is connected, but phone access is off. Run: quarterdeck phone' : `Tailscale is not signed in.${state.loginUrl ? ` Sign in at ${state.loginUrl}` : ' Run: quarterdeck phone'}`);
   }
   if (sub === 'off') {
     if (await tailscaleState()) await ts(['serve', 'reset']).catch(() => {});
@@ -275,6 +280,7 @@ async function phone() {
       // The private copy is stopped and its saved sign-in removed, so nothing of the old account is left.
       if (state.own) {
         await run('pkill', ['-f', `--socket=${TS_SOCKET}`]);
+        await run('pkill', ['-f', `--socket=${join(homedir(), '.orca-deck', 'tailscale', 'tailscaled.sock')}`]); // started before the rename
         rmSync(TS_DIR, { recursive: true, force: true });
       }
     }
@@ -299,7 +305,7 @@ async function phone() {
   if (!state.running) {
     // "up" keeps waiting for the sign-in, so it runs detached while the link is read from the status.
     const key = option('auth-key');
-    spawn(tailscale.bin, [...tailscale.args, 'up', ...(state.own ? [`--hostname=${option('name') || 'orca-deck'}`] : []), ...(key ? [`--auth-key=${key}`] : [])], { detached: true, stdio: 'ignore' }).unref();
+    spawn(tailscale.bin, [...tailscale.args, 'up', ...(state.own ? [`--hostname=${option('name') || 'quarterdeck'}`] : []), ...(key ? [`--auth-key=${key}`] : [])], { detached: true, stdio: 'ignore' }).unref();
     let shown = null;
     const wait = flag('no-wait') ? 20_000 : 900_000;
     for (const began = Date.now(); Date.now() - began < wait; await sleep(2000)) {
@@ -311,11 +317,22 @@ async function phone() {
 If the page says "Authorization failed ... logged into another tailnet", that browser is already signed in to
 a different Tailscale account: sign in with that account, or sign out at https://login.tailscale.com/logout and
 open the link again. To avoid the browser, make a key at https://login.tailscale.com/admin/settings/keys and run:
-  orca-deck phone --auth-key <key>\n${flag('no-wait') ? 'Run "orca-deck phone" again after signing in.' : 'Waiting for the sign-in...'}`);
+  quarterdeck phone --auth-key <key>\n${flag('no-wait') ? 'Run "quarterdeck phone" again after signing in.' : 'Waiting for the sign-in...'}`);
         if (flag('no-wait')) return;
       }
     }
-    if (!state.running) fail('Still not signed in. Run "orca-deck phone" again when ready.');
+    if (!state.running) fail('Still not signed in. Run "quarterdeck phone" again when ready.');
+  }
+
+  // Already signed in and given another name: the link changes with it.
+  if (state.own && option('name') && state.name.split('.')[0] !== option('name')) {
+    await ts(['serve', 'reset']);
+    const named = await ts(['set', `--hostname=${option('name')}`]);
+    if (named.code !== 0) fail(`Tailscale could not change the name:\n${(named.stderr || named.stdout).trim()}`);
+    for (let tries = 0; tries < 20 && state.name.split('.')[0] !== option('name'); tries++) {
+      await sleep(500);
+      state = await tailscaleState();
+    }
   }
 
   // Tailscale serves the dashboard under this machine's private name; only devices on the same account reach it.
@@ -351,11 +368,11 @@ async function installed() {
     return `${VERSION}  ${head.stdout.trim() || 'unknown commit'}  (checkout at ${ROOT})`;
   }
   const commit = config().commit;
-  return commit ? `${VERSION}  ${commit.sha.slice(0, 7)} ${commit.date}  (${IS_BINARY ? 'executable' : 'installed with npm'})` : `${VERSION}  unknown commit; "orca-deck update" records it  (${IS_BINARY ? 'executable' : 'installed with npm'})`;
+  return commit ? `${VERSION}  ${commit.sha.slice(0, 7)} ${commit.date}  (${IS_BINARY ? 'executable' : 'installed with npm'})` : `${VERSION}  unknown commit; "quarterdeck update" records it  (${IS_BINARY ? 'executable' : 'installed with npm'})`;
 }
 
 async function update() {
-  if (IS_BINARY) fail(`This single executable cannot replace itself. Build a new one from the latest main:\n  git clone https://github.com/${REPO} && cd orca-deck && npm run build:binary`);
+  if (IS_BINARY) fail(`This single executable cannot replace itself. Build a new one from the latest main:\n  git clone https://github.com/${REPO} && cd quarterdeck && npm run build:binary`);
   const wasRunning = !!runningPid();
 
   if (isCheckout()) {
@@ -395,7 +412,7 @@ async function update() {
     const again = await run(process.argv[1], ['autostart', 'on'], { timeout: 600_000 });
     return console.log((again.stdout || again.stderr).trim());
   }
-  if (!wasRunning) return console.log('Start it with: orca-deck start');
+  if (!wasRunning) return console.log('Start it with: quarterdeck start');
   // The running server still has the old code; the new command starts the new one.
   await stop();
   const again = await run(process.argv[1], ['start'], { timeout: 60_000 });
@@ -406,7 +423,7 @@ async function update() {
 
 // With autostart on, launchd runs the server: it starts it at login and starts it
 // again whenever it stops, for whatever reason.
-const LABEL = 'local.orca-deck';
+const LABEL = 'local.quarterdeck';
 const PLIST = join(homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
 const DOMAIN = `gui/${process.getuid?.() ?? 501}`;
 const autostartOn = () => process.platform === 'darwin' && existsSync(PLIST);
@@ -428,7 +445,7 @@ async function launchdStart() {
     if (booted.code !== 0) fail(`launchd would not start it: ${(booted.stderr || booted.stdout).trim()}`);
   }
   if (!(await waitForAnswer(30))) fail(`It did not start. Last lines of ${LOG_FILE}:\n${tail(15)}`);
-  console.log(`Orca Deck  ${address()}  (kept running by launchd)`);
+  console.log(`Quarterdeck  ${address()}  (kept running by launchd)`);
   const phone = config().phone;
   if (phone) console.log(`Phone      ${phone}`);
 }
@@ -436,22 +453,23 @@ async function launchdStart() {
 async function autostart() {
   if (process.platform !== 'darwin') fail('Autostart uses launchd, so it is for macOS only.');
   const sub = rest[0];
-  if (!sub || sub === 'status') return console.log(autostartOn() ? `On. launchd starts Orca Deck at login and again whenever it stops.${(await loaded()) ? '' : ' (not loaded right now; run: orca-deck start)'}` : 'Off. Turn it on with: orca-deck autostart on');
+  if (!sub || sub === 'status') return console.log(autostartOn() ? `On. launchd starts Quarterdeck at login and again whenever it stops.${(await loaded()) ? '' : ' (not loaded right now; run: quarterdeck start)'}` : 'Off. Turn it on with: quarterdeck autostart on');
   if (sub === 'off') {
     if (!autostartOn()) return console.log('Autostart is already off.');
     await launchctl(['bootout', `${DOMAIN}/${LABEL}`]);
     rmSync(PLIST, { force: true });
     rmSync(PID_FILE, { force: true });
-    console.log('Autostart is off and the server is stopped. Start it by hand with: orca-deck start');
+    console.log('Autostart is off and the server is stopped. Start it by hand with: quarterdeck start');
     return;
   }
-  if (sub !== 'on') fail('Use: orca-deck autostart on | off | status');
+  if (sub !== 'on') fail('Use: quarterdeck autostart on | off | status');
   // launchd starts the Mac app without a window, and the app runs the server (in a login
   // shell, so it gets the PATH and JIRA_API_TOKEN a terminal has). Through the app, macOS
-  // asks once whether Orca Deck may read Documents and other protected folders; a server
+  // asks once whether Quarterdeck may read Documents and other protected folders; a server
   // launchd started directly is refused without asking, and git fails there.
+  await retireOldJob();
   await macApp({ open: false });
-  const program = [join(APP, 'Contents', 'MacOS', 'OrcaDeck'), '--serve'];
+  const program = [join(APP, 'Contents', 'MacOS', 'Quarterdeck'), '--serve'];
   mkdirSync(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true });
   writeFileSync(PLIST, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -461,7 +479,7 @@ async function autostart() {
   <key>ProgramArguments</key>
   <array>${program.map((part) => `<string>${xml(part)}</string>`).join('')}</array>
   <key>EnvironmentVariables</key>
-  <dict><key>PORT</key><string>${port()}</string><key>ORCA_DECK_HOME</key><string>${xml(HOME)}</string></dict>
+  <dict><key>PORT</key><string>${port()}</string><key>QUARTERDECK_HOME</key><string>${xml(HOME)}</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
@@ -474,20 +492,20 @@ async function autostart() {
   if (runningPid()) await stopProcess();
   if (await loaded()) await launchctl(['bootout', `${DOMAIN}/${LABEL}`]);
   await launchdStart();
-  console.log('Autostart is on: launchd starts it at login and again whenever it stops. Turn it off with: orca-deck autostart off');
+  console.log('Autostart is on: launchd starts it at login and again whenever it stops. Turn it off with: quarterdeck autostart off');
 }
 
 // ---- the Mac app --------------------------------------------------------------
 
-const APP = join(homedir(), 'Applications', 'Orca Deck.app');
+const APP = join(homedir(), 'Applications', 'Quarterdeck.app');
 const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** Builds ~/Applications/Orca Deck.app: a window around the dashboard that starts the server when it is not running. */
+/** Builds ~/Applications/Quarterdeck.app: a window around the dashboard that starts the server when it is not running. */
 async function macApp({ open = !flag('no-open') } = {}) {
-  if (process.platform !== 'darwin') fail('The app is for macOS. Elsewhere, use: orca-deck open');
-  // The app starts the server through this same command, so it keeps working after "orca-deck update".
+  if (process.platform !== 'darwin') fail('The app is for macOS. Elsewhere, use: quarterdeck open');
+  // The app starts the server through this same command, so it keeps working after "quarterdeck update".
   const command = IS_BINARY ? process.execPath : process.argv[1];
-  const source = shipped('app/OrcaDeck.swift');
+  const source = shipped('app/Quarterdeck.swift');
   const icon = shipped('app/icon.png');
   const stamp = appStamp({ source, icon, command, port: port() });
   const plistPath = join(APP, 'Contents', 'Info.plist');
@@ -499,16 +517,16 @@ async function macApp({ open = !flag('no-open') } = {}) {
     console.log('Building the app...');
     const work = join(HOME, 'app-build');
     rmSync(work, { recursive: true, force: true });
-    const bundle = join(work, 'Orca Deck.app');
+    const bundle = join(work, 'Quarterdeck.app');
     const macos = join(bundle, 'Contents', 'MacOS');
     const resources = join(bundle, 'Contents', 'Resources');
     const iconset = join(work, 'AppIcon.iconset');
     for (const dir of [macos, resources, iconset]) mkdirSync(dir, { recursive: true });
-    writeFileSync(join(work, 'OrcaDeck.swift'), source);
+    writeFileSync(join(work, 'Quarterdeck.swift'), source);
     writeFileSync(join(work, 'icon.png'), icon);
 
     // Through xcrun, which also points the compiler at the macOS SDK.
-    const built = await run('xcrun', ['swiftc', '-O', '-o', join(macos, 'OrcaDeck'), join(work, 'OrcaDeck.swift'), '-framework', 'Cocoa', '-framework', 'WebKit'], { timeout: 600_000 });
+    const built = await run('xcrun', ['swiftc', '-O', '-o', join(macos, 'Quarterdeck'), join(work, 'Quarterdeck.swift'), '-framework', 'Cocoa', '-framework', 'WebKit'], { timeout: 600_000 });
     if (built.code !== 0) fail(`The app did not compile:\n${(built.stderr || built.stdout).trim().split('\n').slice(-10).join('\n')}`);
     for (const size of [16, 32, 128, 256, 512]) {
       for (const [scale, suffix] of [[1, ''], [2, '@2x']]) {
@@ -519,18 +537,18 @@ async function macApp({ open = !flag('no-open') } = {}) {
     if (icns.code !== 0) console.log('Note: the icon could not be made, so the app has the plain one.');
 
     const keys = {
-      CFBundleName: 'Orca Deck',
-      CFBundleDisplayName: 'Orca Deck',
-      CFBundleIdentifier: 'local.orca-deck.app',
-      CFBundleExecutable: 'OrcaDeck',
+      CFBundleName: 'Quarterdeck',
+      CFBundleDisplayName: 'Quarterdeck',
+      CFBundleIdentifier: 'local.quarterdeck.app',
+      CFBundleExecutable: 'Quarterdeck',
       CFBundleIconFile: 'AppIcon',
       CFBundlePackageType: 'APPL',
       CFBundleShortVersionString: '1.0',
       CFBundleVersion: '1',
       LSMinimumSystemVersion: '12.0',
-      OrcaDeckCommand: command,
-      OrcaDeckPort: String(port()),
-      OrcaDeckStamp: stamp,
+      QuarterdeckCommand: command,
+      QuarterdeckPort: String(port()),
+      QuarterdeckStamp: stamp,
     };
     writeFileSync(join(bundle, 'Contents', 'Info.plist'), infoPlist(keys));
     // Signed for this machine only, which is what an app built here needs.
@@ -540,10 +558,11 @@ async function macApp({ open = !flag('no-open') } = {}) {
     await run('mv', [bundle, APP]);
     rmSync(work, { recursive: true, force: true });
     console.log(`Made ${APP}`);
+    if (retireOldApp()) console.log('Removed the app of the old name, Orca Deck. Quit it if it is still open.');
   }
   if (!open) return;
   await run('open', [APP]);
-  console.log('Opened Orca Deck. Keep it in the Dock: right-click its icon, Options, Keep in Dock.');
+  console.log('Opened Quarterdeck. Keep it in the Dock: right-click its icon, Options, Keep in Dock.');
 }
 
 // ---- the delivery pipeline's rule check ---------------------------------------
@@ -568,7 +587,8 @@ async function check() {
       return {};
     }
   };
-  const repoRules = await git('show', `${head}:.orca-deck/rules`);
+  let repoRules = await git('show', `${head}:.quarterdeck/rules`);
+  if (!repoRules.ok) repoRules = await git('show', `${head}:.orca-deck/rules`); // the old name
   const { settings } = resolveSettings(read('delivery.json').org || {}, read('projects.json')[remote] || {});
   const policy = policyOf(settings, { repoRules: repoRules.ok ? repoRules.stdout : '' });
   const files = parseNumstat(diff.stdout);

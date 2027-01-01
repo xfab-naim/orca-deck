@@ -21,7 +21,8 @@ test('types of change come from the paths', () => {
   assert.equal(typeOf(f('api/shop.proto')), 'contract');
   assert.equal(typeOf(f('src/auth/login.js')), 'access');
   assert.equal(typeOf(f('CLAUDE.md')), 'agentRules');
-  assert.equal(typeOf(f('.orca-deck/rules')), 'pipeline');
+  assert.equal(typeOf(f('.quarterdeck/rules')), 'pipeline');
+  assert.equal(typeOf(f('.orca-deck/rules')), 'pipeline'); // the old name is still read, so it is still guarded
   assert.equal(typeOf(f('src/payments/pay.js'), policyOf({ sensitivePaths: 'src/payments/' }).sensitive), 'sensitive');
 });
 

@@ -26,7 +26,7 @@
       <a href="#start">Install</a>
     </nav>
     <div class="nav-tools">
-      <a class="ghost solid" href="https://github.com/xfab-naim/orca-deck">GitHub</a>
+      <a class="ghost solid" href="https://github.com/xfab-naim/quarterdeck">GitHub</a>
     </div>
   </div>
 </header>
@@ -40,8 +40,8 @@
       <h1>Coding agents, run like a pipeline.</h1>
       <p class="lead">Quarterdeck takes a task through eight fixed steps, from the first question to a pull request that is ready for review. A task that is too big for one pull request is split into smaller ones, stacked in build order. One agent builds, and a different one hunts for bugs. The same page sorts the pull requests waiting on you and has agents review and fix them. It all runs on your machine, through the <code>orca</code>, <code>gh</code> and <code>claude</code> command line tools.</p>
       <div class="install">
-        <code><b>$ </b>npm install -g github:xfab-naim/orca-deck</code>
-        <button type="button" data-copy="npm install -g github:xfab-naim/orca-deck"><span>Copy</span></button>
+        <code><b>$ </b>npm install -g github:xfab-naim/quarterdeck</code>
+        <button type="button" data-copy="npm install -g github:xfab-naim/quarterdeck"><span>Copy</span></button>
       </div>
       <div class="hero-links">
         <a href="#features">See every feature at work</a>
@@ -456,19 +456,19 @@
           <div class="copy">
           <p class="kicker">Phone access</p>
           <h3>Open it on your phone</h3>
-          <p><code>orca-deck phone</code> sets up a private address through Tailscale that only your own devices can open. The dashboard itself still listens on 127.0.0.1.</p>
+          <p><code>quarterdeck phone</code> sets up a private address through Tailscale that only your own devices can open. The dashboard itself still listens on 127.0.0.1.</p>
           <p class="cap" data-caption="One command gives the dashboard a private address.">One command gives the dashboard a private address.</p>
           </div>
-          <div class="demo" data-demo="phone" data-label="orca-deck phone" data-max="1.35" data-alt="Animated demo: a phone reaches the dashboard through Tailscale, and a plan is approved from it."></div>
+          <div class="demo" data-demo="phone" data-label="quarterdeck phone" data-max="1.35" data-alt="Animated demo: a phone reaches the dashboard through Tailscale, and a plan is approved from it."></div>
         </article>
         <article class="feature" data-feature id="macapp" data-name="Mac app">
           <div class="copy">
           <p class="kicker">Mac app</p>
           <h3>A Mac app of its own</h3>
-          <p><code>orca-deck app</code> compiles a small Swift and WebKit app from source on your machine. It starts the server when it is not running, and closing the window leaves the agents at work.</p>
+          <p><code>quarterdeck app</code> compiles a small Swift and WebKit app from source on your machine. It starts the server when it is not running, and closing the window leaves the agents at work.</p>
           <p class="cap" data-caption="One command builds a small native app on your machine.">One command builds a small native app on your machine.</p>
           </div>
-          <div class="demo" data-demo="macapp" data-label="orca-deck app" data-max="1.35" data-alt="Animated demo: a command builds a Mac app; its Dock icon bounces and its window opens."></div>
+          <div class="demo" data-demo="macapp" data-label="quarterdeck app" data-max="1.35" data-alt="Animated demo: a command builds a Mac app; its Dock icon bounces and its window opens."></div>
         </article>
         <article class="feature" data-feature id="local" data-name="Local and locked">
           <div class="copy">
@@ -499,14 +499,14 @@
     <div class="sec-h">
       <p class="eyebrow">Get started</p>
       <h2>Running in three commands</h2>
-      <p>No build step and nothing to configure first. An install is a commit of <code>main</code>, and <code>orca-deck update</code> moves to the newest one.</p>
+      <p>No build step and nothing to configure first. An install is a commit of <code>main</code>, and <code>quarterdeck update</code> moves to the newest one.</p>
     </div>
     <div class="setup">
       <ol>
-        <li><b>Install it</b><code>npm install -g github:xfab-naim/orca-deck</code>, or clone the repository and run <code>npm start</code>. There is nothing else to install.</li>
-        <li><b>Check your tools</b><code>orca-deck doctor</code> looks for Node, Orca, the GitHub CLI and Claude Code, and says what is missing.</li>
-        <li><b>Start it</b><code>orca-deck start --open</code> runs the dashboard in the background and opens it at 127.0.0.1:4517.</li>
-        <li><b>Then, if you like</b><code>orca-deck autostart on</code> keeps it running across restarts on macOS, <code>orca-deck app</code> makes it a Mac app, and <code>orca-deck phone</code> opens it on your phone.</li>
+        <li><b>Install it</b><code>npm install -g github:xfab-naim/quarterdeck</code>, or clone the repository and run <code>npm start</code>. There is nothing else to install.</li>
+        <li><b>Check your tools</b><code>quarterdeck doctor</code> looks for Node, Orca, the GitHub CLI and Claude Code, and says what is missing.</li>
+        <li><b>Start it</b><code>quarterdeck start --open</code> runs the dashboard in the background and opens it at 127.0.0.1:4517.</li>
+        <li><b>Then, if you like</b><code>quarterdeck autostart on</code> keeps it running across restarts on macOS, <code>quarterdeck app</code> makes it a Mac app, and <code>quarterdeck phone</code> opens it on your phone.</li>
       </ol>
       <div class="demo" data-demo="doctor" data-label="terminal" data-alt="Animated demo: a terminal installs the package, runs the doctor command, which finds every tool, and starts the dashboard."></div>
     </div>
@@ -529,9 +529,9 @@
   <div class="wrap">
     <a class="brand" href="#top"><i></i>Quarterdeck</a>
     <span>Every demo on this page shows made-up sample data.</span>
-    <a class="push" href="https://github.com/xfab-naim/orca-deck">GitHub</a>
-    <a href="https://github.com/xfab-naim/orca-deck/blob/main/CHANGELOG.md">Changelog</a>
-    <a href="https://github.com/xfab-naim/orca-deck/blob/main/docs/delivery-pipeline.md">How the pipeline works</a>
+    <a class="push" href="https://github.com/xfab-naim/quarterdeck">GitHub</a>
+    <a href="https://github.com/xfab-naim/quarterdeck/blob/main/CHANGELOG.md">Changelog</a>
+    <a href="https://github.com/xfab-naim/quarterdeck/blob/main/docs/delivery-pipeline.md">How the pipeline works</a>
   </div>
 </footer>
 </body>

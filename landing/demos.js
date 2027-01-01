@@ -1354,7 +1354,7 @@
         <div class="ph-r"><span class="dot work"></span>Review #409</div>
       </div></div>
       <div class="hops">
-        <code>orca-deck phone</code>
+        <code>quarterdeck phone</code>
         <div class="hop" data-k="h1">your phone</div>
         <div class="hop" data-k="h2">your Tailscale account</div>
         <div class="hop" data-k="h3">127.0.0.1:4517 on your Mac</div>
@@ -1386,7 +1386,7 @@
     async play(t) {
       t.say('One command builds a small native app on your machine.');
       await t.wait(500);
-      await t.type(k('cmd'), 'orca-deck app', 40);
+      await t.type(k('cmd'), 'quarterdeck app', 40);
       await t.wait(700);
       t.on(k('app'), 'hop');
       await t.wait(900);
@@ -1506,12 +1506,12 @@
 <span class="out rv acc" data-k="o3">http://127.0.0.1:4517 opens in your browser</span></pre>`,
     async play(t) {
       await t.wait(500);
-      await t.type(k('c1'), 'npm install -g github:xfab-naim/orca-deck', 20);
+      await t.type(k('c1'), 'npm install -g github:xfab-naim/quarterdeck', 20);
       await t.wait(500);
       t.on(k('o1'));
       await t.wait(500);
       t.on(k('p2'));
-      await t.type(k('c2'), 'orca-deck doctor', 30);
+      await t.type(k('c2'), 'quarterdeck doctor', 30);
       await t.wait(400);
       for (const id of ['d1', 'd2', 'd3', 'd4', 'd5']) {
         t.on(k(id));
@@ -1519,7 +1519,7 @@
       }
       await t.wait(500);
       t.on(k('p3'));
-      await t.type(k('c3'), 'orca-deck start --open', 30);
+      await t.type(k('c3'), 'quarterdeck start --open', 30);
       await t.wait(600);
       t.on(k('o3'));
     },

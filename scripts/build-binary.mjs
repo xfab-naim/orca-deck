@@ -1,4 +1,4 @@
-// Builds dist/orca-deck: one executable holding Node, the code and the page.
+// Builds dist/quarterdeck: one executable holding Node, the code and the page.
 // Needs Node 25.5 or newer and, only while building, esbuild (fetched by npx).
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -11,13 +11,13 @@ const sh = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, stdio: 'inherit' 
 mkdirSync(DIST, { recursive: true });
 
 // 1. One CommonJS file from all modules.
-sh(process.env.ESBUILD || 'npx', [...(process.env.ESBUILD ? [] : ['--yes', 'esbuild']), 'bin/orca-deck.mjs', '--bundle', '--platform=node', '--format=cjs', '--log-level=warning', '--log-override:empty-import-meta=silent', '--outfile=dist/orca-deck.cjs']);
+sh(process.env.ESBUILD || 'npx', [...(process.env.ESBUILD ? [] : ['--yes', 'esbuild']), 'bin/quarterdeck.mjs', '--bundle', '--platform=node', '--format=cjs', '--log-level=warning', '--log-override:empty-import-meta=silent', '--outfile=dist/quarterdeck.cjs']);
 
 // 2. The files the server reads at run time travel inside the executable.
 const files = (folder) => readdirSync(join(ROOT, folder)).flatMap((name) => (statSync(join(ROOT, folder, name)).isDirectory() ? files(join(folder, name)) : [join(folder, name)]));
 const assets = Object.fromEntries([...files('public'), ...files('skills'), ...files('app'), 'lib/speech-worker.mjs', 'package.json'].map((path) => [relative(ROOT, join(ROOT, path)).replaceAll('\\', '/'), path]));
-const output = join('dist', process.platform === 'win32' ? 'orca-deck.exe' : 'orca-deck');
-writeFileSync(join(DIST, 'sea-config.json'), JSON.stringify({ main: 'dist/orca-deck.cjs', output, disableExperimentalSEAWarning: true, assets }, null, 2));
+const output = join('dist', process.platform === 'win32' ? 'quarterdeck.exe' : 'quarterdeck');
+writeFileSync(join(DIST, 'sea-config.json'), JSON.stringify({ main: 'dist/quarterdeck.cjs', output, disableExperimentalSEAWarning: true, assets }, null, 2));
 
 // 3. Node writes the executable; macOS only runs it once it is signed.
 // Homebrew's Node cannot do this; NODE_FOR_BINARY points at an official build from nodejs.org.

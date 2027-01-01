@@ -1,6 +1,6 @@
 # Landing page
 
-A one-page site for the project, under the working name **Quarterdeck**. Every feature has a
+A one-page site for the project. Every feature has a
 small animated demo, so a visitor sees what it does without reading much.
 
 The page is short on purpose: a hero, one feature explorer, and how to install. The explorer
@@ -41,12 +41,6 @@ The end state of a scene matters: with "reduce motion" on, each demo is shown on
 state and does not move.
 
 Everything shown is sample data (`acme/shop`, `SHOP-142`). Keep it that way.
-
-## Changing the name
-
-The name is written out in `index.html` and in three scenes of `demos.js` (`running`, `phone`,
-`macapp`). Find and replace `Quarterdeck`. The install commands on the page are the real ones
-(`orca-deck …`) and must stay as they are until the package is renamed.
 
 ## Publishing
 

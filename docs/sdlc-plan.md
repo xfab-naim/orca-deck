@@ -47,14 +47,14 @@ Small, and the biggest gain for the effort.
 
 1. The understand step writes `plan.md` in the worktree: the files that change, the order of work, the risks, and how the work will be proven (the commands to run and what healthy output looks like).
 2. The run shows the plan with **Approve plan** and **Change** buttons. It is a project setting, off by default, like "Ask me before the pull request".
-3. For a bug ticket, the builder first writes a failing test and commits it. Orca Deck checks that later commits do not weaken that test. If they do, the run goes back to the builder.
+3. For a bug ticket, the builder first writes a failing test and commits it. Quarterdeck checks that later commits do not weaken that test. If they do, the run goes back to the builder.
 4. The pull request description gets **Testing** (the real self-test output), **Risk** and **How to revert** sections.
 
 ## Phase 2: review quality
 
 Makes the review and merge loops settle sooner, and saves the most money.
 
-1. The reviewer reads `REVIEW.md` when the repository has one. Orca Deck ships a sample.
+1. The reviewer reads `REVIEW.md` when the repository has one. Quarterdeck ships a sample.
 2. Two reviewers run side by side. A verifier in a fresh context keeps only the findings both agree on and tags each one Important, Nit or Pre-existing.
 3. The fixer fixes Important findings. Nits are capped at 5. Pre-existing findings are listed in the pull request and never fixed there.
 4. From round 2 on, the reviewer looks only at the new diff and drops findings already raised.
@@ -76,7 +76,7 @@ Makes the review and merge loops settle sooner, and saves the most money.
 ## Left out on purpose
 
 - Merging with no person at all, even for low risk. The review article says the circuit breakers for that do not exist yet. An agent never approves a pull request a workflow wrote.
-- Deploy and production monitoring stages. Orca Deck stops at the merge.
+- Deploy and production monitoring stages. Quarterdeck stops at the merge.
 - Separate intent and spec files. For one-person tasks `plan.md` covers both.
 
 ## Order

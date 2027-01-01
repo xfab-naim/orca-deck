@@ -1,5 +1,5 @@
 {
-  "name": "orca-deck",
+  "name": "quarterdeck",
   "version": "0.2.0",
   "private": true,
   "description": "Local dashboard for Orca agents and the pull requests waiting on you",
@@ -8,14 +8,14 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "node bin/orca-deck.mjs serve --open",
+    "start": "node bin/quarterdeck.mjs serve --open",
     "dev": "node --watch server.mjs",
     "test": "node --test",
     "build:binary": "node scripts/build-binary.mjs",
     "release": "node scripts/release.mjs"
   },
   "bin": {
-    "orca-deck": "bin/orca-deck.mjs"
+    "quarterdeck": "bin/quarterdeck.mjs"
   },
   "files": [
     "bin",
@@ -27,5 +27,5 @@
     "README.md",
     "CHANGELOG.md"
   ],
-  "repository": "github:xfab-naim/orca-deck"
+  "repository": "github:xfab-naim/quarterdeck"
 }

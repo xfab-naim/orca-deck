@@ -1,11 +1,11 @@
-# Orca Deck
+# Quarterdeck
 
 A local dashboard for working with coding agents. One page shows the pull requests waiting on you, the agents
 [Orca](https://orca.dev) is running, and your Jira tickets, and it can start agents that review or fix a pull
 request or take a ticket all the way to a draft pull request. It reads everything through the `orca`, `gh` and
 `claude` command line tools, runs on your own machine, and has no npm dependencies.
 
-![Orca Deck: a task workflow at the build step, pull requests waiting for review, running agents with their cost, and Jira tickets](docs/screenshots/overview.png)
+![Quarterdeck: a task workflow at the build step, pull requests waiting for review, running agents with their cost, and Jira tickets](docs/screenshots/overview.png)
 
 <sub>All screenshots show made-up sample data.</sub>
 
@@ -20,7 +20,7 @@ request or take a ticket all the way to a draft pull request. It reads everythin
 | `JIRA_API_TOKEN` (optional) | The Jira panel | The Jira panel stays empty |
 | Tailscale (optional) | Opening the dashboard on your phone | Use it on the computer only |
 
-`orca-deck doctor` checks all of these and says what is missing.
+`quarterdeck doctor` checks all of these and says what is missing.
 
 ## If you already use Orca
 
@@ -28,16 +28,16 @@ request or take a ticket all the way to a draft pull request. It reads everythin
    If the command is not found, turn on Orca's command line tool, or point `ORCA_BIN` at it (on macOS it is inside
    the app, at `/Applications/Orca.app/Contents/Resources/bin/orca`).
 2. Sign in to GitHub: `gh auth login`.
-3. Install and start Orca Deck:
+3. Install and start Quarterdeck:
 
    ```sh
-   npm install -g github:xfab-naim/orca-deck
-   orca-deck doctor          # checks orca, gh and claude
-   orca-deck start --open    # opens http://127.0.0.1:4517
+   npm install -g github:xfab-naim/quarterdeck
+   quarterdeck doctor          # checks orca, gh and claude
+   quarterdeck start --open    # opens http://127.0.0.1:4517
    ```
 
-4. Optional: `orca-deck autostart on` keeps it running across restarts (macOS), `orca-deck app` makes it a Mac app,
-   and `orca-deck phone` opens it on your phone.
+4. Optional: `quarterdeck autostart on` keeps it running across restarts (macOS), `quarterdeck app` makes it a Mac app,
+   and `quarterdeck phone` opens it on your phone.
 
 Reviews, fixes and workflows run inside your Orca projects. The pull request buttons look for a checkout of the
 pull request's repository among them, and the task workflow runs in the project you pick, so add the repositories
@@ -45,12 +45,12 @@ you work on to Orca first.
 
 ## If you do not have Orca
 
-Orca Deck still works as a pull request and Jira dashboard:
+Quarterdeck still works as a pull request and Jira dashboard:
 
 ```sh
 gh auth login
-npm install -g github:xfab-naim/orca-deck
-orca-deck start --open
+npm install -g github:xfab-naim/quarterdeck
+quarterdeck start --open
 ```
 
 You get the pull request tabs (what needs your review, what changed since you reviewed, your own pull requests),
@@ -60,7 +60,7 @@ message.
 
 To get the rest, install Orca from [orca.dev](https://orca.dev) (desktop app for macOS, Windows and Linux), open it,
 add your repositories as projects and make sure `orca status` answers in a terminal. Install
-[Claude Code](https://claude.com/claude-code) for the agents. Orca Deck picks Orca up on its next refresh; no
+[Claude Code](https://claude.com/claude-code) for the agents. Quarterdeck picks Orca up on its next refresh; no
 restart is needed.
 
 ## Jira setup
@@ -72,61 +72,61 @@ Jira, further down.
 ## From source, or as one executable
 
 ```sh
-git clone https://github.com/xfab-naim/orca-deck
-cd orca-deck
+git clone https://github.com/xfab-naim/quarterdeck
+cd quarterdeck
 npm start              # runs in the foreground and opens the page; no npm install needed
-npm link               # optional: puts the orca-deck command on your PATH from this checkout
+npm link               # optional: puts the quarterdeck command on your PATH from this checkout
 ```
 
 Or build one executable that needs no Node on the machine that runs it:
 
 ```sh
-npm run build:binary   # writes dist/orca-deck
+npm run build:binary   # writes dist/quarterdeck
 ```
 
 The build needs an official Node 25.5 or newer from nodejs.org; Homebrew's Node cannot write executables.
 With Homebrew's Node, point `NODE_FOR_BINARY` at the official `bin/node`.
 
-## The orca-deck command
+## The quarterdeck command
 
 | Command | What it does |
 | --- | --- |
-| `orca-deck start [--port N] [--open]` | Starts the dashboard in the background |
-| `orca-deck stop`, `restart` | Stops it, or stops and starts it |
-| `orca-deck status` | Whether it runs, its address, the phone link, the agent limit and the data folder |
-| `orca-deck open` | Opens the dashboard in the browser, starting it if needed |
-| `orca-deck logs [-f]` | Prints the server log |
-| `orca-deck serve [--open]` | Runs in the foreground (Ctrl+C stops it) |
-| `orca-deck doctor` | Checks the tools it needs |
-| `orca-deck app [--no-open]` | Makes `~/Applications/Orca Deck.app` and opens it: the dashboard in its own window with its own Dock icon, which starts the server when it is not running. Needs the Xcode Command Line Tools. `update` makes it again |
-| `orca-deck config` | Shows the settings. `orca-deck config max-agents 6` sets how many agents may work at once, `orca-deck config max-memory 75` the memory use above which none is started. Both take effect at once. `orca-deck config speech off` switches [dictation](#dictation) off, `on` brings it back |
-| `orca-deck autostart on`, `off`, `status` | macOS: launchd starts the server at login and again whenever it stops. `start`, `stop`, `restart` and `update` work through launchd while it is on; `stop` lasts until the next login. launchd runs the server through the Mac app (built if missing, no window), so macOS can let it read repositories in Documents, Desktop or Downloads: allow it once when asked |
-| `orca-deck update [--force]` | Installs the latest `main` and restarts the dashboard if it runs. `--force` installs again even when already on the newest commit |
-| `orca-deck version` | Shows the installed version and the commit it was built from (also `-v`, `--version`) |
-| `orca-deck check [base]` | Run in a task's worktree: applies the delivery pipeline's rules and size limits to the branch's changes against `base` (the main branch by default) and exits 1 if the change would go back to the builder. The builder runs it before opening a pull request |
-| `orca-deck help` | Lists the commands (also `-h`, `--help`) |
-| `orca-deck phone` | Sets up private phone access through Tailscale |
-| `orca-deck phone status`, `phone off` | Shows or switches off phone access |
-| `orca-deck phone reset` | Signs out of Tailscale and starts over with a new link; for a failed sign-in or another account |
-| `orca-deck phone --auth-key KEY` | Signs in with a Tailscale auth key instead of a browser |
-| `orca-deck phone --name NAME` | Sets the computer's name in the phone link |
-| `orca-deck phone --no-wait` | Prints the sign-in link and returns, without waiting for the sign-in |
+| `quarterdeck start [--port N] [--open]` | Starts the dashboard in the background |
+| `quarterdeck stop`, `restart` | Stops it, or stops and starts it |
+| `quarterdeck status` | Whether it runs, its address, the phone link, the agent limit and the data folder |
+| `quarterdeck open` | Opens the dashboard in the browser, starting it if needed |
+| `quarterdeck logs [-f]` | Prints the server log |
+| `quarterdeck serve [--open]` | Runs in the foreground (Ctrl+C stops it) |
+| `quarterdeck doctor` | Checks the tools it needs |
+| `quarterdeck app [--no-open]` | Makes `~/Applications/Quarterdeck.app` and opens it: the dashboard in its own window with its own Dock icon, which starts the server when it is not running. Needs the Xcode Command Line Tools. `update` makes it again |
+| `quarterdeck config` | Shows the settings. `quarterdeck config max-agents 6` sets how many agents may work at once, `quarterdeck config max-memory 75` the memory use above which none is started. Both take effect at once. `quarterdeck config speech off` switches [dictation](#dictation) off, `on` brings it back |
+| `quarterdeck autostart on`, `off`, `status` | macOS: launchd starts the server at login and again whenever it stops. `start`, `stop`, `restart` and `update` work through launchd while it is on; `stop` lasts until the next login. launchd runs the server through the Mac app (built if missing, no window), so macOS can let it read repositories in Documents, Desktop or Downloads: allow it once when asked |
+| `quarterdeck update [--force]` | Installs the latest `main` and restarts the dashboard if it runs. `--force` installs again even when already on the newest commit |
+| `quarterdeck version` | Shows the installed version and the commit it was built from (also `-v`, `--version`) |
+| `quarterdeck check [base]` | Run in a task's worktree: applies the delivery pipeline's rules and size limits to the branch's changes against `base` (the main branch by default) and exits 1 if the change would go back to the builder. The builder runs it before opening a pull request |
+| `quarterdeck help` | Lists the commands (also `-h`, `--help`) |
+| `quarterdeck phone` | Sets up private phone access through Tailscale |
+| `quarterdeck phone status`, `phone off` | Shows or switches off phone access |
+| `quarterdeck phone reset` | Signs out of Tailscale and starts over with a new link; for a failed sign-in or another account |
+| `quarterdeck phone --auth-key KEY` | Signs in with a Tailscale auth key instead of a browser |
+| `quarterdeck phone --name NAME` | Sets the computer's name in the phone link |
+| `quarterdeck phone --no-wait` | Prints the sign-in link and returns, without waiting for the sign-in |
 
 There are no version numbers: an install is a commit of `main`, and `update` moves to the newest one. An npm install
 downloads it through `gh`; a checkout does `git pull --ff-only`; the single executable has to be built again.
 
-Data is kept in `~/.orca-deck` (a checkout that has a `.data` folder keeps using it; `ORCA_DECK_HOME` overrides both).
+Data is kept in `~/.quarterdeck` (a checkout that has a `.data` folder keeps using it; `QUARTERDECK_HOME` overrides both).
 The Jira panel needs `JIRA_API_TOKEN` in the environment of the shell that runs `start`.
 
 ## Mac app
 
-`orca-deck app` builds a small native app around the dashboard (Swift and WebKit, compiled on your machine from
-`app/OrcaDeck.swift`) and puts it in `~/Applications`. It opens the dashboard in its own window, starts the server
-through the `orca-deck` command when it is not running (in a login shell, so `JIRA_API_TOKEN` from your shell
+`quarterdeck app` builds a small native app around the dashboard (Swift and WebKit, compiled on your machine from
+`app/Quarterdeck.swift`) and puts it in `~/Applications`. It opens the dashboard in its own window, starts the server
+through the `quarterdeck` command when it is not running (in a login shell, so `JIRA_API_TOKEN` from your shell
 profile reaches it), sends links to GitHub and Jira to your browser, and reloads by itself after a restart.
 Closing the window quits the app; the server and its agents keep running. ⌘R reloads, ⇧⌘O opens the page in the
 browser. To keep it in the Dock, right-click its icon, then Options, Keep in Dock. The first time you dictate
-in the app, macOS asks whether Orca Deck may use the microphone.
+in the app, macOS asks whether Quarterdeck may use the microphone.
 
 ## Light and dark
 
@@ -144,28 +144,28 @@ Text fields are left out, so selecting words in one to retype them does not repl
 
 Five text boxes have a microphone button: the new task, the assistant bar, "What to change in the plan" and "What went wrong, or your question" on a run, and the answers in the questions dialog. Press it and speak; press it again, or Escape, to stop. Each finished phrase is put in at the cursor, with capitals and punctuation, for you to edit. Dictation never sends anything by itself. In the [Mac app](#mac-app), macOS asks for the microphone the first time you dictate.
 
-Recognition runs on the Mac that runs Orca Deck, with [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (TelegramMessenger/TinyASR, Apache-2.0). The first press downloads the runtime and the model once, about 36 MB, into `<data folder>/speech`, from pinned versions checked by SHA-256. From the phone the sound goes to your own Mac over Tailscale and nowhere else. English only for now.
+Recognition runs on the Mac that runs Quarterdeck, with [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (TelegramMessenger/TinyASR, Apache-2.0). The first press downloads the runtime and the model once, about 36 MB, into `<data folder>/speech`, from pinned versions checked by SHA-256. From the phone the sound goes to your own Mac over Tailscale and nowhere else. English only for now.
 
-`orca-deck config speech off` removes the buttons (`on` brings them back). Deleting the `speech` folder removes the model; the next press downloads it again.
+`quarterdeck config speech off` removes the buttons (`on` brings them back). Deleting the `speech` folder removes the model; the next press downloads it again.
 
 ## From your phone
 
 <img src="docs/screenshots/phone.png" alt="The dashboard on a phone" width="260">
 
-`orca-deck phone` gives the dashboard a private address that only your own devices can open:
+`quarterdeck phone` gives the dashboard a private address that only your own devices can open:
 
 1. It installs Tailscale with Homebrew if it is missing. A machine that already runs Tailscale is used as it is;
    otherwise a private copy runs without admin rights.
 2. It prints a sign-in link. Open it on any device and sign in.
 3. Install the Tailscale app on the phone, sign in with the same account and switch it on.
-4. It prints the phone link, such as `https://orca-deck.<your-network>.ts.net`, and `orca-deck status` shows it again.
+4. It prints the phone link, such as `https://quarterdeck.<your-network>.ts.net`, and `quarterdeck status` shows it again.
 
 "Authorization failed ... logged into another tailnet" on the sign-in page means that browser is already signed in to a
 different Tailscale account. Sign in with that account, or sign out at https://login.tailscale.com/logout and open the
-link again; `orca-deck phone reset` gives a new link.
+link again; `quarterdeck phone reset` gives a new link.
 
 The dashboard still listens on 127.0.0.1 only; Tailscale forwards to it. The link works only on devices signed in
-to your Tailscale account. The private copy of Tailscale stops when the computer restarts; run `orca-deck phone` again.
+to your Tailscale account. The private copy of Tailscale stops when the computer restarts; run `quarterdeck phone` again.
 
 ## Working on it
 
@@ -179,9 +179,9 @@ The tests also run on GitHub for every pull request, on Node 20 and the current 
 
 ## Versions and releases
 
-Releases are numbered `major.minor.patch` and listed on the [releases page](https://github.com/xfab-naim/orca-deck/releases); [CHANGELOG.md](CHANGELOG.md) says what changed in each. The dashboard shows its version next to its name, and `orca-deck version` shows it with the commit.
+Releases are numbered `major.minor.patch` and listed on the [releases page](https://github.com/xfab-naim/quarterdeck/releases); [CHANGELOG.md](CHANGELOG.md) says what changed in each. The dashboard shows its version next to its name, and `quarterdeck version` shows it with the commit.
 
-`orca-deck update` installs the newest commit of `main`, so between releases you can be ahead of the last version number. Changes that are on `main` but not released yet are listed under **Unreleased** in the changelog.
+`quarterdeck update` installs the newest commit of `main`, so between releases you can be ahead of the last version number. Changes that are on `main` but not released yet are listed under **Unreleased** in the changelog.
 
 To make a release, add what changed under **Unreleased**, then from a clean, pushed `main`:
 
@@ -216,7 +216,7 @@ Tabs, left to right:
 | **My pull requests** | | Yours, by review decision |
 | **Discarded** | | Hidden until you restore them |
 
-Each tab shows how many pull requests are in it and, while a review, fix or explain started from Orca Deck is running on any of them, how many: `Waiting on others 4 · 1 running`.
+Each tab shows how many pull requests are in it and, while a review, fix or explain started from Quarterdeck is running on any of them, how many: `Waiting on others 4 · 1 running`.
 
 Click a row to see your comments and the new commits.
 
@@ -246,7 +246,7 @@ The bar above the pull request tabs switches it on: **Set up** (or **Settings**)
 
 <img src="docs/screenshots/review-loop.png" alt="The review loop bar: four pool slots busy, three jobs queued in order, one waiting because a session is active in its worktree" width="640">
 
-- **Pass:** every **Minutes between passes** (5 to 1440), the loop reads GitHub and Orca and adds a job to the back of the queue for each pull request that qualifies, the one waiting longest first. Jobs already queued keep their place; jobs that no longer apply leave the queue. Switching the loop on, changing the interval, or **Run pass now** runs a pass right away, and a pass also runs a minute after Orca Deck starts.
+- **Pass:** every **Minutes between passes** (5 to 1440), the loop reads GitHub and Orca and adds a job to the back of the queue for each pull request that qualifies, the one waiting longest first. Jobs already queued keep their place; jobs that no longer apply leave the queue. Switching the loop on, changing the interval, or **Run pass now** runs a pass right away, and a pass also runs a minute after Quarterdeck starts.
 - **Pool:** **Sessions at once** (1 to 10) is the pool size. The pool runs at most that many of its agents and, every few seconds, starts the next queued job as soon as one of them is done, without waiting for the next pass. With 4, four jobs run and the rest wait their turn. The deck-wide agent limit and the memory guard still apply; a job they hold back keeps its place.
 - **Active sessions:** a job waits in the queue while a session is active in its pull request's worktree (a worktree linked to it or on its branch): an agent there that is working, waiting or blocked. An agent that finished and was left open does not count. Jobs behind it are not held up.
 - **Agent** and **Models**: tick any number of models and the pool takes them in turn, one per session. None ticked means the agent's own default. Model ids that are not listed can be typed in.
@@ -278,7 +278,7 @@ The skill lives in `skills/fix-pr/SKILL.md`. The server copies it to `~/.claude/
 
 **Explain** on a pull request row (or in **Review a pull request**, for one that is not on the lists) starts one agent in the pull request's worktree, created when there is none. It goes through the same pool, limits, queue and agent/model picker as Review; while the review loop is on, it joins the queue at the front. The loop never starts an explain by itself.
 
-The agent reads the change and writes one short Markdown file, `<ORCA_DECK_HOME>/explainers/<owner>-<repo>-<number>.md` (by default under `~/.orca-deck`), with five sections: In one paragraph, Reading order, Diagrams, The tricky parts and How to try it. It changes no code and posts nothing. When the file is written, the session closes itself.
+The agent reads the change and writes one short Markdown file, `<QUARTERDECK_HOME>/explainers/<owner>-<repo>-<number>.md` (by default under `~/.quarterdeck`), with five sections: In one paragraph, Reading order, Diagrams, The tricky parts and How to try it. It changes no code and posts nothing. When the file is written, the session closes itself.
 
 The row then shows an **Explained** tag; click it to read the explainer. Its first line records the head commit it was written for, so after a new commit the row shows **out of date** and a **Re-explain** button.
 
@@ -384,7 +384,7 @@ The checks: the exact commit, build and tests, edited tests, tests changed with 
 
 <img src="docs/screenshots/pipeline/lane-person.png" alt="A run's pipeline result: needs a person, because it is new behaviour and its database change has no proof; every check listed with a tick" width="640">
 
-**Autonomy level and rules**, per project in Projects: a level from 1 (nothing merges without a person) to 5 (everything, with proof), 4 recommended; a lane per type of change; and rules, one per line: `lane person: src/payments/**`, `limit 300: src/legacy/`, `judgement: …` for the bug hunter, `guidance: …` for the builder, `report` in front to try a rule first, and `# owner=…, reason=…, review=<date>`. The repository's `.orca-deck/rules` is read from the main branch too, so a pull request cannot loosen its own rules, and a change to `.orca-deck/` always goes to a person. The builder and the bug hunter get the same rules version the classifier judges by. **Show the effect on past changes** recounts the lanes of the project's past pull requests with the settings in the form, before you save them.
+**Autonomy level and rules**, per project in Projects: a level from 1 (nothing merges without a person) to 5 (everything, with proof), 4 recommended; a lane per type of change; and rules, one per line: `lane person: src/payments/**`, `limit 300: src/legacy/`, `judgement: …` for the bug hunter, `guidance: …` for the builder, `report` in front to try a rule first, and `# owner=…, reason=…, review=<date>`. The repository's `.quarterdeck/rules` is read from the main branch too, so a pull request cannot loosen its own rules, and a change to `.quarterdeck/` always goes to a person. The builder and the bug hunter get the same rules version the classifier judges by. **Show the effect on past changes** recounts the lanes of the project's past pull requests with the settings in the form, before you save them.
 
 <img src="docs/screenshots/pipeline/settings.png" alt="The pipeline part of a project's settings: autonomy level, a lane per type of change, rules, and the effect on past changes" width="560">
 
@@ -517,14 +517,14 @@ Each list has its own **Refresh** button and **Auto refresh** interval, remember
 
 Pull requests start at 30 seconds because one GitHub read takes about ten.
 
-The browser tab's title counts what needs you, for example "(2) Orca Deck": task runs that wait for you (questions, a plan or a split to approve, a manual test, reconsidering the approach, a cost limit, or a pull request that still needs fixing after 5 rounds) plus the pull requests in Review and Re-review.
+The browser tab's title counts what needs you, for example "(2) Quarterdeck": task runs that wait for you (questions, a plan or a split to approve, a manual test, reconsidering the approach, a cost limit, or a pull request that still needs fixing after 5 rounds) plus the pull requests in Review and Re-review.
 
 While the browser tab is hidden, the title stays current: pull requests keep refreshing at the interval you chose (off stays off), and task runs are read about every 30 seconds. Browsers slow hidden tabs, so either can come up to about a minute late. Agents and Jira do not refresh then; they catch up when you return.
 
 ## Files
 
 ```
-bin/orca-deck.mjs   The orca-deck command: start, stop, status, doctor, phone
+bin/quarterdeck.mjs   The quarterdeck command: start, stop, status, doctor, phone
 scripts/            Builds the single executable
 lib/home.mjs        Where data lives, and how shipped files are read
 server.mjs          HTTP server and the three actions: approve, review with /review-pr, open in Orca
@@ -553,11 +553,11 @@ public/             The page: index.html, app.js, styles.css
 public/speech.js    Dictation in the page: the microphone button, recording, resampling, inserting at the cursor
 ```
 
-Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (the project offered first when no project is marked as the default, as `github.com/owner/name`), `MAX_AGENTS` (6) and `MAX_MEMORY_PERCENT` (75) when `orca-deck config` has not set them, `ORCA_BIN`, `GH_BIN`, `ORCA_DECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).
+Environment variables: `PORT` (4517), `PR_MAX_AGE_DAYS` (7), `ORCA_POLL_MS` (3000), `WORKFLOW_REPO` (the project offered first when no project is marked as the default, as `github.com/owner/name`), `MAX_AGENTS` (6) and `MAX_MEMORY_PERCENT` (75) when `quarterdeck config` has not set them, `ORCA_BIN`, `GH_BIN`, `QUARTERDECK_HOME`, `DECK_HOSTS` (extra hostnames the page may be reached under).
 
 ## Security
 
 The server listens on 127.0.0.1 only. Every API call needs a token generated at start and embedded in the page,
 and requests under any other hostname are refused, so another website cannot drive your CLIs through it.
-The only other accepted hostname is the Tailscale one that `orca-deck phone` sets up; anyone on your Tailscale account
+The only other accepted hostname is the Tailscale one that `quarterdeck phone` sets up; anyone on your Tailscale account
 can then use the dashboard, including starting agents, so keep that account to your own devices.

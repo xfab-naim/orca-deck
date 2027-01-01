@@ -1,5 +1,5 @@
-// Orca Deck as its own Mac app: a window with the dashboard, its own Dock icon and menus.
-// "orca-deck app" compiles this file with the command's path and the port baked into Info.plist.
+// Quarterdeck as its own Mac app: a window with the dashboard, its own Dock icon and menus.
+// "quarterdeck app" compiles this file with the command's path and the port baked into Info.plist.
 import Cocoa
 import WebKit
 
@@ -9,8 +9,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   var window: NSWindow!
   var web: WKWebView!
   let info = Bundle.main.infoDictionary ?? [:]
-  lazy var port = info["OrcaDeckPort"] as? String ?? "4517"
-  lazy var command = info["OrcaDeckCommand"] as? String ?? "orca-deck"
+  lazy var port = info["QuarterdeckPort"] as? String ?? "4517"
+  lazy var command = info["QuarterdeckCommand"] as? String ?? "quarterdeck"
   lazy var home = URL(string: "http://127.0.0.1:\(port)/")!
   var tries = 0
 
@@ -19,19 +19,19 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()
     // Ends the user agent, so the page can tell it runs in the app (the dictation messages use it).
-    config.applicationNameForUserAgent = "OrcaDeck"
+    config.applicationNameForUserAgent = "Quarterdeck"
     web = WKWebView(frame: .zero, configuration: config)
     web.navigationDelegate = self
     web.uiDelegate = self
     web.allowsBackForwardNavigationGestures = true
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    window.title = "Orca Deck"
+    window.title = "Quarterdeck"
     window.contentView = web
     window.center()
-    window.setFrameAutosaveName("OrcaDeckWindow")
+    window.setFrameAutosaveName("QuarterdeckWindow")
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
-    showWaiting("Starting Orca Deck…")
+    showWaiting("Starting Quarterdeck…")
     startServerIfNeeded()
   }
 
@@ -56,7 +56,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     tries += 1
     answers { up in
       if up { return self.openDashboard() }
-      if self.tries > 60 { return self.showWaiting("Orca Deck did not start. Run “orca-deck start” in a terminal to see why, then press ⌘R.") }
+      if self.tries > 60 { return self.showWaiting("Quarterdeck did not start. Run “quarterdeck start” in a terminal to see why, then press ⌘R.") }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.waitForServer() }
     }
   }
@@ -91,7 +91,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     return nil
   }
 
-  // A server restart (orca-deck update) drops the page; load it again once it answers.
+  // A server restart (quarterdeck update) drops the page; load it again once it answers.
   // Only a failure to reach the server counts; a link sent to the browser also ends a navigation.
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { retry(error) }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { retry(error) }
@@ -139,7 +139,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     func item(_ title: String, _ action: Selector?, _ key: String, _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
       let i = NSMenuItem(title: title, action: action, keyEquivalent: key); i.keyEquivalentModifierMask = mods; return i
     }
-    add("Orca Deck", [item("Hide Orca Deck", #selector(NSApplication.hide(_:)), "h"), item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), .separator(), item("Quit Orca Deck", #selector(NSApplication.terminate(_:)), "q")])
+    add("Quarterdeck", [item("Hide Quarterdeck", #selector(NSApplication.hide(_:)), "h"), item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), .separator(), item("Quit Quarterdeck", #selector(NSApplication.terminate(_:)), "q")])
     add("Edit", [item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(), item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"), item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a")])
     let reloadItem = item("Reload", #selector(reload), "r"); reloadItem.target = self
     let browserItem = item("Open in Browser", #selector(openInBrowser), "o", [.command, .shift]); browserItem.target = self
@@ -150,12 +150,12 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 }
 
 // "--serve": no window. Runs the server as this app's child and lives as long as it does.
-// Autostart has launchd start the server this way, so macOS asks once whether Orca Deck may
+// Autostart has launchd start the server this way, so macOS asks once whether Quarterdeck may
 // read folders such as Documents, where repositories often live. A server that launchd starts
 // directly cannot be given that access: macOS refuses without asking.
 if CommandLine.arguments.contains("--serve") {
   let info = Bundle.main.infoDictionary ?? [:]
-  let command = info["OrcaDeckCommand"] as? String ?? "orca-deck"
+  let command = info["QuarterdeckCommand"] as? String ?? "quarterdeck"
   let server = Process()
   server.executableURL = URL(fileURLWithPath: "/bin/zsh")
   // A login shell, so the server gets the same PATH and JIRA_API_TOKEN as a terminal.

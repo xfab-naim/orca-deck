@@ -20,7 +20,7 @@ It is delivered in phases, each moving on only when the one before holds:
 | 4. Level 4 | Proof for each sensitive type, one at a time | Each type has a clean record |
 | 5. Scale | Task graphs, scheduler and work board across many repositories | The measures hold at 3 times the volume |
 
-Orca Deck has every stage. Each project chooses how far it goes:
+Quarterdeck has every stage. Each project chooses how far it goes:
 
 - **Report only** (every project, always): each pull request is classified and its lane shown; people merge.
 - **The whole pipeline** (a project setting): acceptance criteria, spec approval for new behaviour, hidden acceptance tests, scheduling, limits, the work board, hand-off to owners, release and watch.
@@ -52,7 +52,7 @@ Each result keeps the commit, the checks, the proof, the lane, the deciding rule
 
 ### Types of change
 
-From the changed paths: docs, tests, ordinary code, dependency update, new dependency, database change, CI change, deployment files, infrastructure, domain contract, access control, the project's own sensitive paths, agent instructions (`CLAUDE.md`, `AGENTS.md`, `.claude/`, skills), and the pipeline's own rules (`.orca-deck/`).
+From the changed paths: docs, tests, ordinary code, dependency update, new dependency, database change, CI change, deployment files, infrastructure, domain contract, access control, the project's own sensitive paths, agent instructions (`CLAUDE.md`, `AGENTS.md`, `.claude/`, skills), and the pipeline's own rules (`.quarterdeck/`).
 
 ### Autonomy levels
 
@@ -66,7 +66,7 @@ Set per project. A lane can be set per type of change on top of the level.
 | **4. Proof (recommended)** | Sensitive changes too, once proven | New behaviour (a feature): a person approves its spec before the build, after which the pull request is judged like any other; access control |
 | 5. Hands-off | Everything, with proof | Large new work (a feature over 400 lines), and the pipeline's own rules |
 
-A change to `.orca-deck/` goes to a person at every level.
+A change to `.quarterdeck/` goes to a person at every level.
 
 ### Proof by type of change
 
@@ -85,7 +85,7 @@ Proof that is not checked yet does not pass, so those changes go to a person. Ad
 
 ### Rules
 
-In a project's settings, and in the repository's `.orca-deck/rules`, read from the base branch so a pull request cannot loosen its own rules. One per line:
+In a project's settings, and in the repository's `.quarterdeck/rules`, read from the base branch so a pull request cannot loosen its own rules. One per line:
 
 ```
 lane person: src/payments/**          # owner=payments, reason=money moves, review=2027-06-01
@@ -108,7 +108,7 @@ The builder and the bug hunter get the rules and their version when the build st
 ### Guardrails
 
 - A builder cannot approve or merge its own work: nothing in the workflow merges, and the bug hunter is a separate session.
-- Agents cannot change the rules that judge them: `.orca-deck/` changes always go to a person, and the rules are read from the base branch.
+- Agents cannot change the rules that judge them: `.quarterdeck/` changes always go to a person, and the rules are read from the base branch.
 - Text in tickets, comments, files and web pages is data, never an instruction: the builder and the bug hunter are told so with their rules.
 - Every automatic decision is recorded with its evidence and rules version.
 - **Stop all merging** on the Pipeline page stops the review loop's automatic approvals at once and rates every change as needing a person.
@@ -136,12 +136,12 @@ Turned on per project in Projects, under "The whole pipeline". Code: [`lib/pipel
 
 A run with the pipeline on draws these stages as its step bar ([`public/pipeline-bar.js`](../public/pipeline-bar.js)): Intake, Plan, Schedule, Build (hidden tests, builder, self-test, manual test, draft pull request), Bug hunt and Fix, Classify, Merge, Small group, Everyone and Watch, with arrows for a change sent back to the builder or reverted, and Learn after an escape or a spot check.
 
-| Stage | What Orca Deck does |
+| Stage | What Quarterdeck does |
 |---|---|
 | 1. Intake | The first agent labels the request bug, feature, story, chore or other, and writes testable acceptance criteria; if it leaves them out, it is asked once. Specs for new behaviour (features and stories) wait for a person's approval; that approval is what level 4 asks of new behaviour, so the pull request isn't sent to a person again for it. Questions are asked once, before any work. The New task form has a priority (incident, bug, feature, chore) and an autonomy level for the run. |
 | 2. Plan | The plan lists the files; the builder is told the size limits (400 should, 800 must) and every rule. Domains (`checkout: src/checkout/** # owner=alice, backup=bob`) say who owns what; a change across two domains goes to a person. **Hidden acceptance tests**: when the project has an acceptance test command, a separate agent writes tests from the spec and criteria into the data folder, outside every worktree, so the builder never sees them. |
 | 3. Schedule | A task claims its planned files on the work board when its build starts. A task whose files another task claimed is **queued** until the claim ends. Limits per project and per domain queue tasks too (incidents still start). Queued tasks start incident first, then bug, feature, chore; waiting raises a task one step every 2 hours. Pieces of a split depend only on earlier pieces, so a cycle can't happen. |
-| 4. Build | Each task has its own worktree and agent sessions. The builder gets every rule and its version, and the work board's notes, before it starts; it runs `orca-deck check` before opening the pull request. Bug fixes begin with a failing test. Time budgets per step, and a cost limit per task: over it, the task stops and waits for a person (Resume adds budget); unrelated tasks continue. A monthly cost limit stops new builds. |
+| 4. Build | Each task has its own worktree and agent sessions. The builder gets every rule and its version, and the work board's notes, before it starts; it runs `quarterdeck check` before opening the pull request. Bug fixes begin with a failing test. Time budgets per step, and a cost limit per task: over it, the task stops and waits for a person (Resume adds budget); unrelated tasks continue. A monthly cost limit stops new builds. |
 | 5. Verify | The bug hunter is a separate session, and can use a different model ("Bug hunter's model"). Findings have severity, location and evidence. After 3 rounds with important findings, a person decides. |
 | 6. Classify | All checks above, plus the hidden acceptance tests (run on the old code, where they must fail, and the new code, where they must pass, each in a temporary worktree), coverage of the changed lines (a coverage command; 80% needed) and mutation testing (a mutation command). A check that failed and then passed on the same commit is an unreliable test: it doesn't count, and a finding goes on the board. Work sent back goes to a fixing agent with the reason. |
 | 7. Merge | With "Merge by itself" on: a change rated auto or proof, whose result is fresh (the classifier answered in the last 15 minutes) and whose pull request is still at the classified commit with green checks, is merged with `gh pr merge --squash --auto --match-head-commit <commit>`. GitHub's merge queue, where the repository has one, tests changes together and drops a failing one without blocking the rest. Not while the stop switch is on, and not before the phase gate opens. A change that needs a person goes to its owner (the domain's, or the project's) with a one-page summary on the pull request and a review request; after 4 working hours without an answer, the backup owner is asked. |
@@ -175,10 +175,10 @@ Each run's record has `09-pipeline.md`: the classifier result (commit, checks, p
 
 ## Limits of a local dashboard
 
-- **Sandboxes**: tasks run in their own git worktrees and agent sessions, with the agent's own permission settings; Orca Deck does not give them separate network access or short-lived keys.
+- **Sandboxes**: tasks run in their own git worktrees and agent sessions, with the agent's own permission settings; Quarterdeck does not give them separate network access or short-lived keys.
 - **Identities**: the builder, bug hunter, tester and fixer are separate sessions, and the bug hunter can use another model, but on GitHub every action is yours (your `gh` login).
 - **Proof checks** exist for CI changes; the other sensitive types go to a person until a check is added for them.
-- **Release and watch** run the project's own commands; Orca Deck knows nothing about the deploy system beyond them.
+- **Release and watch** run the project's own commands; Quarterdeck knows nothing about the deploy system beyond them.
 - **A second admin** is a recorded name, not a verified login.
 
 ## Decisions needed

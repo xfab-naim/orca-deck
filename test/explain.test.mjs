@@ -73,6 +73,6 @@ test('posting needs confirm: true, then runs gh pr comment once', async () => {
   await postExplainer({ key: pr.key, confirm: true, home: dir, gh });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].args.slice(0, 5), ['pr', 'comment', '123', '--repo', 'acme/shop-web']);
-  assert.equal(calls[0].body, '**PR explainer** for abc1234, generated with Orca Deck.\n<!-- head: abc1234def5678 -->\n## In one paragraph\nText.\n');
+  assert.equal(calls[0].body, '**PR explainer** for abc1234, generated with Quarterdeck.\n<!-- head: abc1234def5678 -->\n## In one paragraph\nText.\n');
   assert.equal(existsSync(calls[0].file), false, 'the temporary file is removed');
 });

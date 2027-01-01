@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Orca Deck: one local page showing the pull requests waiting on you and the
+// Quarterdeck: one local page showing the pull requests waiting on you and the
 // agents Orca is running. Reads through the `orca` and `gh` CLIs. No dependencies.
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -32,8 +32,8 @@ const HOST = '127.0.0.1';
 const EXTRA_HOSTS = new Set([...(process.env.DECK_HOSTS || '').split(','), ...(SETTINGS.hosts || [])].map((name) => name.trim()).filter(Boolean));
 const ORCA_POLL_MS = Number(process.env.ORCA_POLL_MS || 3000);
 // Too many agents at once filled this machine's memory and hung Orca, so both are limited.
-// The limits are read each time, so "orca-deck config" takes effect without a restart.
-// Dictation: read on each request, so `orca-deck config speech off` needs no restart.
+// The limits are read each time, so "quarterdeck config" takes effect without a restart.
+// Dictation: read on each request, so `quarterdeck config speech off` needs no restart.
 const speechOn = () => config().speech !== false;
 const speech = createSpeech({ enabled: speechOn });
 const maxAgents = () => Number(config().maxAgents || process.env.MAX_AGENTS || 6);
@@ -46,7 +46,7 @@ function needSlot() {
   // Counted: every review or fix started here that still runs, and every workflow run whose current step has an agent at work.
   const running = reviews.filter((review) => review.status === 'running').length + workflows.list().filter((run) => AGENT_AT_WORK.includes(run.stage)).length;
   const most = maxAgents();
-  need(running < most, `${running} agents started from here are already at work, and the limit is ${most}. Wait for one to finish, or raise it with: orca-deck config max-agents <number>`);
+  need(running < most, `${running} agents started from here are already at work, and the limit is ${most}. Wait for one to finish, or raise it with: quarterdeck config max-agents <number>`);
 }
 
 /** Refuses to start another agent when the limit is reached or the machine has no memory left for it. */
@@ -585,7 +585,7 @@ async function startReview({ key, dryRun, runner, loop = false }) {
   const plan = reviewPlan(pr, !!dryRun);
   needRoom();
   const chosen = runnerFrom(runner, installedAgents);
-  if (!existsSync(join(homedir(), SKILL))) need(chosen.agent.startsWith('claude'), 'Only Claude can use a review-pr skill that lives in a project; restart Orca Deck to install the skill for every agent.');
+  if (!existsSync(join(homedir(), SKILL))) need(chosen.agent.startsWith('claude'), 'Only Claude can use a review-pr skill that lives in a project; restart Quarterdeck to install the skill for every agent.');
   // A terminal agent, so there is a tab that can be closed when the review is done.
   const startedAt = Date.now();
   const result = await orca(launchArgs(chosen, plan.worktree.selector, skillPrompt(chosen, 'review-pr', plan.prompt.replace(/^\/review-pr /, ''))));
@@ -693,7 +693,7 @@ function installFixSkill() {
 }
 
 /**
- * Copies a skill shipped with Orca Deck into ~/.claude/skills. `own` skills are
+ * Copies a skill shipped with Quarterdeck into ~/.claude/skills. `own` skills are
  * kept up to date; the others are only added when missing, so a copy the user
  * already has (or has changed) is never replaced.
  */
@@ -892,7 +892,7 @@ server.on('error', (error) => {
 
 server.listen(PORT, HOST, () => {
   const address = `http://${HOST}:${PORT}`;
-  console.log(`Orca Deck  ${address}`);
+  console.log(`Quarterdeck  ${address}`);
   installSkills();
   harnesses().then((list) => (installedAgents = list)).catch(() => {});
   const loop = async () => {

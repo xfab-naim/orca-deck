@@ -41,7 +41,7 @@ test('a review, fix and explain keep the title of their pull request, and older 
   writeFileSync(join(home, 'reviews.json'), JSON.stringify([{ key: 'acme/shop-web#9', handle: 'term_old', startedAt: Date.now(), checks: 0, dryRun: false, status: 'running' }]));
   const port = await freePort();
   // HOME too: starting a fix installs its skill in the home folder.
-  const env = { ...process.env, HOME: home, ORCA_DECK_HOME: home, PORT: String(port), ORCA_BIN: join(home, 'orca'), GH_BIN: join(home, 'gh'), MAX_MEMORY_PERCENT: '100', MAX_AGENTS: '6' };
+  const env = { ...process.env, HOME: home, QUARTERDECK_HOME: home, PORT: String(port), ORCA_BIN: join(home, 'orca'), GH_BIN: join(home, 'gh'), MAX_MEMORY_PERCENT: '100', MAX_AGENTS: '6' };
   const server = spawn(process.execPath, ['server.mjs', '--serve'], { cwd: new URL('..', import.meta.url), env, stdio: ['ignore', 'pipe', 'ignore'] });
   const exited = new Promise((resolve) => server.once('exit', resolve));
   t.after(async () => {

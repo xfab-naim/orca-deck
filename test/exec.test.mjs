@@ -26,7 +26,7 @@ test('a command that fails by itself did not time out', async () => {
 });
 
 test('a missing command did not time out', async () => {
-  const r = await run('no-such-command-orca-deck', []);
+  const r = await run('no-such-command-quarterdeck', []);
   assert.equal(r.timedOut, false);
   assert.equal(r.missing, true);
 });

@@ -1,4 +1,4 @@
-// Orca Deck page: two lists on one screen, pull requests and agents.
+// Quarterdeck page: two lists on one screen, pull requests and agents.
 // Click a row to see more. Each list refreshes on its own interval.
 
 import { runNeedsMe } from './needs-me.js';
@@ -1209,10 +1209,10 @@ function pipelineSettings(set) {
     <label>Autonomy level<select name="autonomyLevel">${Object.entries(LEVEL_WORDS).map(([key, words]) => `<option value="${key}"${Number(key) === level ? ' selected' : ''}>${key}. ${esc(words)}</option>`).join('')}</select></label>
     <details><summary>A lane per type of change</summary>
       <div class="dl-types">${Object.entries(LANE_TYPES).map(([type, words]) => `<label>${esc(words)}<select name="lane-${type}"><option value="">From the level</option>${['auto', 'proof', 'person'].map((lane) => `<option value="${lane}"${over[type] === lane ? ' selected' : ''}>${{ auto: 'Merges by itself', proof: 'Needs proof', person: 'A person approves' }[lane]}</option>`).join('')}</select></label>`).join('')}</div>
-      <p class="dim">Changes to <code>.orca-deck/</code> (the pipeline's own rules) always go to a person.</p>
+      <p class="dim">Changes to <code>.quarterdeck/</code> (the pipeline's own rules) always go to a person.</p>
     </details>
     <label for="pj-rules">Rules</label>
-    <p class="dim pj-hint">One per line. <code>lane person: src/payments/**</code> or <code>lane proof: api/**</code> picks a stricter lane, <code>limit 300: src/legacy/</code> caps the size, <code>judgement: …</code> tells the bug hunter what to check, <code>guidance: …</code> tells the builder. Put <code>report</code> in front to try a rule without applying it. After <code>#</code>: <code>owner=…, reason=…, review=2027-06-01</code>. The repository's <code>.orca-deck/rules</code> on the main branch is read too.</p>
+    <p class="dim pj-hint">One per line. <code>lane person: src/payments/**</code> or <code>lane proof: api/**</code> picks a stricter lane, <code>limit 300: src/legacy/</code> caps the size, <code>judgement: …</code> tells the bug hunter what to check, <code>guidance: …</code> tells the builder. Put <code>report</code> in front to try a rule without applying it. After <code>#</code>: <code>owner=…, reason=…, review=2027-06-01</code>. The repository's <code>.quarterdeck/rules</code> on the main branch is read too.</p>
     <textarea id="pj-rules" name="rules" rows="4" placeholder="lane person: src/payments/** # owner=payments, reason=money moves, review=2027-06-01">${esc(set.rules || '')}</textarea>
     <div class="dl-preview-row"><button type="button" class="btn" data-dl="preview">Show the effect on past changes</button><span class="dl-preview dim"></span></div>
     ${pipelineFields(set.pipeline || {})}
@@ -1431,7 +1431,7 @@ function wfStepper(run) {
     const word = state === 'skipped' && ended ? WF_STATE_WORD.cancelled : WF_STATE_WORD[state];
     // Who does this step and where: the agent's session title and its workspace.
     const session = run.sessions?.[role];
-    const who = stages[0] === 'merge' && !session?.title ? 'Reviewers on GitHub' : stages[0] === 'manual' ? 'You' : stages[0] === 'setup' ? 'Orca Deck' : session?.title || (role ? `${role === 'understand' ? 'first' : role} agent` : '');
+    const who = stages[0] === 'merge' && !session?.title ? 'Reviewers on GitHub' : stages[0] === 'manual' ? 'You' : stages[0] === 'setup' ? 'Quarterdeck' : session?.title || (role ? `${role === 'understand' ? 'first' : role} agent` : '');
     const where = stages[0] === 'manual' ? 'by hand, in the app' : stages[0] === 'setup' ? run.worktree?.name || 'new worktree' : session?.workspace || (role === 'understand' ? '' : run.worktree?.name) || '';
     // A step past its time budget says so.
     const limit = run.budgets?.[stages.at(-1)] ?? run.budgets?.[stages[0]];
@@ -2136,7 +2136,7 @@ document.addEventListener('click', (event) => {
 function render() {
   const prs = S.github.prs.filter(needsMe).length;
   const mine = prs + S.workflows.filter(runNeedsMe).length;
-  document.title = `${mine ? `(${mine}) ` : ''}Orca Deck`;
+  document.title = `${mine ? `(${mine}) ` : ''}Quarterdeck`;
   // Leave the lists alone while the user is selecting text to copy.
   if (!getSelection().isCollapsed) return;
   renderWorkflows();
