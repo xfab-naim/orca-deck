@@ -4,7 +4,7 @@
 //
 // A scene is { w, h, html, play(t), hold }. `play` is an async script that uses the
 // tools in `t` (wait, type, click, count, flip ...). Every wait stops the script when
-// the demo leaves the screen, and holds it while demos are paused.
+// the demo leaves the screen.
 // With "reduce motion" on, a scene is played once with no waiting, so the page shows
 // each demo's end state and nothing moves.
 (() => {
@@ -14,7 +14,6 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const scenes = new Map();
   const players = [];
-  let paused = false;
 
   class Player {
     constructor(host, def) {
@@ -112,7 +111,7 @@
         const tick = (now) => {
           if (player.gen !== gen) return reject(STOP);
           // A frame that took long (a hidden tab coming back) counts as one short frame.
-          if (!paused) left -= Math.min(now - last, 100);
+          left -= Math.min(now - last, 100);
           last = now;
           if (left <= 0) resolve();
           else requestAnimationFrame(tick);
@@ -366,14 +365,6 @@
     for (const player of players) seen.observe(player.host);
     reduced.addEventListener('change', () => {
       for (const player of players) if (player.on) (player.stop(), player.start());
-    });
-
-    const pause = document.querySelector('[data-pause]');
-    pause?.addEventListener('click', () => {
-      paused = !paused;
-      document.documentElement.classList.toggle('paused', paused);
-      pause.setAttribute('aria-pressed', String(paused));
-      pause.querySelector('span').textContent = paused ? 'Play demos' : 'Pause demos';
     });
 
     for (const button of document.querySelectorAll('[data-copy]')) {

@@ -26,7 +26,7 @@ Then open http://127.0.0.1:4596/.
 | --- | --- |
 | `index.html` | The page: the text of each feature, and a `data-demo="name"` box where its demo goes. The explorer's tabs and lists are built from this, so a feature is added by adding an `<article class="feature">` to a group. |
 | `styles.css` | The page's styles first, then the small mock interface the demos are drawn with. Light and dark follow the system. |
-| `engine.js` | The player and the explorer. The player scales each demo to the width it has, plays it only while it is on screen, loops it, and handles pause and replay. |
+| `engine.js` | The player and the explorer. The player scales each demo to the width it has, plays it only while it is on screen, loops it, and handles replay. |
 | `demos.js` | The demos, one `scene('name', { w, h, html, play(t) })` each. |
 
 ## Changing a demo
