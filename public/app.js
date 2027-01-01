@@ -2229,36 +2229,49 @@ function renderBoard(tops) {
 const TREE_SECONDS = 10;
 let treeAll = localStorage.getItem('deck-tree-all') === '1';
 const treeShut = new Set(JSON.parse(localStorage.getItem('deck-tree-shut') || '[]')); // folded projects and worktrees
+const treeMore = new Set(); // worktrees whose every session is shown
 const TREE_DOT = { attn: 'attn', bad: 'bad', working: 'working pulse', good: 'good', idle: 'open', quiet: '' };
 const PR_TONE = { merged: 'good', closed: 'bad', open: 'info', draft: '' };
 const CHECK_WORD = { success: ['good', 'checks pass'], failure: ['bad', 'checks fail'], pending: ['warn', 'checks running'] };
 
-function treeAgent(agent) {
-  const [dot, word] = needsYou(agent) ? ['attn', 'Needs you'] : agent.state === 'working' ? ['working pulse', agent.tool || 'Working'] : ['good', 'Idle'];
-  const model = S.orca.stats?.agents[agent.id]?.model;
-  return `<li><button type="button" class="wt-agent" data-focus="${esc(agent.id)}" title="Open in Orca"><span class="dot ${dot}"></span><span class="wt-role${agent.role === 'orchestrator' ? ' orch' : ''}">${esc(agent.role ? ORCH_ROLES[agent.role] || agent.role : agent.agent || 'Agent')}</span><span class="wt-what">${esc(agent.title)}</span><span class="dim">${esc(word)}${model ? ` · ${esc(modelName(model))}` : ''} · ${ago(agent.stateStartedAt)}</span></button></li>`;
+/** A worktree's sessions, in one cell: the one that matters most, and how many more there are. */
+function treeSessions(node) {
+  if (!node.agents.length) return '<span class="dim">–</span>';
+  const rank = (agent) => (needsYou(agent) ? 2 : agent.state === 'working' ? 1 : 0);
+  const sorted = [...node.agents].sort((a, b) => rank(b) - rank(a));
+  const open = treeMore.has(node.id);
+  const rows = (open ? sorted : sorted.slice(0, 1)).map((agent) => {
+    const word = needsYou(agent) ? 'Needs you' : agent.state === 'working' ? agent.tool || 'Working' : 'Idle';
+    const role = agent.role ? ORCH_ROLES[agent.role] || agent.role : agent.agent || 'Agent';
+    const model = S.orca.stats?.agents[agent.id]?.model;
+    const about = `${role}: ${agent.title}\n${word}${model ? ` · ${modelName(model)}` : ''} · ${ago(agent.stateStartedAt)}\nOpen in Orca`;
+    return `<button type="button" class="wt-agent" data-focus="${esc(agent.id)}" title="${esc(about)}"><b>${esc(role)}</b> <span>${esc(agent.title)}</span></button>`;
+  });
+  const more = sorted.length > 1 ? `<button type="button" class="wt-more" data-tree-more="${esc(node.id)}" aria-expanded="${open}" title="${open ? 'Show one session' : `Show all ${sorted.length} sessions`}">${open ? 'less' : `+${sorted.length - 1}`}</button>` : '';
+  return `<div class="wt-agents">${rows.join('')}</div>${more}`;
 }
 
 function treeNode(node) {
   const shut = treeShut.has(node.id);
   const inside = node.inside;
-  const title = node.worktree
-    ? `<button type="button" class="wt-name" data-worktree="${esc(node.id)}" title="Open in Orca: ${esc(node.worktree.path)}">${esc(node.name)}</button>`
-    : `<span class="wt-name">${esc(node.name)}</span>`;
-  const checks = node.pr && ['open', 'draft'].includes(node.pr.state) && CHECK_WORD[node.pr.checks];
-  const run = node.run && !['cancelled'].includes(node.run.stage) ? node.run : null;
+  const run = node.run && node.run.stage !== 'cancelled' ? node.run : null;
   const since = run && !['done', 'failed'].includes(run.stage) && !run.orchestrator?.requests?.length ? run.timeline?.at(-1)?.at : null;
+  const checks = node.pr && ['open', 'draft'].includes(node.pr.state) && CHECK_WORD[node.pr.checks];
+  const fold = node.children.length
+    ? `<button type="button" class="wt-fold" data-tree-fold="${esc(node.id)}" aria-expanded="${!shut}" aria-label="${shut ? 'Show' : 'Hide'} the ${inside.total} inside ${esc(node.name)}">${shut ? '▸' : '▾'}</button>`
+    : '';
+  const name = node.worktree
+    ? `<button type="button" class="wt-name" data-worktree="${esc(node.id)}" title="${esc(`${node.name}\nBranch: ${node.branch || 'none'}\n${node.worktree.path}\nOpen in Orca`)}">${esc(node.name)}</button>`
+    : `<span class="wt-name" title="${esc(`${node.name}\nNo worktree yet`)}">${esc(node.name)}</span>`;
+  const folded = shut && inside.total ? `<span class="wt-in">${inside.total} inside${inside.attn ? ` · <b class="word attn">${inside.attn} need${inside.attn === 1 ? 's' : ''} you</b>` : ''}${inside.working ? ` · ${inside.working} working` : ''}</span>` : '';
   return `<li class="wt-node wt-${node.state}">
     <div class="wt-row">
-      <span class="dot ${node.state === 'idle' && !node.agents.length ? '' : TREE_DOT[node.state]}"></span>
-      <div class="wt-main">
-        <div class="wt-line">${run?.parent ? `<span class="wt-n" title="Piece ${run.parent.index} of ${run.parent.total}">${run.parent.index}</span>` : ''}${title}${node.isMain ? '<span class="tag">main checkout</span>' : ''}${node.pr ? `<a class="tag ${PR_TONE[node.pr.state] ?? 'info'}" href="${esc(node.pr.url)}" target="_blank" rel="noopener">#${esc(node.pr.number)} ${esc(node.pr.state)}</a>` : ''}${checks ? `<span class="tag ${checks[0]}">${checks[1]}</span>` : ''}</div>
-        <div class="wt-sub"><span class="wt-state">${esc(node.words)}${since ? ` <span class="dim">for ${ago(since)}</span>` : ''}</span><span class="wt-branch" title="${esc(node.branch || '')}">${node.worktree ? esc(node.branch || 'no branch') : 'no worktree yet'}</span></div>
-      </div>
-      ${run ? `<button type="button" class="btn quiet" data-tb-run="${esc(run.id)}">Show run</button>` : ''}
-      ${inside.total && node.children.length ? `<button type="button" class="wt-fold" data-tree-fold="${esc(node.id)}" aria-expanded="${!shut}">${shut ? '▸' : '▾'} ${inside.total} inside${shut && inside.attn ? ` · <span class="word attn">${inside.attn} need${inside.attn === 1 ? 's' : ''} you</span>` : ''}${shut && inside.working ? ` · ${inside.working} working` : ''}</button>` : ''}
+      <div class="wt-title">${fold}${run?.parent ? `<span class="wt-n" title="Piece ${run.parent.index} of ${run.parent.total}">${run.parent.index}</span>` : ''}${name}${folded}</div>
+      <div class="wt-status"><span class="dot ${node.state === 'idle' && !node.agents.length ? '' : TREE_DOT[node.state]}"></span><span class="wt-state" title="${esc(node.words)}">${esc(node.words)}</span>${since ? `<span class="wt-ago">${ago(since)}</span>` : ''}</div>
+      <div class="wt-session">${treeSessions(node)}</div>
+      <div class="wt-pr">${node.pr ? `<a class="tag ${PR_TONE[node.pr.state] ?? 'info'}" href="${esc(node.pr.url)}" target="_blank" rel="noopener">#${esc(node.pr.number)} ${esc(node.pr.state)}</a>${checks ? `<span class="word ${checks[0]}">${checks[1]}</span>` : ''}` : '<span class="dim">–</span>'}</div>
+      <div class="wt-act">${run ? `<button type="button" class="btn quiet" data-tb-run="${esc(run.id)}">Show run</button>` : ''}</div>
     </div>
-    ${node.agents.length ? `<ul class="wt-agents">${node.agents.map(treeAgent).join('')}</ul>` : ''}
     ${node.children.length && !shut ? `<ul class="wt-kids">${node.children.map(treeNode).join('')}</ul>` : ''}
   </li>`;
 }
@@ -2275,18 +2288,21 @@ function renderTree() {
     <div class="wt-bar"><div class="seg" role="tablist" aria-label="Which worktrees"><button type="button" role="tab" data-tree-all="0" aria-selected="${!treeAll}">Active</button><button type="button" role="tab" data-tree-all="1" aria-selected="${treeAll}">All</button></div>
       <span class="dim">${hidden ? `${plural(hidden, 'worktree')} with nothing going on not shown` : ''}</span></div>
     ${shown.map((group) => `<section class="wt-group"><h3><button type="button" class="wt-fold" data-tree-fold="repo:${esc(group.id)}" aria-expanded="${!treeShut.has(`repo:${group.id}`)}">${treeShut.has(`repo:${group.id}`) ? '▸' : '▾'} ${esc(group.name)}</button><span class="tb-count">${group.total}</span></h3>
-      ${treeShut.has(`repo:${group.id}`) ? '' : `<ul class="wt-tree">${group.nodes.map(treeNode).join('')}</ul>`}</section>`).join('') || `<div class="empty">${S.orca.worktrees.length ? 'Nothing is going on in any worktree.' : 'Orca lists no worktrees.'}</div>`}`);
+      ${treeShut.has(`repo:${group.id}`) ? '' : `<div class="wt-row wt-head" aria-hidden="true"><span>Worktree</span><span>Status</span><span>Session</span><span>Pull request</span><span></span></div><ul class="wt-tree">${group.nodes.map(treeNode).join('')}</ul>`}</section>`).join('') || `<div class="empty">${S.orca.worktrees.length ? 'Nothing is going on in any worktree.' : 'Orca lists no worktrees.'}</div>`}`);
 }
 
 document.addEventListener('click', (event) => {
   const fold = event.target.closest('[data-tree-fold]');
   const all = event.target.closest('[data-tree-all]');
+  const more = event.target.closest('[data-tree-more]');
   const open = event.target.closest('[data-worktree]');
   if (open) return act('worktree.open', { id: open.dataset.worktree }, 'Shown in Orca');
   if (fold) {
     const key = fold.dataset.treeFold;
     if (!treeShut.delete(key)) treeShut.add(key);
     localStorage.setItem('deck-tree-shut', JSON.stringify([...treeShut]));
+  } else if (more) {
+    if (!treeMore.delete(more.dataset.treeMore)) treeMore.add(more.dataset.treeMore);
   } else if (all) {
     treeAll = all.dataset.treeAll === '1';
     localStorage.setItem('deck-tree-all', treeAll ? '1' : '0');

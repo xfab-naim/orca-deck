@@ -337,7 +337,7 @@ Agents use the command `~/.quarterdeck/bin/orchestrate` for this, which the dash
 
 ### The Worktrees view
 
-**Worktrees**, next to List and Board, shows every project's worktrees as a tree, with the worktrees made from another one under it: the state, the workflow step and how long it has been there, the branch, the pull request and its checks, and the agents. Pieces that have no worktree yet are listed too. **Active** leaves out families of worktrees where nothing is going on; **All** shows everything. Click a worktree or an agent to open it in Orca; **Show run** goes to its workflow. While the view is open, it is read every 10 seconds (unless auto refresh of the Agents list is off).
+**Worktrees**, next to List and Board, shows every project's worktrees as a tree, with the worktrees made from another one under it. Each worktree is one row with the same columns: its status (the workflow step and how long it has been there), its session, and its pull request with the checks. With several sessions, the one that needs you or is working is shown, and **+2** shows the rest. The branch and the path are in the name's tooltip. Pieces that have no worktree yet are listed too. **Active** leaves out families of worktrees where nothing is going on; **All** shows everything. Click a worktree or an agent to open it in Orca; **Show run** goes to its workflow. While the view is open, it is read every 10 seconds (unless auto refresh of the Agents list is off).
 
 ### Splitting a task
 

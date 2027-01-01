@@ -1092,49 +1092,68 @@ form[data-form="wf-answer"] .foot > .dim { flex: 1 0 100%; } /* the hint above, 
 .orc-form textarea { flex: 1; min-width: 0; min-height: 34px; max-height: 160px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); resize: vertical; field-sizing: content; }
 
 /* ---- the Worktrees view ---- */
-.wt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 4px; font-size: 13px; }
+.wt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0 4px; font-size: 13px; }
 .wt-group h3 { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; }
 .wt-group h3 .wt-fold { font-size: 14px; font-weight: 600; color: var(--text); }
 .wt-group h3 .tb-count { margin-left: 0; }
 .wt ul { margin: 0; padding: 0; list-style: none; }
 .wt-fold { flex: none; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; }
 .wt-fold:hover { background: var(--chip); }
-.wt-row { display: flex; align-items: flex-start; gap: 10px; padding: 7px 8px; border-radius: 8px; }
-.wt-row:hover { background: var(--hover); }
-.wt-main { flex: 1; min-width: 0; }
-.wt-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.wt-name { max-width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+/* One row per worktree. Every column but the name has a fixed width, so they line up at any depth of the tree. */
+#wfTree { container-type: inline-size; }
+.wt-row { display: grid; grid-template-columns: minmax(0, 1fr) 210px 280px 170px 84px; align-items: center; gap: 0 16px; min-height: 36px; padding: 2px 8px; font-size: 13px; }
+.wt-tree .wt-row { border-top: 1px solid var(--line); }
+.wt-tree .wt-row:hover { background: var(--hover); }
+.wt-row > * { min-width: 0; }
+.wt-head { min-height: 28px; color: var(--dim); font-size: 12px; }
+.wt-title, .wt-status, .wt-session, .wt-pr { display: flex; align-items: center; gap: 8px; }
+.wt-name { min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.wt-name { cursor: pointer; }
 button.wt-name:hover { text-decoration: underline; }
-.wt-n { display: grid; place-items: center; min-width: 18px; height: 18px; border-radius: 5px; background: var(--chip); color: var(--dim); font-size: 11px; font-weight: 600; }
-.wt-sub { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--dim); font-size: 12.5px; }
-.wt-node.wt-attn > .wt-row .wt-state { color: var(--attn); font-weight: 600; }
-.wt-node.wt-bad > .wt-row .wt-state { color: var(--bad); font-weight: 600; }
-.wt-node.wt-working > .wt-row .wt-state { color: var(--working); }
-.wt-branch { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+.wt-title .wt-fold { width: 20px; margin-left: -4px; padding: 3px 0; text-align: center; }
+.wt-in { flex: none; color: var(--dim); font-size: 12px; white-space: nowrap; }
+.wt-n { flex: none; display: grid; place-items: center; min-width: 18px; height: 18px; border-radius: 5px; background: var(--chip); color: var(--dim); font-size: 11px; font-weight: 600; }
+.wt-status .dot { flex: none; margin: 0; }
+.wt-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-ago { flex: none; color: var(--dim); font-size: 12px; }
+.wt-quiet > .wt-row .wt-state { color: var(--dim); }
+.wt-attn > .wt-row .wt-state { color: var(--attn); font-weight: 600; }
+.wt-bad > .wt-row .wt-state { color: var(--bad); font-weight: 600; }
 .wt .dot.bad { background: var(--bad); }
 .wt .dot.open { background: none; border: 2px solid var(--good); }
-.wt-agents { padding-left: 26px !important; }
-.wt-agent { display: flex; align-items: center; gap: 8px; width: 100%; padding: 3px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
-.wt-agent:hover { background: var(--hover); }
-.wt-agent .dot { width: 7px; height: 7px; margin: 0; }
-.wt-role { flex: none; font-weight: 600; }
-.wt-role.orch { color: var(--accent); }
-.wt-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
-.wt-agent .dim { flex: none; white-space: nowrap; }
+.wt-agents { min-width: 0; }
+.wt-agent { display: block; max-width: 100%; padding: 2px 0; border: 0; background: none; color: var(--dim); font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.wt-agent b { color: var(--text); font-weight: 600; }
+.wt-agent:hover span { text-decoration: underline; }
+.wt-more { flex: none; padding: 1px 6px; border: 0; border-radius: 5px; background: var(--chip); color: var(--dim); font: inherit; font-size: 11px; cursor: pointer; }
+.wt-pr { white-space: nowrap; font-size: 12px; }
+.wt-pr .word.good { color: var(--good); }
+.wt-pr .word.bad { color: var(--bad); }
+.wt-pr .word.warn { color: var(--warn); }
+.wt-act { text-align: right; }
+.wt-act .btn { padding: 3px 8px; white-space: nowrap; }
 /* The lines of the tree: one down the side, one across to each worktree. */
 .wt-kids { margin-left: 12px !important; }
 .wt-kids > .wt-node { position: relative; padding-left: 20px; }
 .wt-kids > .wt-node::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--btn-line); }
 .wt-kids > .wt-node:last-child::before { bottom: auto; height: 18px; }
 .wt-kids > .wt-node::after { content: ''; position: absolute; left: 0; top: 18px; width: 18px; border-top: 1px solid var(--btn-line); }
+@container (max-width: 1100px) { .wt-row { grid-template-columns: minmax(0, 1fr) 170px 180px 160px 76px; gap: 0 12px; } }
+/* Narrow: two lines. The name, pull request and button; under them the status and the session. */
+@container (max-width: 820px) {
+  .wt-row.wt-head { display: none; }
+  .wt-row { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 8px; }
+  .wt-title { flex: 1 1 0; }
+  .wt-act { order: 1; }
+  .wt-row::after { content: ''; order: 2; flex-basis: 100%; }
+  .wt-status { order: 3; flex: 0 1 auto; }
+  .wt-session { order: 4; flex: 1 1 0; }
+  .wt-session:has(> .dim:only-child), .wt-pr:has(> .dim:only-child), .wt-act:empty { display: none; }
+}
 @media (max-width: 640px) {
   .orc-msg { max-width: 95%; }
-  .wt-row { flex-wrap: wrap; }
   .wt-kids { margin-left: 4px !important; }
   .wt-kids > .wt-node { padding-left: 14px; }
   .wt-kids > .wt-node::after { width: 12px; }
-  .wt-agents { padding-left: 12px !important; }
-  .wt-agent .dim { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
   .wf-view { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
