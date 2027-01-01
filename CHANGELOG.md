@@ -12,6 +12,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 
 ### Renamed
 - **Orca Deck is now Quarterdeck.** The command is `quarterdeck`, the data is in `~/.quarterdeck`, the Mac app is Quarterdeck and the repository is `xfab-naim/quarterdeck`. `orca-deck update` cannot make this step, so do it once by hand: `npm uninstall -g orca-deck`, `npm install -g github:xfab-naim/quarterdeck`, then `quarterdeck start`. Your runs, settings and autostart come along, and the old app is replaced. macOS asks again for the permissions the old app had. A repository's `.orca-deck/rules` and the `ORCA_DECK_HOME` variable still work.
+- A repository renamed on GitHub is shown under its new address: the dashboard now reads it from the checkout, not from what Orca saw when the project was added.
 
 ### Added
 - **A landing page**, in the `landing/` folder of the repository: one page with a small animated demo of every feature, for people who have not used the dashboard yet. Open `landing/index.html` in a browser to see it. It is not part of the installed package.
