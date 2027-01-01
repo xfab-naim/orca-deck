@@ -34,6 +34,7 @@
       <div class="seg wf-view" role="tablist" aria-label="How to show the runs">
         <button type="button" role="tab" data-wf-view="list">List</button>
         <button type="button" role="tab" data-wf-view="board">Board</button>
+        <button type="button" role="tab" data-wf-view="tree" title="Every worktree and the ones made from it, with what is happening in each">Worktrees</button>
       </div>
       <button class="btn" data-pipeline title="The delivery pipeline, report only: the lane each pull request would take if merging were automatic, the measures, escapes and the stop switch">Pipeline</button>
       <button class="btn" data-records title="Every run's record: a file per step, the reviews, and each agent's transcript, also for runs removed from the list">Records</button>
@@ -62,6 +63,7 @@
     </form>
     <div id="wfList"></div>
     <div id="wfBoard" class="tb" hidden></div>
+    <div id="wfTree" class="wt" hidden></div>
   </section>
 
   <main class="cols">

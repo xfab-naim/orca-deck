@@ -316,6 +316,21 @@ A step past its budget is marked on its block. A working agent with no activity 
 Agents report by ending their turn with a json block; the server reads it from Claude Code's own session file under `~/.claude/projects` (Orca shortens long messages).
 If an agent stops without one, the run shows **Ask it again**. Runs are kept in `.data/workflows.json`. **Cancel** stops the run and closes its agent sessions; the worktree is left as it is.
 
+### The orchestrator
+
+Each workflow has one orchestrator: an agent that knows the whole workflow and that you talk to on the run's card. A split task has one for all its pieces. Ask it how things are going, or say which agent should do what. It builds nothing itself; it messages the agents of the steps, gives them more time, and restarts, pauses or resumes them.
+
+- **When it runs.** It starts when the task gets its worktree, and at any other time when you write to it (so also for workflows that were running before this existed). It ends with the workflow. It is an ordinary session in Orca, on the run's agent and model; while nobody writes to it, it uses no tokens, only memory. It starts only when the memory and agent limits leave room.
+- **Trouble.** When a step is blocked, stops without a result or fails, a running orchestrator is told and tries to get it going, three times per step at most.
+- **The other agents.** Every agent of a step is told the orchestrator exists and how to write to it.
+- **Your decisions.** Answering questions, approving a plan or a split, opening the pull request, skipping manual testing and the like happen only while it acts on a message from you in the chat. Otherwise they show on the card as a request to **Accept** or **Dismiss**. Cancelling always waits for your click. A message typed into its terminal in Orca does not count as one from the chat.
+
+Agents use the command `~/.quarterdeck/bin/orchestrate` for this, which the dashboard writes at every start.
+
+### The Worktrees view
+
+**Worktrees**, next to List and Board, shows every project's worktrees as a tree, with the worktrees made from another one under it: the state, the workflow step and how long it has been there, the branch, the pull request and its checks, and the agents. Pieces that have no worktree yet are listed too. **Active** leaves out families of worktrees where nothing is going on; **All** shows everything. Click a worktree or an agent to open it in Orca; **Show run** goes to its workflow. While the view is open, it is read every 10 seconds (unless auto refresh of the Agents list is off).
+
 ### Splitting a task
 
 Some tasks are really several changes. When the first agent finds that a task is better as several pull requests, it proposes a split instead of a spec: a list of pieces in build order, each with a title, what it delivers, the files it will mostly touch, its own spec, and the earlier pieces it needs merged first. Nothing is built until you decide.
@@ -535,6 +550,7 @@ lib/stats.mjs       Tokens, memory and CPU per agent
 lib/jira.mjs        Jira tickets assigned to you
 lib/models.mjs      Model names to suggest for each agent
 lib/workflow.mjs    The task workflow: steps, agent prompts, hand-offs
+lib/orchestrator.mjs  The agent per workflow you talk to: its prompt, its chat, the `orchestrate` command
 lib/record.mjs      Run records: a Markdown file per step and the agents' transcripts
 lib/delivery.mjs    The delivery pipeline's rules: types of change, levels, settings, the classifier, measures
 lib/pipeline.mjs    The delivery pipeline's engine: scheduling, limits, hidden acceptance tests, merge queue, hand-off, release, watch, revert

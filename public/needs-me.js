@@ -7,5 +7,5 @@ const YOU = ['questions', 'plan', 'split', 'manual', 'reconsider'];
 export function runNeedsMe(run) {
   if (ENDED.includes(run.stage)) return false;
   // Held: stopped at a cost limit. Gave up: the pull request still needs fixing after the last fixing round.
-  return YOU.includes(run.stage) || !!run.held || (run.stage === 'merge' && !!run.merge?.gaveUp && !!run.merge.needs?.length);
+  return YOU.includes(run.stage) || !!run.held || !!run.orchestrator?.requests?.length || (run.stage === 'merge' && !!run.merge?.gaveUp && !!run.merge.needs?.length);
 }

@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
-import { HOME, VERSION, config, saveConfig, shipped } from './lib/home.mjs';
+import { HOME, ROOT, VERSION, config, saveConfig, shipped } from './lib/home.mjs';
 import { run } from './lib/exec.mjs';
 import { Projects } from './lib/projects.mjs';
 import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, snapshot } from './lib/orca.mjs';
@@ -16,6 +16,7 @@ import { Pipeline } from './lib/pipeline.mjs';
 import { GH, approve, latestReviewFindings, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
+import { Orchestrators, writeCommand } from './lib/orchestrator.mjs';
 import { Records } from './lib/record.mjs';
 import { DEFAULTS as LOOP_DEFAULTS, ReviewLoop } from './lib/review-loop.mjs';
 import { explainPrompt, explainerPath, postExplainer, readExplainer, stampHead } from './lib/explain.mjs';
@@ -298,6 +299,15 @@ const workflows = new Workflows(join(HOME, 'workflows.json'), () => slices.orca,
 const pipeline = new Pipeline({ workflows, delivery, board, projects, home: HOME });
 workflows.hooks.pipeline = pipeline;
 
+// One orchestrator agent per workflow: the user talks to it, and it steers the agents of the steps.
+const orchestrators = new Orchestrators({
+  workflows,
+  perform: (type, body) => actions[type](body),
+  command: writeCommand({ home: HOME, root: ROOT, port: PORT }),
+  recordOf: (id) => join(HOME, 'runs', id),
+});
+workflows.hooks.orchestrator = orchestrators;
+
 /**
  * Saves settings, holding back what makes them looser: that waits for a second admin. scope: "org" or a
  * project's remote. Returns what was saved and what waits.
@@ -415,6 +425,8 @@ const actions = {
   async 'agent.message'({ id, text }) {
     const agent = need(slices.orca.agents.find((item) => item.id === id), 'Unknown agent');
     const body = need(String(text ?? '').trim().slice(0, 4000), 'Say what to tell the agent');
+    const conducted = workflows.list().find((each) => each.agents.orchestrator && each.agents.orchestrator === agent.handle);
+    if (conducted) return orchestrators.say({ id: conducted.id, text: body });
     const run = workflows.list().find((each) => each.agents[workflows.roleOf(each)] && each.agents[workflows.roleOf(each)] === agent.handle);
     if (run) return workflows.message({ id: run.id, text: body });
     need(agent.handle, 'That agent has no terminal to send to');
@@ -424,6 +436,16 @@ const actions = {
   'workflow.resend': (body) => workflows.resend(body),
   'workflow.askStatus': (body) => workflows.askStatus(body),
   'workflow.restart': (body) => workflows.restart(body),
+  'workflow.replace': (body) => workflows.replace(body),
+  'workflow.pause': (body) => workflows.pause(body),
+  /** The user writes to a workflow's orchestrator; it is started when it is not running. */
+  'orchestrator.say': ({ id, text }) => orchestrators.say({ id, text }),
+  'orchestrator.decide': ({ id, request, accept }) => orchestrators.decide({ id, request, accept: accept === true }),
+  /** Shows a worktree in the Orca app. */
+  'worktree.open'({ id }) {
+    const worktree = need(findWorktree(id), 'Orca no longer has that worktree');
+    return orca(['worktree', 'activate', '--worktree', worktree.selector]);
+  },
   'workflow.split': (body) => workflows.splitApprove(body).then((run) => ({ id: run.id })),
   'workflow.keepWhole': (body) => (needSlot(), workflows.splitDecline(body)),
   'workflow.startPiece': (body) => workflows.startPiece(body),
@@ -859,6 +881,8 @@ async function api(req, res, url) {
     const answer = await translate({ task: body.task, draft: body.draft, change: body.change, dir: main.path, about, pictures: safePictures(body.pictures, join(HOME, 'attachments')), model: config().translateModel || config().assistantModel || 'sonnet' });
     return send(res, 200, answer);
   }
+  // The `orchestrate` command, run by a workflow's agents.
+  if (url.pathname === '/api/orchestrate') return send(res, 200, { text: await orchestrators.run(body) });
   if (url.pathname === '/api/action') {
     const action = need(Object.hasOwn(actions, body.type) && actions[body.type], `Unknown action: ${body.type}`);
     return send(res, 200, { ok: true, result: (await action(body)) ?? {} });
@@ -899,6 +923,7 @@ server.listen(PORT, HOST, () => {
     const began = Date.now();
     await refresh('orca');
     workflows.tick().catch((error) => console.error(`workflow: ${error.message}`));
+    orchestrators.tick().catch((error) => console.error(`orchestrator: ${error.message}`));
     pipeline.tick().catch((error) => console.error(`pipeline: ${error.message}`));
     reviewLoop.tick().catch((error) => console.error(`review loop: ${error.message}`));
     // A slow answer means Orca is busy; ask it less often instead of piling on, but never wait

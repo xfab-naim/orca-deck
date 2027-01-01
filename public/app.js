@@ -4,6 +4,7 @@
 import { runNeedsMe } from './needs-me.js';
 import { PIPE_NODES, PIPE_STEPS, pipeNode, pipeProgress, pipeStage, pipeTrouble, pipeView } from './pipeline-bar.js';
 import { dictated, forget, initDictation, micHtml, setDictation } from './speech.js';
+import { buildTree } from './worktree-tree.js';
 import { TB_COLUMNS, TB_WORDS, boardStage, cardSteps, countDown, parentStage, trackMoves } from './task-board.js';
 
 const TOKEN = document.querySelector('meta[name="deck-token"]').content;
@@ -1029,7 +1030,7 @@ function recLabel(path) {
   if ((match = path.match(/^(\d+)-(.+)\.md$/))) return `${match[1]} ${match[2].replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase()).replace('Selftest', 'Self-test').replace('Pr', 'Pull request')}`;
   if ((match = path.match(/^round-(\d+)\/(\w+)\.md$/))) return `Round ${match[1]} · ${match[2] === 'review' ? 'findings' : 'fixes'}`;
   if ((match = path.match(/^sessions\/([\w]+?)(?:-(\d+))?\.(md|jsonl)$/))) {
-    const who = { understand: 'First agent', builder: 'Builder', reviewer: 'Bug hunter', fixer: 'Fixer', finisher: 'Finisher', prfixer: 'PR fixer' }[match[1]] || match[1];
+    const who = { orchestrator: 'Orchestrator', understand: 'First agent', builder: 'Builder', reviewer: 'Bug hunter', fixer: 'Fixer', finisher: 'Finisher', prfixer: 'PR fixer' }[match[1]] || match[1];
     return `${who}${match[2] ? ` ${match[2]}` : ''} · ${match[3] === 'md' ? 'summary' : 'transcript'}`;
   }
   return path;
@@ -1534,7 +1535,7 @@ function pipeStepper(run) {
 /** What pieceState says of a pipeline piece in its own words; null where the words for every piece fit. */
 function pipePieceState(piece) {
   if (piece.pr?.state === 'MERGED' || ['done', 'cancelled', 'failed', 'waiting'].includes(piece.stage)) return null;
-  if (piece.held) return ['you', 'over its cost limit'];
+  if (piece.held) return ['you', piece.held.paused ? 'paused' : 'over its cost limit'];
   if (piece.stage === 'merge' || WF_YOU.includes(piece.stage)) return null;
   const node = PIPE_NODES.find((item) => item.key === pipeNode(piece.stage, piece));
   return ['run', `${node.label.toLowerCase()}${['review', 'fix'].includes(piece.stage) ? ` · round ${piece.round}` : ''}`];
@@ -1683,6 +1684,12 @@ document.addEventListener('click', (event) => {
 function wfNow(run) {
   const id = esc(run.id);
   const specButton = run.options?.pipeline && !['done', 'cancelled', 'failed', 'release'].includes(run.stage) ? `<button class="btn" data-dl="spec" data-id="${id}" title="The spec changed: the agent at work gets the new one, and the change is classified again">Change the spec</button>` : '';
+  if (run.held?.paused) {
+    return `<div class="wf-box dl-held"><b>Paused</b>
+      <p>${esc(run.held.why)}. Paused ${ago(run.held.at)} ago; other tasks go on.</p>
+      <div class="foot"><button class="btn primary" data-wf="resume" data-id="${id}">Resume</button>${specButton}</div>
+    </div>`;
+  }
   if (run.held) {
     return `<div class="wf-box dl-held"><b>Stopped at a limit</b>
       <p>${esc(run.held.why)}. It waits for you; other tasks go on.</p>
@@ -1903,11 +1910,70 @@ function wfParentCard(run) {
       <div class="progress-text"><b>${merged} of ${total}</b><span>pieces merged</span><span class="dim">${run.stage === 'done' ? 'Finished' : run.stage === 'cancelled' ? 'Cancelled' : `${pieces.filter((piece) => pieceState(piece)[0] === 'run').length} at work · ${pieces.filter((piece) => piece.stage === 'waiting').length} waiting`}${tokens ? ` · ${short(tokens)} tokens` : ''}</span></div>
       <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${merged}" aria-label="Pieces merged"><i style="width:${percent}%"></i></div>
     </div>
-    ${min ? '' : `<ol class="sp-list">${rows || '<li class="dim">The pieces were removed.</li>'}</ol>
+    ${min ? '' : `${orchestratorBox(run)}<ol class="sp-list">${rows || '<li class="dim">The pieces were removed.</li>'}</ol>
     ${mergeOrderHtml(pieces)}
     ${run.split?.plan ? `<details class="wf-log" data-keep="plan:${id}"${S.open.has(`plan:${run.id}`) ? ' open' : ''}><summary>The plan</summary><p class="sp-plan">${esc(run.split.plan)}</p></details>` : ''}
     <details class="wf-log" data-keep="log:${id}"${S.open.has(`log:${run.id}`) ? ' open' : ''}><summary>History (${run.log.length})</summary><ul>${[...run.log].reverse().map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>`}`;
 }
+
+// ---- the orchestrator: one agent per workflow the user talks to ------------------
+
+const ORCH_STATE = { asleep: ['', 'Starts when you write to it'], working: ['working', 'Working'], idle: ['good', 'Ready'], 'needs-you': ['attn', 'Needs you in Orca'] };
+const ORCH_ROLES = { user: 'You', orchestrator: 'Orchestrator', deck: 'Quarterdeck', understand: 'First agent', tester: 'Acceptance tester', builder: 'Builder', reviewer: 'Bug hunter', fixer: 'Fixer', finisher: 'Finisher', prfixer: 'PR fixer' };
+const ORCH_DO = { answer: 'Answer the questions', 'plan-approve': 'Approve the plan', 'plan-change': 'Ask for a change to the plan', 'change-spec': 'Change the spec', 'split-approve': 'Accept the split', 'keep-whole': 'Keep it as one task', 'start-piece': 'Start this piece now', 'report-problem': 'Send a problem to the builder', 'create-pr': 'Open the pull request', 'skip-manual': 'Skip manual testing and open the pull request', 'another-round': 'Run one more bug hunt', 'finish-as-is': 'Finish it as it is', resume: 'Resume with more budget', cancel: 'Cancel the run' };
+const orchDrafts = new Map(); // run id -> what is being written; a card is drawn again every second
+const chatSeen = new Map(); // run id -> messages shown, to follow new ones
+
+function orchestratorBox(run) {
+  const orch = run.orchestrator;
+  if (!orch || ['done', 'cancelled'].includes(run.stage) && !orch.chat.length) return '';
+  const id = esc(run.id);
+  const over = ['done', 'cancelled'].includes(run.stage);
+  const [dot, word] = orch.starting ? ['working', 'Starting'] : over ? ['', 'Ended with the workflow'] : ORCH_STATE[orch.state];
+  const messages = orch.chat.map((entry) => {
+    const piece = entry.run && S.workflows.find((item) => item.id === entry.run)?.parent?.index;
+    return `<li class="orc-msg ${entry.from === 'user' ? 'me' : entry.from === 'orchestrator' ? 'it' : 'other'}"><div class="orc-who">${esc(ORCH_ROLES[entry.from] || entry.from)}${piece ? ` · piece ${piece}` : ''} <span class="dim">${esc(when(entry.at))}</span></div>${entry.from === 'orchestrator' ? `<div class="orc-text md">${renderMarkdown(entry.text)}</div>` : `<div class="orc-text plain">${esc(entry.text)}</div>`}</li>`;
+  }).join('');
+  const requests = over ? '' : orch.requests.map((item) => `<div class="orc-ask"><div><b>${esc(ORCH_DO[item.name] || item.name)}</b> <span class="dim">· ${esc(item.title)}</span>${item.text ? `<p>${esc(item.text)}</p>` : ''}</div>
+      <span class="orc-acts"><button class="btn primary" data-orch-decide="accept" data-id="${id}" data-request="${esc(item.id)}">Accept</button><button class="btn" data-orch-decide="dismiss" data-id="${id}" data-request="${esc(item.id)}">Dismiss</button></span></div>`).join('');
+  return `<section class="orc" aria-label="Orchestrator">
+    <div class="orc-head"><span class="dot ${dot}${dot === 'working' ? ' pulse' : ''}"></span><b>Orchestrator</b><span class="dim">${word}${orch.state === 'working' && orch.tool ? ` · ${esc(orch.tool)}` : ''}</span><span class="spacer"></span>${orch.agentId ? `<button class="btn quiet" data-focus="${esc(orch.agentId)}">Open in Orca</button>` : ''}</div>
+    ${messages ? `<ol class="orc-log" data-chat="${id}" data-count="${orch.chat.at(-1)?.at || 0}" tabindex="0" aria-label="Messages">${messages}</ol>` : over ? '' : `<p class="dim orc-hint">Knows the whole workflow and its agents. Ask how it is going, or say which agent should do what.</p>`}
+    ${orch.error ? `<div class="error">It could not start: ${esc(orch.error)}</div>` : ''}${requests}
+    ${over ? '' : `<form class="orc-form" data-form="wf-orch" data-id="${id}"><textarea name="message" rows="1" aria-label="Message to the orchestrator" placeholder="${run.stage === 'parent' ? 'Tell piece 2 to keep the old API' : 'Tell the builder to keep the old API'}" data-shots="orch:${id}" data-orch-draft="${id}">${esc(orchDrafts.get(run.id) || '')}</textarea>${micHtml(`orch:${id}`)}<button class="btn primary">Send</button></form>${shotsHtml(`orch:${run.id}`)}`}
+  </section>`;
+}
+
+/** Keeps each conversation at its newest message, unless the user scrolled up to read. */
+function scrollChats() {
+  for (const log of document.querySelectorAll('[data-chat]')) {
+    if (!log.clientHeight || chatSeen.get(log) === log.dataset.count) continue;
+    chatSeen.set(log, log.dataset.count);
+    log.scrollTop = log.scrollHeight;
+  }
+}
+
+document.addEventListener('input', (event) => {
+  const field = event.target;
+  if (!field.dataset?.orchDraft) return;
+  orchDrafts.set(field.dataset.orchDraft, field.value);
+});
+// Enter sends, Shift+Enter starts a new line, as in any chat. Not while an input method is composing.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || !event.target.dataset?.orchDraft) return;
+  event.preventDefault();
+  if (event.target.value.trim()) event.target.form.requestSubmit();
+});
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-orch-decide]');
+  if (!button) return;
+  const accept = button.dataset.orchDecide === 'accept';
+  button.disabled = true;
+  act('orchestrator.decide', { id: button.dataset.id, request: button.dataset.request, accept }, accept ? 'Done' : 'Dismissed').then(() => {
+    button.disabled = false;
+    readLive();
+  });
+});
 
 function wfCard(run) {
   if (run.split && run.stage !== 'split' && S.workflows.some((item) => item.parent?.id === run.id) || run.stage === 'parent') return wfParentCard(run);
@@ -1920,7 +1986,7 @@ function wfCard(run) {
   return `<div class="wf-head" data-fold="${id}" title="${min ? 'Show this run' : 'Minimize this run'}">
       <button class="wf-min" aria-expanded="${!min}" aria-label="${min ? 'Show' : 'Minimize'} ${esc(run.title)}">${min ? '▸' : '▾'}</button>
       <div class="item-title">${esc(run.title)}</div>
-      ${run.parent ? `<button class="tag warn sp-of" data-show-run="${esc(run.parent.id)}" title="One piece of a task that was split. Shows the whole task.">piece ${run.parent.index} of ${run.parent.total} · ${esc(run.parent.title)}</button>` : ''}
+      ${run.parent ? `<button class="tag warn sp-of" data-show-run="${esc(run.parent.id)}" title="One piece of a task that was split. Shows the whole task and its orchestrator.">piece ${run.parent.index} of ${run.parent.total} · ${esc(run.parent.title)}</button>` : ''}
       ${run.stackOn ? `<a class="tag warn" href="${esc(run.stackOn.pr)}" target="_blank" rel="noopener" title="This branch was cut from piece ${run.stackOn.index}'s branch ${esc(run.stackOn.branch)}, and its pull request is stacked on that one">stacked on ${esc(prNumber(run.stackOn.pr))}</a>` : ''}
       ${run.project ? `<span class="tag" title="The Orca project this run works in">${esc(run.project.name)}</span>` : ''}
       ${run.pr ? `<a class="tag info" href="${esc(run.pr.url)}" target="_blank" rel="noopener">pull request${run.pr.state === 'MERGED' ? ' · merged' : ''}</a>` : ''}
@@ -1939,6 +2005,7 @@ function wfCard(run) {
 function wfCardBody(run, id, view = run) {
   return `${run.stage === 'waiting' ? '' : wfStepper(view)}
     ${wfNow(run)}
+    ${orchestratorBox(run)}
     <details class="wf-log" data-keep="log:${id}"${S.open.has(`log:${run.id}`) ? ' open' : ''}><summary>History (${run.log.length})</summary><ul>${[...run.log].reverse().map((entry) => `<li><span class="dim">${esc(when(entry.at))}</span> ${esc(entry.text)}</li>`).join('')}</ul></details>`;
 }
 
@@ -2030,8 +2097,10 @@ function renderWorkflows() {
     more.hidden = runs.length <= WF_SHOWN;
     more.textContent = all ? 'Show fewer' : `Show ${runs.length - WF_SHOWN} more`;
   }
-  list.hidden = !S.workflows.length || wfView === 'board';
+  list.hidden = !S.workflows.length || wfView !== 'list';
   renderBoard(tops);
+  renderTree();
+  scrollChats();
   askNewQuestions();
 }
 
@@ -2039,7 +2108,7 @@ function renderWorkflows() {
 // The workflow has many steps; the board folds them into the usual stages of
 // software work, so it reads at a glance. A split task is one card for all its pieces.
 
-let wfView = localStorage.getItem('deck-wf-view') === 'board' ? 'board' : 'list';
+let wfView = ['board', 'tree'].includes(localStorage.getItem('deck-wf-view')) ? localStorage.getItem('deck-wf-view') : 'list';
 const TB_DONE_SHOWN = 8;
 const TB_NEEDS_YOU = new Set(['questions', 'plan', 'split', 'manual', 'reconsider', 'failed']);
 const tbSeen = new Map(); // where each card was in the last drawing, and which ones are marked as just moved
@@ -2095,11 +2164,82 @@ function renderBoard(tops) {
   if (focused && !board.contains(document.activeElement)) board.querySelector(`[data-tb-run="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
+// ---- the worktrees: every project's worktrees as a tree -----------------------------
+
+const TREE_SECONDS = 10;
+let treeAll = localStorage.getItem('deck-tree-all') === '1';
+const treeShut = new Set(JSON.parse(localStorage.getItem('deck-tree-shut') || '[]')); // folded projects and worktrees
+const TREE_DOT = { attn: 'attn', bad: 'bad', working: 'working pulse', good: 'good', idle: 'open', quiet: '' };
+const PR_TONE = { merged: 'good', closed: 'bad', open: 'info', draft: '' };
+const CHECK_WORD = { success: ['good', 'checks pass'], failure: ['bad', 'checks fail'], pending: ['warn', 'checks running'] };
+
+function treeAgent(agent) {
+  const [dot, word] = needsYou(agent) ? ['attn', 'Needs you'] : agent.state === 'working' ? ['working pulse', agent.tool || 'Working'] : ['good', 'Idle'];
+  const model = S.orca.stats?.agents[agent.id]?.model;
+  return `<li><button type="button" class="wt-agent" data-focus="${esc(agent.id)}" title="Open in Orca"><span class="dot ${dot}"></span><span class="wt-role${agent.role === 'orchestrator' ? ' orch' : ''}">${esc(agent.role ? ORCH_ROLES[agent.role] || agent.role : agent.agent || 'Agent')}</span><span class="wt-what">${esc(agent.title)}</span><span class="dim">${esc(word)}${model ? ` · ${esc(modelName(model))}` : ''} · ${ago(agent.stateStartedAt)}</span></button></li>`;
+}
+
+function treeNode(node) {
+  const shut = treeShut.has(node.id);
+  const inside = node.inside;
+  const title = node.worktree
+    ? `<button type="button" class="wt-name" data-worktree="${esc(node.id)}" title="Open in Orca: ${esc(node.worktree.path)}">${esc(node.name)}</button>`
+    : `<span class="wt-name">${esc(node.name)}</span>`;
+  const checks = node.pr && ['open', 'draft'].includes(node.pr.state) && CHECK_WORD[node.pr.checks];
+  const run = node.run && !['cancelled'].includes(node.run.stage) ? node.run : null;
+  const since = run && !['done', 'failed'].includes(run.stage) && !run.orchestrator?.requests?.length ? run.timeline?.at(-1)?.at : null;
+  return `<li class="wt-node wt-${node.state}">
+    <div class="wt-row">
+      <span class="dot ${node.state === 'idle' && !node.agents.length ? '' : TREE_DOT[node.state]}"></span>
+      <div class="wt-main">
+        <div class="wt-line">${run?.parent ? `<span class="wt-n" title="Piece ${run.parent.index} of ${run.parent.total}">${run.parent.index}</span>` : ''}${title}${node.isMain ? '<span class="tag">main checkout</span>' : ''}${node.pr ? `<a class="tag ${PR_TONE[node.pr.state] ?? 'info'}" href="${esc(node.pr.url)}" target="_blank" rel="noopener">#${esc(node.pr.number)} ${esc(node.pr.state)}</a>` : ''}${checks ? `<span class="tag ${checks[0]}">${checks[1]}</span>` : ''}</div>
+        <div class="wt-sub"><span class="wt-state">${esc(node.words)}${since ? ` <span class="dim">for ${ago(since)}</span>` : ''}</span><span class="wt-branch" title="${esc(node.branch || '')}">${node.worktree ? esc(node.branch || 'no branch') : 'no worktree yet'}</span></div>
+      </div>
+      ${run ? `<button type="button" class="btn quiet" data-tb-run="${esc(run.id)}">Show run</button>` : ''}
+      ${inside.total && node.children.length ? `<button type="button" class="wt-fold" data-tree-fold="${esc(node.id)}" aria-expanded="${!shut}">${shut ? '▸' : '▾'} ${inside.total} inside${shut && inside.attn ? ` · <span class="word attn">${inside.attn} need${inside.attn === 1 ? 's' : ''} you</span>` : ''}${shut && inside.working ? ` · ${inside.working} working` : ''}</button>` : ''}
+    </div>
+    ${node.agents.length ? `<ul class="wt-agents">${node.agents.map(treeAgent).join('')}</ul>` : ''}
+    ${node.children.length && !shut ? `<ul class="wt-kids">${node.children.map(treeNode).join('')}</ul>` : ''}
+  </li>`;
+}
+
+function renderTree() {
+  const box = $('#wfTree');
+  box.hidden = wfView !== 'tree';
+  if (box.hidden) return;
+  if (!S.orca.at) return setHtml(box, '<div class="empty">Loading worktrees…</div>');
+  const groups = buildTree({ worktrees: S.orca.worktrees, agents: S.orca.agents, runs: S.workflows, repos: S.orca.repos, all: treeAll });
+  const hidden = groups.reduce((sum, group) => sum + group.hidden, 0);
+  const shown = groups.filter((group) => group.nodes.length);
+  setHtml(box, `${S.orca.error ? `<div class="error">Orca: ${esc(S.orca.error)}</div>` : ''}
+    <div class="wt-bar"><div class="seg" role="tablist" aria-label="Which worktrees"><button type="button" role="tab" data-tree-all="0" aria-selected="${!treeAll}">Active</button><button type="button" role="tab" data-tree-all="1" aria-selected="${treeAll}">All</button></div>
+      <span class="dim">${hidden ? `${plural(hidden, 'worktree')} with nothing going on not shown` : ''}</span></div>
+    ${shown.map((group) => `<section class="wt-group"><h3><button type="button" class="wt-fold" data-tree-fold="repo:${esc(group.id)}" aria-expanded="${!treeShut.has(`repo:${group.id}`)}">${treeShut.has(`repo:${group.id}`) ? '▸' : '▾'} ${esc(group.name)}</button><span class="tb-count">${group.total}</span></h3>
+      ${treeShut.has(`repo:${group.id}`) ? '' : `<ul class="wt-tree">${group.nodes.map(treeNode).join('')}</ul>`}</section>`).join('') || `<div class="empty">${S.orca.worktrees.length ? 'Nothing is going on in any worktree.' : 'Orca lists no worktrees.'}</div>`}`);
+}
+
+document.addEventListener('click', (event) => {
+  const fold = event.target.closest('[data-tree-fold]');
+  const all = event.target.closest('[data-tree-all]');
+  const open = event.target.closest('[data-worktree]');
+  if (open) return act('worktree.open', { id: open.dataset.worktree }, 'Shown in Orca');
+  if (fold) {
+    const key = fold.dataset.treeFold;
+    if (!treeShut.delete(key)) treeShut.add(key);
+    localStorage.setItem('deck-tree-shut', JSON.stringify([...treeShut]));
+  } else if (all) {
+    treeAll = all.dataset.treeAll === '1';
+    localStorage.setItem('deck-tree-all', treeAll ? '1' : '0');
+  } else return;
+  renderTree();
+});
+
 document.addEventListener('click', (event) => {
   const view = event.target.closest('[data-wf-view]');
   if (view) {
     wfView = view.dataset.wfView;
     localStorage.setItem('deck-wf-view', wfView);
+    if (wfView === 'tree') refresh('agents'); // the worktrees come with the agents
     return renderWorkflows();
   }
   if (event.target.closest('[data-tb-more]')) {
@@ -2232,7 +2372,8 @@ function tick() {
   }
   for (const [board, { source }] of Object.entries(BOARDS)) {
     renderFreshness(board);
-    const seconds = S.auto[board];
+    // The Worktrees view shows what each agent does now, so it is read more often while it is open.
+    const seconds = board === 'agents' && wfView === 'tree' && S.auto[board] ? Math.min(S.auto[board], TREE_SECONDS) : S.auto[board];
     // Browsers wake a hidden tab about once a minute. Data a moment too young then would wait a whole minute more.
     const slack = document.hidden ? 3000 : 0;
     if ((!document.hidden || board === 'prs') && seconds > 0 && Date.now() - S[source].at >= seconds * 1000 - slack) refresh(board);
@@ -2904,7 +3045,7 @@ document.addEventListener('click', (event) => {
   if (button?.dataset.wf === 'skipManual' && !confirm('Skip manual testing and open the draft pull request now?')) return;
   if (button?.dataset.wf) {
     if (button.dataset.wf === 'reconsider') return act('workflow.reconsider', { id: button.dataset.id, choice: button.dataset.choice }, button.dataset.choice === 'finish' ? 'A finishing agent is making it ready' : 'One more bug hunt round started').then(readLive);
-    const done = { planApprove: 'Plan approved. Building', retry: 'Trying that step again', skipManual: 'Manual testing skipped. The builder is opening the pull request', resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room', rewriteTests: 'The builder is rewriting the tests step by step', checkMerge: 'Checking it now' }[button.dataset.wf];
+    const done = { planApprove: 'Plan approved. Building', retry: 'Trying that step again', skipManual: 'Manual testing skipped. The builder is opening the pull request', resend: 'Instructions sent again', askStatus: 'Asked the agent to report', restart: 'New agent started for this step', createPr: 'The builder is opening the pull request', nudge: 'Asked the agent again', moreTime: 'The agent has more time', resume: 'The agent goes on', cancel: 'Cancelled', remove: 'Removed', startPiece: 'It starts as soon as there is room', rewriteTests: 'The builder is rewriting the tests step by step', checkMerge: 'Checking it now' }[button.dataset.wf];
     return act(`workflow.${button.dataset.wf}`, { id: button.dataset.id }, done).then(readLive);
   }
   if (button?.dataset.loop === 'settings') return openLoop();
@@ -3040,6 +3181,17 @@ document.addEventListener('submit', async (event) => {
         drawRunners();
         resetTr();
         form.hidden = true;
+      }
+    } else if (form.dataset.form === 'wf-orch') {
+      if (!form.message.value.trim()) return void (submit.disabled = false);
+      const sent = form.message.value;
+      ok = await act('orchestrator.say', { id: form.dataset.id, text: withShots(form.message) });
+      if (ok) {
+        // What was typed while it was on its way stays.
+        if (form.message.value === sent) form.message.value = '';
+        orchDrafts.set(form.dataset.id, form.message.value);
+        shots.delete(form.message.dataset.shots);
+        drawShots(form.message.dataset.shots);
       }
     } else if (form.dataset.form === 'wf-plan') {
       ok = await act('workflow.planChange', { id: form.dataset.id, change: form.change.value }, 'Sent to the agent');

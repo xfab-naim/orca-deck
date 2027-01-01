@@ -1057,3 +1057,77 @@ form[data-form="wf-answer"] .foot > .dim { flex: 1 0 100%; } /* the hint above, 
 .mic-note { color: var(--dim); font-size: 12.5px; }
 .mic-note:empty { display: none; }
 .ask-bar .mic-box { flex-direction: row-reverse; }
+
+/* ---- the orchestrator's conversation on a run ---- */
+.orc { margin-top: 12px; padding: 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 10px; font-size: 13px; }
+.orc-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.orc-head .dot { margin-top: 0; }
+.orc-hint { margin: 4px 0 0; }
+.orc-log { display: flex; flex-direction: column; gap: 10px; max-height: 340px; margin: 8px 0 0; padding: 4px 4px 4px 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.orc-msg { max-width: min(85%, 72ch); align-self: flex-start; }
+.orc-msg.me { align-self: flex-end; }
+.orc-who { margin-bottom: 2px; font-size: 12px; font-weight: 600; }
+.orc-who .dim { font-weight: 400; }
+.orc-msg.me .orc-who { text-align: right; }
+.orc-text { padding: 8px 12px; border-radius: 10px; background: var(--bg); overflow-wrap: anywhere; }
+.orc-text.plain { white-space: pre-wrap; }
+.orc-msg.me .orc-text { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
+.orc-msg.other .orc-text { padding: 2px 0; background: none; color: var(--dim); }
+.orc-text.md > :first-child { margin-top: 0; }
+.orc-text.md > :last-child { margin-bottom: 0; }
+.orc-text.md p, .orc-text.md ul, .orc-text.md ol { margin: 6px 0; }
+.orc-text.md ul, .orc-text.md ol { padding-left: 20px; }
+.orc-text.md pre { overflow-x: auto; }
+.orc-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--attn); border-radius: 8px; }
+.orc-ask p { margin: 2px 0 0; }
+.orc-acts { display: flex; gap: 6px; }
+.orc-form { display: flex; align-items: flex-end; gap: 8px; margin-top: 10px; }
+.orc-form textarea { flex: 1; min-width: 0; min-height: 34px; max-height: 160px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); resize: vertical; field-sizing: content; }
+
+/* ---- the Worktrees view ---- */
+.wt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 4px; font-size: 13px; }
+.wt-group h3 { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; }
+.wt-group h3 .wt-fold { font-size: 14px; font-weight: 600; color: var(--text); }
+.wt-group h3 .tb-count { margin-left: 0; }
+.wt ul { margin: 0; padding: 0; list-style: none; }
+.wt-fold { flex: none; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; }
+.wt-fold:hover { background: var(--chip); }
+.wt-row { display: flex; align-items: flex-start; gap: 10px; padding: 7px 8px; border-radius: 8px; }
+.wt-row:hover { background: var(--hover); }
+.wt-main { flex: 1; min-width: 0; }
+.wt-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.wt-name { max-width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+button.wt-name { cursor: pointer; }
+button.wt-name:hover { text-decoration: underline; }
+.wt-n { display: grid; place-items: center; min-width: 18px; height: 18px; border-radius: 5px; background: var(--chip); color: var(--dim); font-size: 11px; font-weight: 600; }
+.wt-sub { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--dim); font-size: 12.5px; }
+.wt-node.wt-attn > .wt-row .wt-state { color: var(--attn); font-weight: 600; }
+.wt-node.wt-bad > .wt-row .wt-state { color: var(--bad); font-weight: 600; }
+.wt-node.wt-working > .wt-row .wt-state { color: var(--working); }
+.wt-branch { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+.wt .dot.bad { background: var(--bad); }
+.wt .dot.open { background: none; border: 2px solid var(--good); }
+.wt-agents { padding-left: 26px !important; }
+.wt-agent { display: flex; align-items: center; gap: 8px; width: 100%; padding: 3px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.wt-agent:hover { background: var(--hover); }
+.wt-agent .dot { width: 7px; height: 7px; margin: 0; }
+.wt-role { flex: none; font-weight: 600; }
+.wt-role.orch { color: var(--accent); }
+.wt-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.wt-agent .dim { flex: none; white-space: nowrap; }
+/* The lines of the tree: one down the side, one across to each worktree. */
+.wt-kids { margin-left: 12px !important; }
+.wt-kids > .wt-node { position: relative; padding-left: 20px; }
+.wt-kids > .wt-node::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--btn-line); }
+.wt-kids > .wt-node:last-child::before { bottom: auto; height: 18px; }
+.wt-kids > .wt-node::after { content: ''; position: absolute; left: 0; top: 18px; width: 18px; border-top: 1px solid var(--btn-line); }
+@media (max-width: 640px) {
+  .orc-msg { max-width: 95%; }
+  .wt-row { flex-wrap: wrap; }
+  .wt-kids { margin-left: 4px !important; }
+  .wt-kids > .wt-node { padding-left: 14px; }
+  .wt-kids > .wt-node::after { width: 12px; }
+  .wt-agents { padding-left: 12px !important; }
+  .wt-agent .dim { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+  .wf-view { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

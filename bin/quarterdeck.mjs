@@ -601,6 +601,50 @@ async function check() {
   if (result.lane === 'back' || policy.problems.length) process.exit(1);
 }
 
+// ---- talking to a workflow's orchestrator --------------------------------------
+
+/**
+ * Used by the agents of a workflow through ~/.quarterdeck/bin/orchestrate, not by people:
+ *   orchestrate <workflow>[.<key>] status | read <run> [role] | message <run> [--to role] TEXT | do <run> ACTION [TEXT] | ask --run <run> --from <role> TEXT
+ * Text can also come on standard input.
+ */
+async function orchestrate() {
+  const words = [];
+  const given = {};
+  for (let index = 0; index < rest.length; index++) {
+    if (['--to', '--from', '--run'].includes(rest[index])) given[rest[index].slice(2)] = rest[++index];
+    else words.push(rest[index]);
+  }
+  const [who, verb, ...more] = words;
+  if (!who || !verb) fail('Usage: orchestrate <workflow> status | read | message | do | ask');
+  const named = { read: 2, message: 1, do: 2 }[verb] || 0;
+  const args = more.slice(0, named);
+  let text = more.slice(named).join(' ');
+  if ((!text || text === '-') && !process.stdin.isTTY && ['message', 'do', 'ask'].includes(verb)) text = await standardInput();
+  const page = await fetch(address()).then((reply) => reply.text(), () => fail(`Quarterdeck does not answer on ${address()}`));
+  const token = page.match(/name="deck-token" content="([0-9a-f]+)"/)?.[1];
+  if (!token) fail(`What answers on ${address()} is not Quarterdeck`);
+  const reply = await fetch(`${address()}/api/orchestrate`, { method: 'POST', headers: { 'x-deck-token': token, 'content-type': 'application/json' }, body: JSON.stringify({ who, command: verb, args, text, ...given }) });
+  const answer = await reply.json();
+  if (!reply.ok) fail(answer.error);
+  console.log(answer.text);
+}
+
+/** What was piped in; nothing when the input is open but silent, as in some agents' shells. */
+function standardInput() {
+  return new Promise((resolve) => {
+    let text = '';
+    const silent = setTimeout(() => (process.stdin.destroy(), resolve(text)), 2000);
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => {
+      clearTimeout(silent);
+      text += chunk;
+    });
+    process.stdin.on('end', () => (clearTimeout(silent), resolve(text)));
+    process.stdin.on('error', () => (clearTimeout(silent), resolve(text)));
+  });
+}
+
 // ---- dispatch -----------------------------------------------------------------
 
 const COMMANDS = {
@@ -633,6 +677,7 @@ const COMMANDS = {
   app: macApp,
   autostart,
   check,
+  orchestrate,
 };
 const alias = { '--help': 'help', '-h': 'help', '--version': 'version', '-v': 'version' };
 const chosen = COMMANDS[alias[command] || command];
