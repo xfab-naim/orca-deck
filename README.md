@@ -142,7 +142,11 @@ Text fields are left out, so selecting words in one to retype them does not repl
 
 ## Dictation
 
-Five text boxes have a microphone button: the new task, the assistant bar, "What to change in the plan" and "What went wrong, or your question" on a run, and the answers in the questions dialog. Press it and speak; press it again, or Escape, to stop. Each finished phrase is put in at the cursor, with capitals and punctuation, for you to edit. Dictation never sends anything by itself. In the [Mac app](#mac-app), macOS asks for the microphone the first time you dictate.
+Five text boxes have a microphone button: the new task, the assistant bar, "What to change in the plan" and "What went wrong, or your question" on a run, and the answers in the questions dialog. Press it and speak; press it again, or Escape, to stop. Each finished phrase is put in at the cursor, with capitals and punctuation, for you to edit. Dictation never sends anything by itself.
+
+**Control+M** does the same from the keyboard, in the browser and in the Mac app while Quarterdeck is the front window: it starts and stops dictation in the box you are typing in, or in the assistant bar when you are not in one.
+
+In the [Mac app](#mac-app), macOS asks for the microphone the first time you dictate.
 
 Recognition runs on the Mac that runs Quarterdeck, with [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (TelegramMessenger/TinyASR, Apache-2.0). The first press downloads the runtime and the model once, about 36 MB, into `<data folder>/speech`, from pinned versions checked by SHA-256. From the phone the sound goes to your own Mac over Tailscale and nowhere else. English only for now.
 
@@ -252,6 +256,10 @@ The bar above the pull request tabs switches it on: **Set up** (or **Settings**)
 - **Agent** and **Models**: tick any number of models and the pool takes them in turn, one per session. None ticked means the agent's own default. Model ids that are not listed can be typed in.
 - **Pull requests to review**: new ones not reviewed by you, ones changed since your review, or both; drafts only when ticked; optionally only some repositories (`owner/repo`). Each job starts the same `/review-pr` agent as the Review button.
 - **Your pull requests**: **Fix them**, and which problems: resolve conflicts, make CI green, address comments. Each job starts the same `/fix-pr` agent as the fix button, on the pull request's own branch.
+- **Auto-approve**: a switch with its own rules. When a review from here finds nothing, the pull request is approved as you as soon as all is well, with a line saying the review loop gave the approval. It works only while the loop is on, and never on a dry run.
+  - **Always:** the review covers the latest commit, CI is not failing or running, there are no conflicts, it is not a draft and your own comments are resolved.
+  - **Rules you can add**, each of which only makes it stricter: CI checks must exist; nobody else requested changes (on from the start); everyone's threads resolved; leave sensitive files to me (CI workflows, sign-in, permissions, billing, secrets, migrations, Docker and `.env` files); most changed lines and files; only these authors or never these; only into these branches (`release/*` works); paths left to you, one per line (`infra/`, `**/*.sql`).
+  - The dialog lists in words when a pull request is approved. The activity log names the rule that holds one back; if the changed files cannot be read, it is not approved. **Stop all merging** on the [Pipeline](docs/delivery-pipeline.md) page stops these approvals too.
 - **Dry run**: the review agents show their findings in their sessions and post nothing; fixes are skipped, since a fix pushes code.
 
 - **By hand:** while the loop is on, **Review**, **Re-review**, **Review a pull request** and the fix button do not start an agent at once: the job joins the queue ahead of the loop's own jobs (behind others you asked for), keeps the agent, model and dry run you chose, and the button shows `Queued #n`. It replaces the loop's job for the same pull request, and a pass never moves it. With the loop off they start at once, as before.

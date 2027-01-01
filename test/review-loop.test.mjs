@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approvable, DEFAULTS, MAX_FIX_TRIES, ReviewLoop, cleanSettings, pickJobs } from '../lib/review-loop.mjs';
+import { approvable, approveBody, APPROVE_RULES, cleanRules, DEFAULTS, MAX_FIX_TRIES, pathHold, ReviewLoop, cleanSettings, pickJobs } from '../lib/review-loop.mjs';
 
 const pr = (number, extra = {}) => ({ key: `acme/web#${number}`, repo: 'acme/web', number, title: `PR ${number}`, role: 'reviewer', status: 'needs_review', isDraft: false, head: `sha${number}`, updatedAt: `2026-12-0${number}T10:00:00Z`, ...extra });
 const file = () => join(mkdtempSync(join(tmpdir(), 'deck-loop-')), 'loop.json');
@@ -355,4 +355,112 @@ test('a pass approves a pull request waiting on its author when the loop reviewe
   prs[4] = { ...prs[4], checks: 'SUCCESS' };
   await loop.approveReady();
   assert.deepEqual(approved, ['acme/web#1', 'acme/web#5']);
+});
+
+// ---- the user's own approval rules ----
+
+const clean7 = { oid: 'sha7', state: 'COMMENTED', inline: 0, outside: false };
+
+test('approval rules are checked, merged and filled in for settings saved before they existed', () => {
+  assert.deepEqual(cleanSettings({}, { autoApprove: true }).approveRules, { ...APPROVE_RULES });
+  const first = cleanSettings({ approveRules: { maxLines: '400', authors: '@Ann, dependabot[bot]', paths: ' infra/ \n\n**/*.sql ' } });
+  assert.deepEqual([first.approveRules.maxLines, first.approveRules.authors, first.approveRules.paths], [400, ['ann', 'dependabot'], 'infra/\n**/*.sql']);
+  const second = cleanSettings({ approveRules: { sensitive: true } }, first);
+  assert.equal(second.approveRules.maxLines, 400, 'rules not given stay');
+  assert.equal(cleanSettings({ enabled: true }, second).approveRules.sensitive, true);
+  assert.equal(cleanRules({ maxLines: '' }, second.approveRules).maxLines, null);
+  assert.equal(APPROVE_RULES.maxLines, null, 'the defaults are not changed');
+  assert.throws(() => cleanRules({ maxLines: 0 }), /whole number from 1/);
+  assert.throws(() => cleanRules({ maxFiles: 'many' }), /whole number from 1/);
+  assert.throws(() => cleanRules({ authors: 'a;b' }), /not a GitHub login/);
+  assert.throws(() => cleanRules({ bases: 'a$b' }), /not a branch name/);
+  assert.throws(() => cleanRules({ maxLine: 3 }), /no approval rule "maxLine"/);
+  assert.throws(() => cleanRules('all'), /must be an object/);
+});
+
+test('each rule holds back what it names and nothing else', () => {
+  const why = (rules, extra) => approvable(ready({ author: 'Ann', base: 'main', additions: 300, deletions: 101, files: 9, ...extra }), 'sha7', rules);
+  assert.equal(why({}), null);
+  assert.match(why({ maxLines: 400 }).why, /401 changed lines, and your limit is 400/);
+  assert.equal(why({ maxLines: 401 }), null);
+  assert.match(why({ maxFiles: 8 }).why, /9 changed files/);
+  assert.equal(why({ maxFiles: 9 }), null);
+  assert.match(why({ authors: ['bob'] }).why, /not Ann/);
+  assert.equal(why({ authors: ['ann'] }), null);
+  assert.match(why({ skipAuthors: ['ann'] }).why, /by Ann/);
+  assert.match(why({ bases: ['release/*'] }).why, /goes into main/);
+  assert.equal(why({ bases: ['release/*'] }, { base: 'release/2.1' }), null);
+  assert.match(why({ bases: ['main'] }, { base: 'main-old' }).why, /main-old/);
+  assert.match(why({ needCi: true }, { checks: null }).why, /no CI/);
+  assert.match(why({}, { otherReviews: [{ author: 'cy', state: 'CHANGES_REQUESTED' }] }).why, /cy requested changes/);
+  assert.equal(why({ noChangesRequested: false }, { otherReviews: [{ author: 'cy', state: 'CHANGES_REQUESTED' }] }), null);
+  assert.match(why({ allThreads: true }, { allThreads: { total: 3, resolved: 1 } }).why, /2 review threads are/);
+  assert.equal(why({}, { allThreads: { total: 3, resolved: 1 } }), null);
+  assert.equal(why({ maxLines: 1 }).rule, true);
+  // No rule lifts a fixed condition.
+  assert.match(why({ needCi: false }, { checks: 'FAILURE' }).why, /failing/);
+});
+
+test('paths left to the user', () => {
+  assert.equal(pathHold(['src/a.js'], { sensitive: true, paths: 'infra/' }), null);
+  assert.match(pathHold(['src/a.js', 'infra/main.tf'], { paths: 'infra/' }), /infra\/main\.tf/);
+  assert.match(pathHold(['db/deep/x.sql'], { paths: '**/*.sql' }), /x\.sql/);
+  assert.match(pathHold(['.github/workflows/ci.yml'], { sensitive: true, paths: '' }), /ci\.yml/);
+  assert.equal(pathHold(['.github/workflows/ci.yml'], { sensitive: false, paths: '# a note' }), null);
+});
+
+test('the changed files are read once per commit; a path left to the user holds it back until the rules change', async () => {
+  const state = { pr: ready() };
+  const { loop, approved } = approver(state, clean7, { approveRules: { paths: 'infra/' } });
+  let reads = 0;
+  loop.hooks.paths = async () => {
+    reads += 1;
+    return ['infra/main.tf'];
+  };
+  await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
+  await loop.tick();
+  await loop.tick();
+  assert.equal(approved.length, 0);
+  assert.equal(reads, 1);
+  assert.equal(loop.log.filter((entry) => entry.type === 'approve-wait').length, 1, 'logged once');
+  assert.match(loop.log[0].text, /not approved: it changes infra\/main\.tf/);
+  loop.configure({ approveRules: { paths: 'docs/' } });
+  loop.nextAt = null;
+  await loop.tick();
+  assert.equal(approved.length, 1);
+});
+
+test('when the changed files cannot be read, nothing is approved and GitHub is not asked every tick', async () => {
+  const { loop, approved } = approver({ pr: ready() }, clean7, { approveRules: { sensitive: true } });
+  let reads = 0;
+  loop.hooks.paths = async () => {
+    reads += 1;
+    throw new Error('HTTP 502');
+  };
+  await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
+  await loop.tick();
+  assert.deepEqual([approved.length, reads], [0, 1]);
+  assert.match(loop.log[0].text, /could not be read \(HTTP 502\)/);
+  loop.paths['acme/web#7'].at -= 6 * 60_000;
+  loop.hooks.paths = async () => ['src/a.js'];
+  await loop.tick();
+  assert.equal(approved.length, 1);
+});
+
+test('new commits or a switch turned off while the files are read stop the approval', async () => {
+  for (const change of [(loop, state) => (state.pr = ready({ head: 'sha8' })), (loop) => loop.configure({ autoApprove: false })]) {
+    const state = { pr: ready() };
+    const { loop, approved } = approver(state, clean7, { approveRules: { sensitive: true } });
+    loop.hooks.paths = async () => {
+      change(loop, state);
+      return ['src/a.js'];
+    };
+    await loop.reviewed({ key: 'acme/web#7', status: 'posted' });
+    assert.equal(approved.length, 0);
+  }
+});
+
+test('the approval says only what was checked', () => {
+  assert.match(approveBody(ready(), APPROVE_RULES), /CI is green.*earlier comments are resolved/);
+  assert.match(approveBody(ready({ checks: null }), { ...APPROVE_RULES, allThreads: true }), /no CI checks.*every review thread is resolved/);
 });

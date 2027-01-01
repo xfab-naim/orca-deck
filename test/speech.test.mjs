@@ -260,3 +260,15 @@ test('a refused microphone names System Settings in the Mac app and the browser 
   assert.equal(deniedMessage(`${safari} Version/18.0 Safari/605.1.15`), browser);
   assert.equal(deniedMessage(undefined), browser);
 });
+
+test('Control+M, and only that, is the dictation shortcut', async () => {
+  const { isShortcut } = await import('../public/speech.js');
+  const press = (extra) => isShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: 'm', code: 'KeyM', ...extra });
+  assert.equal(press(), true);
+  assert.equal(press({ key: 'M' }), true, 'caps lock');
+  assert.equal(press({ key: 'Enter' }), true, 'reported as Return');
+  assert.equal(press({ key: 'Enter', code: 'Enter' }), false, 'Control+Return');
+  assert.equal(press({ key: 'x' }), false, 'another letter on that key');
+  for (const other of ['metaKey', 'altKey', 'shiftKey']) assert.equal(press({ [other]: true }), false, other);
+  assert.equal(press({ ctrlKey: false }), false);
+});

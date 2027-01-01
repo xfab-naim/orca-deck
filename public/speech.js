@@ -38,7 +38,11 @@ export function insertText(value, start, end, phrase, oneLine = false) {
 
 /** The button and its note, to put after a text box. `key` names the box across redraws of the page. */
 export const micHtml = (key) =>
-  `<span class="mic-box" data-mic="${String(key).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}"><button type="button" class="mic" aria-label="Dictate" aria-pressed="false" title="Dictate: speak instead of typing"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 10.5A2.5 2.5 0 0 0 10.5 8V3.5a2.5 2.5 0 0 0-5 0V8A2.5 2.5 0 0 0 8 10.5Zm4-2.5a4 4 0 0 1-8 0H2.8a5.2 5.2 0 0 0 4.6 5.16V15h1.2v-1.84A5.2 5.2 0 0 0 13.2 8H12Z"/></svg></button><span class="mic-note" role="status"></span></span>`;
+  `<span class="mic-box" data-mic="${String(key).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}"><button type="button" class="mic" aria-label="Dictate" aria-pressed="false" title="Dictate: speak instead of typing (Control+M)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 10.5A2.5 2.5 0 0 0 10.5 8V3.5a2.5 2.5 0 0 0-5 0V8A2.5 2.5 0 0 0 8 10.5Zm4-2.5a4 4 0 0 1-8 0H2.8a5.2 5.2 0 0 0 4.6 5.16V15h1.2v-1.84A5.2 5.2 0 0 0 13.2 8H12Z"/></svg></button><span class="mic-note" role="status"></span></span>`;
+
+/** Whether a key press is Control+M with nothing else held. `code` covers a browser that reports it as Return. */
+export const isShortcut = (event) =>
+  event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && (event.key?.toLowerCase() === 'm' || (event.code === 'KeyM' && !/^[a-z]$/i.test(event.key || '')));
 
 /** What to say when the microphone is refused. The Quarterdeck Mac app ends its user agent in "Quarterdeck"; there the permission is the app's, in System Settings. */
 export const deniedMessage = (userAgent) =>
@@ -83,6 +87,21 @@ function sync() {
     if (box.firstElementChild.getAttribute('aria-pressed') !== pressed) box.firstElementChild.setAttribute('aria-pressed', pressed);
     if (note.textContent !== (mine ? shown.text : '')) note.textContent = mine ? shown.text : '';
   }
+}
+
+/**
+ * The box Control+M is for: the one being typed in, else the one that is recording (to stop it), else the
+ * first one in an open dialog, else the assistant's. Null when that one cannot be seen.
+ */
+function shortcutBox() {
+  const keys = [...document.querySelectorAll('.mic-box')].map((box) => box.dataset.mic).filter((key) => visible(fieldOf(key)));
+  const dialog = document.querySelector('dialog[open]');
+  return (
+    keys.find((key) => fieldOf(key) === document.activeElement)
+    ?? active?.key
+    ?? keys.find((key) => (dialog ? dialog.contains(fieldOf(key)) : key === 'ask'))
+    ?? null
+  );
 }
 
 /** Lets the microphone go, so the browser's recording sign goes away. */
@@ -217,10 +236,7 @@ export function initDictation(call) {
   document.querySelector('#askInput').insertAdjacentHTML('afterend', micHtml('ask'));
   document.querySelector('#wfTask').insertAdjacentHTML('afterend', micHtml('task'));
   setDictation(true);
-  document.addEventListener('click', async (event) => {
-    const box = event.target.closest?.('.mic')?.parentElement;
-    if (!box) return;
-    const key = box.dataset.mic;
+  const press = async (key) => {
     // The box that is recording, or the one waiting to: pressed again, nothing starts. Escape takes the wait back too.
     next = active?.key === key || (waiting && next === key) ? null : key;
     if (waiting) return;
@@ -229,7 +245,23 @@ export function initDictation(call) {
     waiting = false;
     if (next && !active && !document.body.classList.contains('no-mic')) start(next);
     next = null;
+  };
+  document.addEventListener('click', (event) => {
+    const box = event.target.closest?.('.mic')?.parentElement;
+    if (box) press(box.dataset.mic);
   });
+  // Control+M, the same as the button of the box being typed in. It is taken before anything else sees it,
+  // since macOS also reads Control+M as Return.
+  document.addEventListener('keydown', (event) => {
+    if (!isShortcut(event) || document.body.classList.contains('no-mic')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return;
+    const key = shortcutBox();
+    if (!key) return;
+    if (active?.key !== key) fieldOf(key).focus(); // the words go in at its cursor
+    press(key);
+  }, true);
   // The button never takes the focus: the box keeps its cursor, and the assistant bar does not shift under the pointer.
   document.addEventListener('mousedown', (event) => event.target.closest?.('.mic') && event.preventDefault());
   // Escape stops the recording and nothing else: it must not close the questions dialog.

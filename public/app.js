@@ -455,7 +455,7 @@ function renderLoop() {
     `pass every <b>${set.intervalMinutes}m</b>`,
     `<b>${esc(agent)}</b> · ${esc(models)}`,
     set.fixMine && !set.dryRun ? `fix mine: <b>${esc(set.fixKinds.join(', '))}</b>` : '',
-    set.autoApprove && !set.dryRun ? 'approves when all is well' : '',
+    set.autoApprove && !set.dryRun ? `<span title="${esc(approveWords(set.approveRules).join('\n'))}">auto-approve <b>on</b></span>` : '',
     set.dryRun ? '<b class="warn">dry run</b>' : '',
     set.repos.length ? `${esc(set.repos.join(', '))}` : '',
   ].filter(Boolean);
@@ -534,8 +534,7 @@ function openLoop() {
     <div class="rl-chips"><label class="rl-chip"><input type="checkbox" name="fixMine"${set.fixMine ? ' checked' : ''}> Fix them</label>
       ${Object.entries(FIX_WORDS).map(([id, text]) => `<label class="rl-chip"><input type="checkbox" name="fixKind" value="${id}"${set.fixKinds.includes(id) ? ' checked' : ''}> ${text}</label>`).join('')}</div>
     <small class="dim">Each pull request is fixed at most 3 times by the loop until nothing is left to fix. Skipped on a dry run, since a fix pushes code.</small>
-    <label class="check"><input type="checkbox" name="autoApprove"${set.autoApprove ? ' checked' : ''}> Approve a pull request when all is well: a review from here found nothing, CI is green, there are no conflicts and every comment you left is resolved</label>
-    <small class="dim">The approval is posted as you, with a line saying the review loop approved it. Skipped on a dry run.</small>
+    ${approveHtml(set)}
     <label>Only these repositories <span class="dim">· owner/repo, comma separated; empty means all</span>
       <input name="repos" value="${esc(set.repos.join(', '))}" placeholder="acme/shop-web, acme/api" autocomplete="off" spellcheck="false"></label>
     <label class="check"><input type="checkbox" name="dryRun"${set.dryRun ? ' checked' : ''}> Dry run: the agent shows its findings in its session and posts nothing</label>
@@ -544,6 +543,51 @@ function openLoop() {
   </form>`;
   dialog.showModal();
   loopPlan(dialog.querySelector('form'));
+}
+
+/** The auto-approve switch of the settings dialog, with its rules. */
+function approveHtml(set) {
+  const rules = set.approveRules;
+  const chip = (name, on, text) => `<label class="rl-chip"><input type="checkbox" name="${name}"${on ? ' checked' : ''}> ${text}</label>`;
+  const text = (name, label, value, placeholder) => `<label>${label}<input name="${name}" value="${esc(value.join(', '))}" placeholder="${placeholder}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
+  return `<label class="rl-switch"><input type="checkbox" name="autoApprove" role="switch"${set.autoApprove ? ' checked' : ''}><span class="rl-track" aria-hidden="true"></span><span class="rl-say"><b>Auto-approve</b><small class="rl-on">On: a clean pull request that meets the rules below is approved as you</small><small class="rl-off">Off: every approval is yours to give</small></span></label>
+    <fieldset class="rl-rules" id="approveRules">
+      <legend>Approval rules</legend>
+      <p class="dim"><b>Always:</b> a review from here found nothing on the latest commit, CI is not failing or running, no conflicts, not a draft, your own comments resolved. The rules below only make it stricter.</p>
+      <div class="rl-chips">${chip('apNeedCi', rules.needCi, 'CI checks must exist')}${chip('apNoChanges', rules.noChangesRequested, 'Nobody else requested changes')}${chip('apAllThreads', rules.allThreads, "Everyone's threads resolved")}${chip('apSensitive', rules.sensitive, 'Leave sensitive files to me')}</div>
+      <small>Sensitive files: CI workflows, sign-in, permissions, billing, secrets, migrations, Docker and .env files.</small>
+      <div class="rl-grid">
+        <label>Most changed lines<input type="number" name="apMaxLines" min="1" step="1" value="${rules.maxLines ?? ''}" placeholder="no limit"></label>
+        <label>Most changed files<input type="number" name="apMaxFiles" min="1" step="1" value="${rules.maxFiles ?? ''}" placeholder="no limit"></label>
+        ${text('apAuthors', 'Only these authors', rules.authors, 'anyone')}
+        ${text('apSkipAuthors', 'Never these authors', rules.skipAuthors, 'dependabot, renovate')}
+      </div>
+      ${text('apBases', 'Only into these branches', rules.bases, 'any branch; for example main, release/*')}
+      <label>Leave these paths to me <span class="dim">· one per line; * within a folder, ** across folders, a folder ends in /</span>
+        <textarea name="apPaths" rows="3" placeholder="infra/&#10;**/*.sql" spellcheck="false">${esc(rules.paths)}</textarea></label>
+      <div class="plan" id="approvePlan"></div>
+      <small>The approval carries a line saying the review loop gave it. The activity log names the rule that holds one back.</small>
+    </fieldset>`;
+}
+
+/** The approval rules as a list of plain conditions. Takes them as saved or as typed in the dialog. */
+function approveWords(rules) {
+  const names = (value) => (Array.isArray(value) ? value : String(value || '').split(/[\s,]+/)).filter(Boolean).join(', ');
+  const paths = String(rules.paths || '').split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
+  const left = [rules.sensitive ? 'sensitive files' : '', ...paths].filter(Boolean).join(', ');
+  return [
+    'a review from here found nothing on its latest commit',
+    `CI is green${rules.needCi ? '' : ', or the repository has none'}`,
+    'it has no conflicts and is not a draft',
+    rules.allThreads ? 'every review thread is resolved' : 'your comments are resolved',
+    rules.noChangesRequested ? 'nobody else requested changes' : '',
+    rules.maxLines ? `it changes at most ${rules.maxLines} lines` : '',
+    rules.maxFiles ? `it changes at most ${rules.maxFiles} files` : '',
+    names(rules.authors) ? `its author is one of: ${names(rules.authors)}` : '',
+    names(rules.skipAuthors) ? `its author is not: ${names(rules.skipAuthors)}` : '',
+    names(rules.bases) ? `it goes into: ${names(rules.bases)}` : '',
+    left ? `it does not touch: ${left}` : '',
+  ].filter(Boolean);
 }
 
 /** Reads the settings dialog. */
@@ -563,12 +607,28 @@ function loopSettingsOf(form) {
     fixMine: form.fixMine.checked,
     fixKinds: ticked('fixKind'),
     autoApprove: form.autoApprove.checked,
+    approveRules: {
+      needCi: form.apNeedCi.checked,
+      allThreads: form.apAllThreads.checked,
+      noChangesRequested: form.apNoChanges.checked,
+      sensitive: form.apSensitive.checked,
+      maxLines: form.apMaxLines.value,
+      maxFiles: form.apMaxFiles.value,
+      authors: form.apAuthors.value,
+      skipAuthors: form.apSkipAuthors.value,
+      bases: form.apBases.value,
+      paths: form.apPaths.value,
+    },
   };
 }
 
 /** What a pass would do with the settings in the dialog, as the command each agent runs. */
 function loopPlan(form) {
   const set = loopSettingsOf(form);
+  // A disabled field is not checked by the browser, so a bad number in the closed rules cannot block Save.
+  $('#approveRules').disabled = !set.autoApprove;
+  $('#approveRules').hidden = !set.autoApprove;
+  $('#approvePlan').innerHTML = `${!set.enabled ? '<b class="warn">The review loop is off, so nothing is approved until you switch it on.</b> ' : set.dryRun ? '<b class="warn">Dry run: nothing is approved.</b> ' : ''}A pull request is approved when:<ul>${approveWords(set.approveRules).map((words) => `<li>${esc(words)}</li>`).join('')}</ul>`;
   const first = set.models[0] ? ` --model ${set.models[0]}` : '';
   $('#loopPlan').innerHTML = set.enabled
     ? `Every <b>${set.intervalMinutes || '?'} min</b> a pass fills the queue; a pool of <b>${set.maxSessions || '?'}</b> works through it, each job once no session is active in its pull request's worktree:<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} … /review-pr &lt;pr url&gt; --repo &lt;owner/repo&gt;${set.dryRun ? ' --dry-run' : ''}</code>${set.fixMine && !set.dryRun && set.fixKinds.length ? `<br><code>orca agent launch --agent ${esc(set.agent)}${esc(first)} --worktree &lt;your pr's branch&gt; … /fix-pr &lt;pr url&gt; ${set.fixKinds.map((kind) => `--${kind}`).join(' ')}</code>` : ''}`
@@ -3240,6 +3300,7 @@ document.addEventListener('submit', async (event) => {
   }
   if (form.dataset.form === 'review-loop') {
     const settings = loopSettingsOf(form);
+    if (!settings.autoApprove) delete settings.approveRules; // the closed rules stay as they were saved
     if (await act('reviewLoop.save', { settings }, settings.enabled ? 'Review loop on' : 'Review loop off')) {
       dialog.close();
       readLive();

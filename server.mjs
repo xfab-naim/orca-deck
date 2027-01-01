@@ -13,7 +13,7 @@ import { closeSession, harnesses, launchArgs, orca, runnerFrom, skillPrompt, sna
 import { DeliveryState, LEVELS, TYPES, gate, isLooser, measures, policyOf, preview } from './lib/delivery.mjs';
 import { Board } from './lib/board.mjs';
 import { Pipeline } from './lib/pipeline.mjs';
-import { GH, approve, latestReviewFindings, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
+import { GH, approve, changedPaths, latestReviewFindings, lookupPullRequest, myLatestReview, pullRequests, reviewsSince } from './lib/github.mjs';
 import { Lifecycle } from './lib/lifecycle.mjs';
 import { Workflows } from './lib/workflow.mjs';
 import { Orchestrators, writeCommand } from './lib/orchestrator.mjs';
@@ -702,6 +702,7 @@ const reviewLoop = new ReviewLoop(join(HOME, 'review-loop.json'), {
   lookup: (key) => findPr(key) || null,
   discarded: () => discarded,
   findings: ({ key }) => latestReviewFindings(key),
+  paths: (pr) => changedPaths(pr.repo, pr.number, pr.files),
   async approve(pr, body) {
     if (delivery.stopped) throw new Error('all automatic merging and approving is stopped on the Pipeline page');
     await approve(pr.repo, pr.number, body);
