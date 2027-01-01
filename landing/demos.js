@@ -22,11 +22,11 @@
   // ---- hero: one task, from a sentence to a pull request that is ready ---------------
 
   const STEPS = [['understand', 'Understand'], ['setup', 'Set up'], ['build', 'Build'], ['selftest', 'Self-test'], ['manual', 'Manual test'], ['pr', 'Draft PR'], ['hunt', 'Bug hunt'], ['fix', 'Fix bugs'], ['ready', 'Ready']];
-  const stepNode = ([id, name]) => `<div class="nd" data-k="n-${id}">${ic()}<b>${name}</b><small data-k="t-${id}"></small></div>`;
+  const stepNode = ([id, name]) => `<div class="nd" data-k="n-${id}"><div>${ic()}<small data-k="t-${id}"></small></div><b>${name}</b></div>`;
 
   scene('hero', {
     w: 600,
-    h: 372,
+    h: 448,
     hold: 4200,
     html: `
       <div class="new">
@@ -38,7 +38,11 @@
         <div class="line"><b class="ttl">Add CSV export to the orders page</b>${tag('shop')}${tag('feat/csv-export', 'mono')}<span class="grow"></span><span data-k="risk"></span></div>
         <div class="line prog"><b data-k="pct">0%</b><span data-k="where">Step 1 of 8: Understand</span><span class="grow"></span><span class="dim"><span data-k="time">0m</span> · <span data-k="tok">0k</span> tokens</span></div>
         <div class="bar"><i data-k="bar"></i></div>
-        <div class="gr">${STEPS.slice(0, 6).map(stepNode).join('')}<div class="lp"><em data-k="round">loop until no bugs</em>${STEPS.slice(6, 8).map(stepNode).join('')}</div>${stepNode(STEPS[8])}</div>
+        <div class="gr">
+          <div class="gr-r">${STEPS.slice(0, 5).map(stepNode).join('')}</div>
+          <svg class="turn" data-k="turn" viewBox="0 0 540 36" aria-hidden="true"><path d="M491.6 0V4Q491.6 10 485.6 10H54.4Q48.4 10 48.4 16V36"/><path class="fill" pathLength="1" d="M491.6 0V4Q491.6 10 485.6 10H54.4Q48.4 10 48.4 16V36"/></svg>
+          <div class="gr-r">${stepNode(STEPS[5])}<div class="lp" data-k="lp"><em><i>↻</i><span data-k="round">loop until no bugs</span></em>${STEPS.slice(6, 8).map(stepNode).join('')}</div>${stepNode(STEPS[8])}</div>
+        </div>
         <div class="nowbox"><span class="dot work" data-k="dot"></span><b data-k="now-t">Understanding</b><span class="dim" data-k="now-d"></span></div>
       </div>`,
     async play(t) {
@@ -81,15 +85,22 @@
       await run('build', 3, 'Building', ['Edit src/orders/export.ts', 'Edit src/orders/OrdersPage.tsx', 'Run src/orders/export.test.ts'], '14m', '19m', 1.1e6);
       await run('selftest', 4, 'Testing in the app', ['A subagent clicks through the app', '4 screenshots taken'], '6m', '25m', 1.4e6);
       await run('manual', 5, 'Your turn', ['3 tests to follow by hand', 'You ticked 3 of 3'], 'you', '25m', 1.4e6);
+      t.on(k('turn'));
+      await t.wait(450);
       await run('pr', 6, 'Opening the pull request', ['Draft #418 with testing, risk, how to revert'], '1m', '26m', 1.5e6);
       t.set(k('risk'), tag('low risk', 'good'));
+      t.on(k('lp'), 'live');
       t.text(k('round'), 'round 1 of 3');
       await run('hunt', 7, 'Hunting for bugs', ['Two hunters and a sceptic', '1 important bug, 2 nits'], '7m', '33m', 2.1e6);
       await run('fix', 7, 'Fixing', ['Escaped commas in the CSV writer', 'Pushed, CI is green'], '5m', '38m', 2.4e6);
       state('hunt', 'work');
+      t.on(k('lp'), 'again');
       t.text(k('round'), 'round 2 of 3');
       t.text(k('t-hunt'), '');
       await run('hunt', 7, 'Hunting again', ['Only what changed since round 1', 'Nothing found'], '4m', '42m', 2.6e6);
+      t.off(k('lp'), 'live');
+      t.on(k('lp'), 'clean');
+      t.text(k('round'), 'round 2: nothing found');
       await run('ready', 8, 'Finishing', ['Marked ready for review'], '1m', '43m', 2.7e6);
       t.$(k('dot')).className = 'dot good';
       t.text(k('now-t'), 'Ready for review');
