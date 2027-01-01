@@ -11,6 +11,7 @@ version and the commit you have. Changes on `main` that are not released yet are
 ## Unreleased
 
 ### Added
+- **A landing page**, in the `landing/` folder of the repository: one page with a small animated demo of every feature, for people who have not used the dashboard yet. Open `landing/index.html` in a browser to see it. It is not part of the installed package.
 - **Dictation**: a microphone button next to the new task box, the assistant box, the two feedback boxes of a run and the answers in the questions dialog. Press it and speak; each finished phrase goes in at the cursor, and nothing is sent for you. Recognition runs on your Mac with Telegram's TinyASR (Apache-2.0), downloaded once (about 36 MB) into the data folder and checked by SHA-256. Switch it off with `orca-deck config speech off`.
 
 - **Microphone in the Mac app.** The app may use the microphone for dictation: macOS asks once, the first time, and only the dashboard's own page gets it. `orca-deck app` rebuilds an app made before this by itself.

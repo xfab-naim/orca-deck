@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quarterdeck: coding agents, run like a pipeline</title>
+<meta name="description" content="A local dashboard that takes a task through eight fixed steps to a pull request that is ready for review, sorts the pull requests waiting on you, and has agents review and fix them. Runs on your machine, with no npm dependencies.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x2='1' y2='1'%3E%3Cstop stop-color='%237ad9cc'/%3E%3Cstop offset='1' stop-color='%2314857a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+<script defer src="engine.js"></script>
+<script defer src="demos.js"></script>
+</head>
+<body>
+<a class="skip" href="#workflow">Skip to the features</a>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top"><i></i>Quarterdeck</a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#workflow">Workflow</a>
+      <a href="#pipeline">Pipeline</a>
+      <a href="#reviews">Pull requests</a>
+      <a href="#agents">Agents</a>
+      <a href="#setup">Setup</a>
+      <a href="#start">Install</a>
+    </nav>
+    <div class="nav-tools">
+      <button class="ghost" type="button" data-pause aria-pressed="false"><i class="pause-ic"></i><span>Pause demos</span></button>
+      <a class="ghost solid" href="https://github.com/xfab-naim/orca-deck">GitHub</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <div class="wrap hero-main">
+    <div>
+      <p class="eyebrow">Local dashboard for coding agents</p>
+      <h1>Coding agents, run like a pipeline.</h1>
+      <p class="lead">Quarterdeck takes a task through eight fixed steps, from the first question to a pull request that is ready for review. One agent builds it, and a different one hunts for bugs in it. The same page sorts the pull requests waiting on you and has agents review and fix them. It all runs on your machine, through the <code>orca</code>, <code>gh</code> and <code>claude</code> command line tools.</p>
+      <div class="install">
+        <code><b>$ </b>npm install -g github:xfab-naim/orca-deck</code>
+        <button type="button" data-copy="npm install -g github:xfab-naim/orca-deck"><span>Copy</span></button>
+      </div>
+      <div class="hero-links">
+        <a href="#workflow">See every feature at work</a>
+        <a href="#start">What you need to run it</a>
+      </div>
+    </div>
+    <div class="demo" data-demo="hero" data-label="127.0.0.1:4517 · task workflow" data-max="1.06" data-alt="Animated demo: a task is typed in, then runs through understand, set up, build, self-test, manual test, draft pull request, two rounds of bug hunt and fix, and ends ready for review."></div>
+  </div>
+  <div class="wrap">
+    <div class="facts">
+      <div><b>0 dependencies</b><span>Plain Node 20 or newer. No npm packages.</span></div>
+      <div><b>127.0.0.1</b><span>It listens on your machine and nowhere else.</span></div>
+      <div><b>8 fixed steps</b><span>The same pipeline for every task.</span></div>
+      <div><b>Your agents</b><span>Claude Code, Codex, Cursor or opencode.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 01 -->
+<section class="part" id="workflow">
+  <div class="wrap">
+    <div class="sec-h">
+      <p class="eyebrow">01 · Task workflow</p>
+      <h2>From a sentence to a pull request you can trust</h2>
+      <p>Every task goes through the same steps. Each step is an agent session of its own; the dashboard starts them, reads their results and passes the work on. You step in where judgement is needed, and nowhere else.</p>
+    </div>
+
+    <article class="feature" data-feature>
+      <div class="copy">
+        <p class="kicker">Understand</p>
+        <h3>It asks before it builds</h3>
+        <p>The first agent reads the code and asks what it cannot work out. Its questions come with answers to pick, the recommended ones tagged. Then it writes a spec and a plan: the files that change, the order of work, the risks, and how the work will be proven.</p>
+        <ol class="steps">
+          <li>The agent's questions pop up on the page.</li>
+          <li>Pick answers, type your own, or take the recommended ones in one click.</li>
+          <li>It writes the spec and the plan.</li>
+          <li>Approve, or ask for changes in plain words. Nothing is built before that.</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="questions" data-label="task workflow · questions and plan" data-alt="Animated demo: two questions with options are answered, then a spec and a plan appear and are approved."></div>
+    </article>
+
+    <article class="feature flip" data-feature>
+      <div class="copy">
+        <p class="kicker">Build</p>
+        <h3>A bug fix starts with a test that fails</h3>
+        <p>For a bug, the builder first commits a test that fails. The dashboard compares every later commit with that one. If the test's lines were edited or removed instead of the code being fixed, the work goes back.</p>
+        <ol class="steps">
+          <li>The builder commits a failing test before any fix.</li>
+          <li>A commit that changes the test instead of the code is caught and sent back.</li>
+          <li>The code is fixed, and the same test passes.</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="failtest" data-label="task workflow · build" data-alt="Animated demo: a failing test is committed, a commit that edits the test is rejected, then a real fix makes the unchanged test pass."></div>
+    </article>
+
+    <article class="feature" data-feature>
+      <div class="copy">
+        <p class="kicker">Self-test and manual test</p>
+        <h3>Tested through the app, then by you</h3>
+        <p>A subagent drives the app as a user would and takes a screenshot of each screen the change touches. Then you get a checklist written to be followed without guessing: steps to reproduce, steps to test, the exact commands to paste, and what passing looks like.</p>
+        <ol class="steps">
+          <li>Each test says how to get there and what to check.</li>
+          <li>Commands come in a block with a Copy button.</li>
+          <li>Tick a test, or send a problem back to the builder.</li>
+          <li>Every test ticked: the pull request opens.</li>
+        </ol>
+        <p class="fact">Rather not? Skip manual testing for one run, or for a whole project.</p>
+      </div>
+      <div class="demo" data-demo="manual" data-label="task workflow · manual test" data-alt="Animated demo: a checklist of three manual tests; a command is copied, two tests are ticked, a problem is sent back to the builder, and the last test is ticked."></div>
+    </article>
+
+    <article class="feature flip" data-feature>
+      <div class="copy">
+        <p class="kicker">Bug hunt</p>
+        <h3>A second agent hunts for bugs</h3>
+        <p>The builder does not review its own work. A separate agent runs two independent hunts and a third pass that tries to prove each finding wrong. What survives is tagged important, nit or pre-existing, and the important ones go to a fixer in a new session.</p>
+        <ol class="steps">
+          <li>Two hunters work on their own, and neither sees the other's findings.</li>
+          <li>A sceptic drops the findings that do not hold up.</li>
+          <li>A fixer fixes the important ones and gets CI green.</li>
+          <li>Round 2 looks only at what changed. Nothing found: ready for review.</li>
+        </ol>
+        <p class="fact">At most 3 rounds. Still finding important bugs after that? The run stops and asks you to reconsider the approach.</p>
+      </div>
+      <div class="demo" data-demo="bughunt" data-label="task workflow · bug hunt" data-alt="Animated demo: two hunters list five findings, a sceptic drops one and tags the rest, a fixer fixes the two important ones, and a second round finds nothing."></div>
+    </article>
+
+    <article class="feature" data-feature>
+      <div class="copy">
+        <p class="kicker">Split</p>
+        <h3>Big tasks become stacked pull requests</h3>
+        <p>When a task is really several changes, the first agent proposes a split: pieces in build order, each with its own spec, branch and pull request. A piece that needs an earlier one is stacked on its branch, so its pull request shows only its own changes.</p>
+        <ol class="steps">
+          <li>The agent proposes the pieces. Edit, join or drop them, or keep it as one task.</li>
+          <li>Each piece becomes a run of its own.</li>
+          <li>A stacked piece starts when the piece under it is ready for review.</li>
+          <li>The card gives the order to merge them in.</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="split" data-label="task workflow · split" data-alt="Animated demo: a task is split into three pieces that build one after another, each stacked on the one before, then merged in order."></div>
+    </article>
+
+    <p class="cards-h">Also in every run</p>
+    <div class="cards">
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="translate" data-label="new task · translate" data-max="1.12" data-alt="Animated demo: a rough one-line note is turned into a structured brief."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Write the task roughly.">Write the task roughly.</p>
+          <h4>A rough note becomes a clear brief</h4>
+          <p>Translate reads the project's <code>CLAUDE.md</code> or <code>AGENTS.md</code> and looks through the code, read-only. You get a brief with goal, scope and acceptance criteria, plus what it assumed and what is still open.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="jira" data-label="jira" data-max="1.12" data-alt="Animated demo: a Jira ticket starts a workflow run that carries its key."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Your tickets, newest change first.">Your tickets, newest change first.</p>
+          <h4>Start from a Jira ticket</h4>
+          <p>The ticket's title and description become the task, and its key goes into the pull request title. Jira is read through its own API, with your token.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="project" data-label="projects · settings" data-max="1.12" data-alt="Animated demo: a project's settings are filled in and used by the next run."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Set it once for each project.">Set it once for each project.</p>
+          <h4>Tell agents about a project once</h4>
+          <p>How to start the app, how to run the tests, which paths are sensitive, a branch prefix. Every agent reads it at every step, next to the repository's own instructions.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 02 -->
+<section class="part" id="pipeline">
+  <div class="wrap">
+    <div class="sec-h">
+      <p class="eyebrow">02 · Delivery pipeline</p>
+      <h2>Merge without a person, when the evidence says it is safe</h2>
+      <p>Every project starts in report-only mode: a classifier says which lane each pull request would take, and people still merge. You turn the rest on per project, and nothing outward-facing happens until you do.</p>
+    </div>
+
+    <article class="feature" data-feature>
+      <div class="copy">
+        <p class="kicker">Classifier</p>
+        <h3>Its own checks, on the exact commit</h3>
+        <p>When a pull request is ready, the classifier checks the commit itself, not what the builder reported. Each result is shown with its reasons, the rule that decided it and how to undo it. A check that cannot run always picks the stricter lane.</p>
+        <ol class="steps">
+          <li>An ordinary fix with every check green merges by itself.</li>
+          <li>A database change without proof goes to a person.</li>
+          <li>Over 800 counted lines, or an open finding: back to the builder.</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="classifier" data-label="pipeline · classifier" data-alt="Animated demo: three pull requests are checked one by one; the first would merge by itself, the second needs a person, the third goes back to the builder."></div>
+    </article>
+
+    <article class="feature flip" data-feature>
+      <div class="copy">
+        <p class="kicker">Autonomy level and rules</p>
+        <h3>Autonomy is a setting, not a leap of faith</h3>
+        <p>A level from 1, where nothing merges without a person, to 5, where everything does with proof. Each type of change gets a lane, and rules add care where you want it. Before you save, recount the lanes of the project's past pull requests with the new settings.</p>
+        <ol class="steps">
+          <li>Move the level, and each type of change gets its lane.</li>
+          <li>Write rules for the paths that need more care.</li>
+          <li>See the effect on past changes before you save.</li>
+        </ol>
+        <p class="fact">Changes to the pipeline's own rules always go to a person, and loosening any setting waits for a second admin.</p>
+      </div>
+      <div class="demo" data-demo="dial" data-label="projects · autonomy level and rules" data-alt="Animated demo: the autonomy level moves from 1 to 4 and the lane of each type of change updates; two rules are typed; the effect on 120 past changes is counted."></div>
+    </article>
+
+    <p class="cards-h">The whole pipeline, turned on per project</p>
+    <div class="cards">
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="hidden" data-label="hidden acceptance tests" data-max="1.12" data-alt="Animated demo: four hidden tests fail on the old code and pass on the new."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="A separate agent writes tests from the spec.">A separate agent writes tests from the spec.</p>
+          <h4>Tests the builder can't see</h4>
+          <p>A separate agent writes acceptance tests into the data folder, out of the builder's reach. They must fail on the old code and pass on the new. Coverage and mutation commands can be added.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="claims" data-label="work board · claims" data-max="1.12" data-alt="Animated demo: a task waits because another task has claimed the same files, then starts when they are free."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="A task claims the files in its plan.">A task claims the files in its plan.</p>
+          <h4>Two agents never edit the same files</h4>
+          <p>A task claims its planned files on the work board. Another task that needs them is queued until they are free. Incidents go first, and the longer a task waits the higher it goes.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="cost" data-label="cost limits" data-max="1.12" data-alt="Animated demo: a task reaches its cost limit, stops, and carries on after it is given more budget."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Every task has a cost limit.">Every task has a cost limit.</p>
+          <h4>Cost limits per task and per month</h4>
+          <p>Over its limit, a task stops and waits for you to resume it with more budget. Over the monthly limit, no new builds start.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="handoff" data-label="hand-off to an owner" data-max="1.12" data-alt="Animated demo: a pull request that needs a person is handed to the owner of its domain, then to the backup."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Domains say who owns what.">Domains say who owns what.</p>
+          <h4>The right person, with a summary</h4>
+          <p>A change that needs a person goes to the owner of its domain with a one-page summary and a review request, and to the backup after 4 working hours.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="release" data-label="release and watch" data-max="1.12" data-alt="Animated demo: a merged change goes to a small group, stays healthy for three days and is released to everyone; in a second pass a regression reverts it."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="The release command sends it to a small group first.">The release command sends it to a small group first.</p>
+          <h4>Release to a few, watch, then everyone</h4>
+          <p>Your watch command is read every hour. After 3 healthy days the promote command releases the change to everyone. A regression is reverted with a revert pull request.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="stop" data-label="pipeline · stop switch" data-max="1.12" data-alt="Animated demo: the stop switch is turned on and every change is rated as needing a person."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Changes rated safe merge without a person.">Changes rated safe merge without a person.</p>
+          <h4>A stop switch, and rules that tighten</h4>
+          <p>Stop all merging halts automatic approvals at once. Mark a bad change that got through as an escape: two in the last 100 automatic merges of one type make that type one step stricter.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 03 -->
+<section class="part" id="reviews">
+  <div class="wrap">
+    <div class="sec-h">
+      <p class="eyebrow">03 · Pull requests</p>
+      <h2>The pull requests that wait on you, and the ones you wait on</h2>
+      <p>Read through the GitHub CLI you are already signed in to. This part works without any agent at all; add Orca and the buttons start agents.</p>
+    </div>
+
+    <article class="feature" data-feature>
+      <div class="copy">
+        <p class="kicker">Inbox</p>
+        <h3>Sorted by what each one needs from you</h3>
+        <p>Tabs for what needs your review, what changed since you reviewed, what waits on others, and your own. Each row says why it is there: new commits, replies to you, how many of your comments were addressed, CI and conflicts.</p>
+        <ol class="steps">
+          <li>You reviewed it, so it waits on the author.</li>
+          <li>The author pushes. It moves to Re-review and says what changed.</li>
+          <li>Approve asks first, and lists what is still open.</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="inbox" data-label="pull requests" data-alt="Animated demo: a pull request moves from Waiting on others to Re-review when its author pushes, and is then approved after a confirmation."></div>
+    </article>
+
+    <article class="feature flip" data-feature>
+      <div class="copy">
+        <p class="kicker">Review</p>
+        <h3>One click puts an agent on the review</h3>
+        <p>Review starts an agent that runs the <code>/review-pr</code> skill and posts one review with inline comments. It posts a comment, never an approval. The row shows its progress, and when GitHub shows the review the session closes itself.</p>
+        <ol class="steps">
+          <li>Press Review. Tick Dry run to see the findings without posting.</li>
+          <li>Watch the agent on the row: its tool, its subagents, its time.</li>
+          <li>The review lands on GitHub, with inline comments.</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="review" data-label="pull requests · review" data-alt="Animated demo: Review is pressed, an agent works for a few minutes, and an inline comment appears on GitHub."></div>
+    </article>
+
+    <article class="feature" data-feature>
+      <div class="copy">
+        <p class="kicker">Review loop</p>
+        <h3>A queue and a pool, for reviews you did not have to start</h3>
+        <p>Switch the loop on and every pass queues the pull requests that need your review, and your own that need fixing. A pool of 1 to 10 agents works the queue. When a review finds nothing, CI is green and your comments are resolved, it can approve as you.</p>
+        <ol class="steps">
+          <li>A pass reads GitHub and queues the jobs.</li>
+          <li>The pool takes them, the longest waiting first.</li>
+          <li>A job waits while a session is active in its worktree. Others pass it.</li>
+          <li>Clean review, green CI, comments resolved: approved.</li>
+        </ol>
+        <p class="fact">Off by default. Dry run shows findings and posts nothing.</p>
+      </div>
+      <div class="demo" data-demo="loop" data-label="pull requests · review loop" data-alt="Animated demo: five jobs are queued, three agents take the first three, one job is held, a later one passes it, and a clean review is approved."></div>
+    </article>
+
+    <article class="feature flip" data-feature>
+      <div class="copy">
+        <p class="kicker">Fix</p>
+        <h3>Get your own pull request ready to merge</h3>
+        <p>When something stands between your pull request and a merge, a button says what: resolve conflicts, make CI green, address comments. An agent does it on the pull request's own branch and pushes.</p>
+        <ol class="steps">
+          <li>The button names what is in the way.</li>
+          <li>The agent rebases, fixes the failing test and answers the threads.</li>
+          <li>It pushes. It does not merge, and does not mark it ready.</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="fix" data-label="my pull requests · fix" data-alt="Animated demo: a pull request with conflicts, failing CI and open comments is fixed by an agent; its tags turn green."></div>
+    </article>
+
+    <div class="cards">
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="explain" data-label="explain a pull request" data-max="1.12" data-alt="Animated demo: an explainer with a paragraph, a reading order, a diagram and the tricky parts appears."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="An agent reads the change. It changes no code.">An agent reads the change. It changes no code.</p>
+          <h4>Explain a pull request</h4>
+          <p>One short explainer for a complex change: in one paragraph, a reading order, diagrams, the tricky parts and how to try it. It is posted to the pull request only when you confirm.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="running" data-label="running now · tab title" data-max="1.12" data-alt="Animated demo: a strip shows a review in progress, and the browser tab title counts two things that need you."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Every review, fix and explain in progress, in one strip.">Every review, fix and explain in progress, in one strip.</p>
+          <h4>Know what needs you without looking</h4>
+          <p>Running now lists everything in progress, whichever tab is open. The browser tab's title counts what waits for you, and stays current while the tab is hidden.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="stats" data-label="your reviews" data-max="1.12" data-alt="Animated demo: a bar for each of the last 14 days, and counts for today, this week and this month."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Read from GitHub, so reviews posted anywhere count.">Read from GitHub, so reviews posted anywhere count.</p>
+          <h4>Your reviews, counted</h4>
+          <p>How many pull requests you reviewed today, this week and this month, against your own average, with a bar for each of the last 14 days.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 04 -->
+<section class="part" id="agents">
+  <div class="wrap">
+    <div class="sec-h">
+      <p class="eyebrow">04 · Agents and runs</p>
+      <h2>See what every agent is doing, and steer it</h2>
+      <p>Agents are only useful if you can tell which one is stuck, which one needs you, and what the lot of them cost.</p>
+    </div>
+
+    <article class="feature" data-feature>
+      <div class="copy">
+        <p class="kicker">Agents panel</p>
+        <h3>Every agent, with its tokens, memory and cost</h3>
+        <p>How many agents are working and how many need you, then one line each with its own tokens, memory and CPU. Below that, what the same use would cost at API list prices: today, the last 7 days and this month.</p>
+        <ol class="steps">
+          <li>One line per working agent. Click a name to open it in Orca.</li>
+          <li>Tokens are read from the agents' own session files. An agent that needs you stands out.</li>
+          <li>The cost per day counts every Claude Code session on the machine.</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="agents" data-label="agents" data-alt="Animated demo: three agents with rising token counts, one of them starts waiting for a permission, and a bar chart of cost per day fills in."></div>
+    </article>
+
+    <article class="feature flip" data-feature>
+      <div class="copy">
+        <p class="kicker">Board</p>
+        <h3>A board of every run</h3>
+        <p>Five plain columns instead of every workflow step: Planning, In progress, Testing, In review, Done. A card says which step it came from and which it is in, and one that moves while you look is outlined.</p>
+        <ol class="steps">
+          <li>Each run is a card. Runs that need you are flagged.</li>
+          <li>Cards move by themselves as agents finish steps.</li>
+          <li>A card says where it came from: "Building → Agent is testing".</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="board" data-label="task workflow · board" data-alt="Animated demo: three cards move across five columns from Planning to Done as their runs progress."></div>
+    </article>
+
+    <article class="feature" data-feature>
+      <div class="copy">
+        <p class="kicker">Assistant</p>
+        <h3>Say what you want done</h3>
+        <p>An assistant bar at the top of the page. Type what you want in your own words, and it does it with the dashboard's own actions: start a task, review or fix a pull request, message an agent, get a stuck run moving again.</p>
+        <ol class="steps">
+          <li>Type it the way you would say it.</li>
+          <li>What you asked for is carried out right away.</li>
+          <li>Approving a pull request and cancelling a run always wait for your click.</li>
+        </ol>
+      </div>
+      <div class="demo" data-demo="assistant" data-label="assistant" data-alt="Animated demo: one sentence starts a review and a fix, and offers an approval that waits for a click."></div>
+    </article>
+
+    <div class="cards">
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="records" data-label="run records" data-max="1.12" data-alt="Animated demo: the files of a run's record appear one by one, each with a status."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="A Markdown file per step, written as the run goes.">A Markdown file per step, written as the run goes.</p>
+          <h4>Every run leaves a record</h4>
+          <p>A file per step, a folder per bug-hunt round and a copy of each agent's transcript. The dashboard writes it from what it already knows, so the agents spend no tokens on it.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="budget" data-label="time budgets" data-max="1.12" data-alt="Animated demo: a step goes over its time budget, a quiet agent is asked to stop what hangs, and it reports."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Each step has a time budget.">Each step has a time budget.</p>
+          <h4>A way out when an agent hangs</h4>
+          <p>A step past its budget is marked. A working agent that is quiet for 10 minutes gets a warning, with a button that tells it to stop what hangs and report.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="guard" data-label="agent limit · memory guard" data-max="1.12" data-alt="Animated demo: six of six agent slots fill and a seventh job waits; then memory passes its limit and nothing new starts."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="At most 6 agents work at once. You set the number.">At most 6 agents work at once. You set the number.</p>
+          <h4>Limits that keep your machine usable</h4>
+          <p>A cap on agents at work, and none is started while memory use is above the limit. Both are yours to set. A job held back keeps its place.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 05 -->
+<section class="part" id="setup">
+  <div class="wrap">
+    <div class="sec-h">
+      <p class="eyebrow">05 · Your setup</p>
+      <h2>Fits the way you already work</h2>
+      <p>Your agents, your machine, your network. Nothing here asks you to move your code or your keys anywhere.</p>
+    </div>
+    <div class="cards">
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="models" data-label="agent and model" data-max="1.12" data-alt="Animated demo: with Auto, each step gets its own model; then one model for every step; then another agent."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Auto: the strong model where a mistake is expensive.">Auto: the strong model where a mistake is expensive.</p>
+          <h4>Any agent, and a model per step</h4>
+          <p>Pick the agent and the model for each run. With Claude, Auto puts the strongest model on understanding, building, hunting and fixing, and a cheaper one on the self-test and the finish.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="dictation" data-label="dictation" data-max="1.12" data-alt="Animated demo: the microphone is pressed and two spoken phrases appear in the text box."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="A microphone on the boxes you write in.">A microphone on the boxes you write in.</p>
+          <h4>Speak instead of typing</h4>
+          <p>Recognition runs on your own Mac with TinyASR, downloaded once, about 36 MB. The audio goes nowhere else, and nothing is sent for you. English for now.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="phone" data-label="orca-deck phone" data-max="1.12" data-alt="Animated demo: a phone reaches the dashboard through Tailscale, and a plan is approved from it."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="One command gives the dashboard a private address.">One command gives the dashboard a private address.</p>
+          <h4>Open it on your phone</h4>
+          <p><code>orca-deck phone</code> sets up a private address through Tailscale that only your own devices can open. The dashboard itself still listens on 127.0.0.1.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="macapp" data-label="orca-deck app" data-max="1.12" data-alt="Animated demo: a command builds a Mac app; its Dock icon bounces and its window opens."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="One command builds a small native app on your machine.">One command builds a small native app on your machine.</p>
+          <h4>A Mac app of its own</h4>
+          <p><code>orca-deck app</code> compiles a small Swift and WebKit app from source on your machine. It starts the server when it is not running, and closing the window leaves the agents at work.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="local" data-label="security" data-max="1.12" data-alt="Animated demo: a request from your browser with the token is accepted; a request from another website is refused."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="The server listens on 127.0.0.1 only.">The server listens on 127.0.0.1 only.</p>
+          <h4>Local by design</h4>
+          <p>Every API call needs a token made at start, and requests under any other hostname are refused. It reads everything through CLIs you already signed in to, and has no npm dependencies to audit.</p>
+        </div>
+      </article>
+      <article class="cardf" data-feature>
+        <div class="demo" data-demo="theme" data-label="light and dark" data-max="1.12" data-alt="Animated demo: a small panel switches between light and dark."></div>
+        <div class="cardf-b">
+          <p class="cap" data-caption="Follows your system by default.">Follows your system by default.</p>
+          <h4>Light, dark, and copy on select</h4>
+          <p>The page follows your system's look, or the one you pick. Text you select anywhere on it is copied at once, as in a terminal.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ install -->
+<section class="part" id="start">
+  <div class="wrap">
+    <div class="sec-h">
+      <p class="eyebrow">Get started</p>
+      <h2>Running in three commands</h2>
+      <p>No build step and nothing to configure first. An install is a commit of <code>main</code>, and <code>orca-deck update</code> moves to the newest one.</p>
+    </div>
+    <div class="setup">
+      <ol>
+        <li><b>Install it</b><code>npm install -g github:xfab-naim/orca-deck</code>, or clone the repository and run <code>npm start</code>. There is nothing else to install.</li>
+        <li><b>Check your tools</b><code>orca-deck doctor</code> looks for Node, Orca, the GitHub CLI and Claude Code, and says what is missing.</li>
+        <li><b>Start it</b><code>orca-deck start --open</code> runs the dashboard in the background and opens it at 127.0.0.1:4517.</li>
+        <li><b>Then, if you like</b><code>orca-deck autostart on</code> keeps it running across restarts on macOS, <code>orca-deck app</code> makes it a Mac app, and <code>orca-deck phone</code> opens it on your phone.</li>
+      </ol>
+      <div class="demo" data-demo="doctor" data-label="terminal" data-alt="Animated demo: a terminal installs the package, runs the doctor command, which finds every tool, and starts the dashboard."></div>
+    </div>
+
+    <div class="req" role="table" aria-label="What you need">
+      <div class="req-r head" role="row"><span role="columnheader">Tool</span><span role="columnheader">Needed for</span><span role="columnheader">Without it</span></div>
+      <div class="req-r" role="row"><b role="cell">Node 20 or newer</b><span role="cell">Everything.</span><span role="cell">Build the single executable, which needs no Node where it runs.</span></div>
+      <div class="req-r" role="row"><b role="cell">GitHub CLI, signed in</b><span role="cell">The pull request panel, approving, updates.</span><span role="cell">Nothing on the pull request panel loads.</span></div>
+      <div class="req-r" role="row"><b role="cell">Orca, with its <code>orca</code> command</b><span role="cell">Everything that starts an agent: reviews, fixes, tasks.</span><span role="cell">It still works as a pull request and Jira dashboard.</span></div>
+      <div class="req-r" role="row"><b role="cell">Claude Code</b><span role="cell">The agents for reviews, fixes and workflows.</span><span role="cell">Orca can run Codex, Cursor or opencode, with fewer features.</span></div>
+      <div class="req-r" role="row"><b role="cell">A Jira API token<em>optional</em></b><span role="cell">The Jira panel.</span><span role="cell">The Jira panel stays empty.</span></div>
+      <div class="req-r" role="row"><b role="cell">Tailscale<em>optional</em></b><span role="cell">Opening the dashboard on your phone.</span><span role="cell">Use it on the computer only.</span></div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <a class="brand" href="#top"><i></i>Quarterdeck</a>
+    <span>Every demo on this page shows made-up sample data.</span>
+    <a class="push" href="https://github.com/xfab-naim/orca-deck">GitHub</a>
+    <a href="https://github.com/xfab-naim/orca-deck/blob/main/CHANGELOG.md">Changelog</a>
+    <a href="https://github.com/xfab-naim/orca-deck/blob/main/docs/delivery-pipeline.md">How the pipeline works</a>
+  </div>
+</footer>
+</body>
+</html>
