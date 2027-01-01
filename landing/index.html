@@ -39,13 +39,14 @@
     <div>
       <p class="eyebrow">Local dashboard for coding agents</p>
       <h1>Coding agents, run like a pipeline.</h1>
-      <p class="lead">Quarterdeck takes a task through eight fixed steps, from the first question to a pull request that is ready for review. One agent builds it, and a different one hunts for bugs in it. The same page sorts the pull requests waiting on you and has agents review and fix them. It all runs on your machine, through the <code>orca</code>, <code>gh</code> and <code>claude</code> command line tools.</p>
+      <p class="lead">Quarterdeck takes a task through eight fixed steps, from the first question to a pull request that is ready for review. A task that is too big for one pull request is split into smaller ones, stacked in build order. One agent builds, and a different one hunts for bugs. The same page sorts the pull requests waiting on you and has agents review and fix them. It all runs on your machine, through the <code>orca</code>, <code>gh</code> and <code>claude</code> command line tools.</p>
       <div class="install">
         <code><b>$ </b>npm install -g github:xfab-naim/orca-deck</code>
         <button type="button" data-copy="npm install -g github:xfab-naim/orca-deck"><span>Copy</span></button>
       </div>
       <div class="hero-links">
         <a href="#features">See every feature at work</a>
+        <a href="#split">See a big task split</a>
         <a href="#start">What you need to run it</a>
       </div>
     </div>
@@ -54,8 +55,8 @@
   <div class="wrap">
     <div class="facts">
       <div><b>0 dependencies</b><span>Plain Node 20 or newer. No npm packages.</span></div>
-      <div><b>127.0.0.1</b><span>It listens on your machine and nowhere else.</span></div>
-      <div><b>8 fixed steps</b><span>The same pipeline for every task.</span></div>
+            <div><b>8 fixed steps</b><span>The same pipeline for every task.</span></div>
+      <div><b>Big tasks, split</b><span>Small pull requests, stacked in build order.</span></div>
       <div><b>Your agents</b><span>Claude Code, Codex, Cursor or opencode.</span></div>
     </div>
   </div>
@@ -93,6 +94,20 @@
           </ol>
           </div>
           <div class="demo" data-demo="questions" data-label="task workflow · questions and plan" data-alt="Animated demo: two questions with options are answered, then a spec and a plan appear and are approved."></div>
+        </article>
+        <article class="feature" data-feature id="split" data-name="Task split">
+          <div class="copy">
+          <p class="kicker">Task split</p>
+          <h3>A big task is split into small pull requests</h3>
+          <p>When a task is really several changes, the first agent proposes a split: pieces in build order, each with its own spec, branch and pull request. A piece that needs an earlier one is stacked on its branch, so its pull request shows only its own changes.</p>
+          <ol class="steps">
+            <li>The agent proposes the pieces. Edit, join or drop them, or keep it as one task.</li>
+            <li>Each piece becomes a run of its own. Pieces that need nothing else can build at the same time.</li>
+            <li>A stacked piece starts when the piece under it is ready for review.</li>
+            <li>The card gives the order to merge them in.</li>
+          </ol>
+          </div>
+          <div class="demo" data-demo="split" data-label="task workflow · split" data-alt="Animated demo: a task is split into three pieces that build one after another, each stacked on the one before, then merged in order."></div>
         </article>
         <article class="feature" data-feature id="failtest" data-name="Failing test first">
           <div class="copy">
@@ -136,20 +151,6 @@
           <p class="fact">At most 3 rounds. Still finding important bugs after that? The run stops and asks you to reconsider the approach.</p>
           </div>
           <div class="demo" data-demo="bughunt" data-label="task workflow · bug hunt" data-alt="Animated demo: two hunters list five findings, a sceptic drops one and tags the rest, a fixer fixes the two important ones, and a second round finds nothing."></div>
-        </article>
-        <article class="feature" data-feature id="split" data-name="Stacked pull requests">
-          <div class="copy">
-          <p class="kicker">Split</p>
-          <h3>Big tasks become stacked pull requests</h3>
-          <p>When a task is really several changes, the first agent proposes a split: pieces in build order, each with its own spec, branch and pull request. A piece that needs an earlier one is stacked on its branch, so its pull request shows only its own changes.</p>
-          <ol class="steps">
-            <li>The agent proposes the pieces. Edit, join or drop them, or keep it as one task.</li>
-            <li>Each piece becomes a run of its own.</li>
-            <li>A stacked piece starts when the piece under it is ready for review.</li>
-            <li>The card gives the order to merge them in.</li>
-          </ol>
-          </div>
-          <div class="demo" data-demo="split" data-label="task workflow · split" data-alt="Animated demo: a task is split into three pieces that build one after another, each stacked on the one before, then merged in order."></div>
         </article>
         <article class="feature" data-feature id="translate" data-name="Brief from a rough note">
           <div class="copy">
