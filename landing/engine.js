@@ -45,6 +45,7 @@
       this.scale = scale;
       this.stage.style.transform = `scale(${scale})`;
       this.stage.style.left = `${Math.max(0, (room - this.def.w * scale) / 2)}px`;
+      this.host.style.maxWidth = `${Math.ceil(this.def.w * Number(this.host.dataset.max || 1.2)) + 2}px`;
       this.view.style.height = `${Math.round(this.def.h * scale)}px`;
     }
 
@@ -84,6 +85,9 @@
           await this.def.play(t);
           if (instant) return; // the end state stays on screen
           await t.wait(this.def.hold ?? 3000);
+          // The feature explorer goes on to the next feature at this point, which stops this one.
+          this.host.dispatchEvent(new CustomEvent('demo:loop', { bubbles: true }));
+          if (this.gen !== gen) return;
         }
       } catch (error) {
         if (error !== STOP) console.error(error);
@@ -232,11 +236,123 @@
     return t;
   }
 
+  /**
+   * The feature explorer: five groups, one feature on screen at a time. The groups and
+   * their features are in the page's HTML; this builds the group tabs and each group's
+   * list from them, and goes on to the next feature when a demo ends, until the visitor
+   * picks one.
+   */
+  function explorer(root) {
+    const groups = [...root.querySelectorAll('.x-group')];
+    const features = groups.flatMap((group) => [...group.querySelectorAll('[data-feature]')]);
+    const tabs = root.querySelector('.x-tabs');
+    const autoButton = root.querySelector('[data-auto]');
+    let auto = true;
+    let current = null;
+
+    tabs.innerHTML = groups.map((group) => `<button type="button" role="tab" data-go="${group.id}">${group.dataset.group}<em>${group.querySelectorAll('[data-feature]').length}</em></button>`).join('');
+    for (const group of groups) {
+      const rail = document.createElement('div');
+      rail.className = 'x-rail';
+      const items = [...group.querySelectorAll('[data-feature]')];
+      rail.innerHTML = `<div class="x-list" role="tablist" aria-label="${group.dataset.group}">${items.map((feature, at) => `<button type="button" role="tab" id="tab-${feature.id}" aria-controls="${feature.id}" data-go="${feature.id}"><em>${String(at + 1).padStart(2, '0')}</em><span>${feature.dataset.name}</span></button>`).join('')}</div>`;
+      const about = group.querySelector('.x-about');
+      if (about) rail.append(about);
+      group.querySelector('.x-intro').after(rail);
+      for (const feature of items) {
+        feature.setAttribute('role', 'tabpanel');
+        feature.setAttribute('aria-labelledby', `tab-${feature.id}`);
+      }
+    }
+    const buttons = [...root.querySelectorAll('[data-go]')];
+
+    const setAuto = (value) => {
+      auto = value;
+      autoButton.setAttribute('aria-pressed', String(auto));
+    };
+
+    const show = (feature) => {
+      if (feature === current) return;
+      // Stopped here and not left to the observer, so the old scene does not run on hidden.
+      if (current) players.find((player) => current.contains(player.host))?.stop();
+      current = feature;
+      const group = feature.closest('.x-group');
+      for (const item of groups) item.classList.toggle('on', item === group);
+      for (const item of features) item.classList.toggle('on', item === feature);
+      for (const button of buttons) {
+        const on = button.dataset.go === feature.id || button.dataset.go === group.id;
+        button.setAttribute('aria-selected', String(on));
+        button.tabIndex = on ? 0 : -1;
+        // On a narrow screen the tabs and the list are rows that scroll sideways.
+        const row = button.parentElement;
+        if (on && row.scrollWidth > row.clientWidth) row.scrollTo({ left: button.offsetLeft - (row.clientWidth - button.offsetWidth) / 2, behavior: reduced.matches ? 'auto' : 'smooth' });
+      }
+      root.dispatchEvent(new CustomEvent('explorer:group', { detail: group.id }));
+    };
+
+    /** Shows the feature with this id, or the first feature of the group with this id. */
+    const go = (id, byVisitor) => {
+      const target = id && document.getElementById(id);
+      if (!target || !root.contains(target)) return false;
+      const feature = target.matches('[data-feature]') ? target : target.querySelector('[data-feature]');
+      if (!feature) return false;
+      show(feature);
+      if (byVisitor) setAuto(false);
+      return true;
+    };
+
+    root.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-go]');
+      if (button && go(button.dataset.go, true)) history.replaceState(null, '', `#${current.id}`);
+    });
+    root.addEventListener('keydown', (event) => {
+      const button = event.target.closest('[role="tab"]');
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+      if (!button || !step) return;
+      event.preventDefault();
+      const row = [...button.parentElement.children];
+      const next = row[(row.indexOf(button) + step + row.length) % row.length];
+      go(next.dataset.go, true);
+      next.focus();
+    });
+    autoButton.addEventListener('click', () => setAuto(!auto));
+    root.addEventListener('demo:loop', (event) => {
+      if (!auto || !current?.contains(event.target)) return;
+      // Someone pointing at it or tabbing through it is reading: the demo plays again.
+      if (root.matches(':hover') || root.contains(document.activeElement)) return;
+      show(features[(features.indexOf(current) + 1) % features.length]);
+    });
+
+    // A link to a group or a feature, from the top bar or from somewhere else, shows it.
+    const section = root.closest('section') || root;
+    const follow = (smooth) => {
+      if (!go(decodeURIComponent(location.hash.slice(1)), true)) return false;
+      section.scrollIntoView({ behavior: smooth && !reduced.matches ? 'smooth' : 'auto' });
+      return true;
+    };
+    document.addEventListener('click', (event) => {
+      const link = event.target.closest('a[href^="#"]');
+      const id = link?.getAttribute('href').slice(1);
+      if (!id || !go(id, true)) return;
+      event.preventDefault();
+      history.pushState(null, '', `#${id}`);
+      section.scrollIntoView({ behavior: reduced.matches ? 'auto' : 'smooth' });
+    });
+    addEventListener('hashchange', () => follow(true));
+    addEventListener('popstate', () => follow(true));
+
+    root.classList.add('ready');
+    if (!follow(false)) show(features[0]);
+    return { group: () => current.closest('.x-group').id };
+  }
+
   function boot() {
     for (const host of document.querySelectorAll('[data-demo]')) {
       const def = scenes.get(host.dataset.demo);
       if (def) players.push(new Player(host, def));
     }
+    const explorerRoot = document.querySelector('[data-explorer]');
+    const explore = explorerRoot && explorer(explorerRoot);
     const seen = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -274,18 +390,26 @@
       });
     }
 
-    // The link of the section on screen is marked in the top bar.
-    const links = new Map([...document.querySelectorAll('.nav-links a')].map((link) => [link.getAttribute('href').slice(1), link]));
+    // The top bar marks where the visitor is: the group on show while the explorer is on
+    // screen, or the section below it.
+    const links = [...document.querySelectorAll('.nav-links a')];
+    let section = null;
+    const mark = () => {
+      const id = section === explorerRoot?.closest('section')?.id ? explore.group() : section;
+      for (const link of links) link.classList.toggle('here', link.getAttribute('href') === `#${id}`);
+    };
     const here = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) if (entry.isIntersecting) for (const [id, link] of links) link.classList.toggle('here', id === entry.target.id);
+        for (const entry of entries) {
+          if (entry.isIntersecting) section = entry.target.id;
+          else if (section === entry.target.id) section = null;
+        }
+        mark();
       },
       { rootMargin: '-45% 0px -50% 0px' },
     );
-    for (const id of links.keys()) {
-      const section = document.getElementById(id);
-      if (section) here.observe(section);
-    }
+    for (const part of document.querySelectorAll('section.part[id]')) here.observe(part);
+    explorerRoot?.addEventListener('explorer:group', mark);
   }
 
   window.Deck = { scene: (name, def) => scenes.set(name, def) };
